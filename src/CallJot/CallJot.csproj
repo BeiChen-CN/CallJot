@@ -7,6 +7,9 @@
     <RepositoryUrl>https://github.com/BeiChen-CN/CallJot</RepositoryUrl>
     <AssemblyTitle>声笺 · CallJot</AssemblyTitle>
     <Description>微信通话录音与本地转写</Description>
+    <Version>1.0.1</Version>
+    <IncludeWhisperModel Condition="'$(IncludeWhisperModel)' == ''">true</IncludeWhisperModel>
+    <WhisperUrl>https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin</WhisperUrl>
     <WhisperModel>$(MSBuildProjectDirectory)\Models\ggml-base.bin</WhisperModel>
     <WhisperSha256>60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe</WhisperSha256>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -28,15 +31,17 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" PrivateAssets="build;buildTransitive;analyzers;contentFiles" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
-    <Content Include="Models/ggml-base.bin" CopyToOutputDirectory="PreserveNewest" />
+    <AssemblyMetadata Include="WhisperUrl" Value="$(WhisperUrl)" />
+    <AssemblyMetadata Include="WhisperSha256" Value="$(WhisperSha256)" />
+    <Content Include="Models/ggml-base.bin" CopyToOutputDirectory="PreserveNewest" Condition="'$(IncludeWhisperModel)' == 'true'" />
     <Content Include="Models/Whisper.LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <PackageReference Include="NAudio.Extras" Version="3.3.0" />
   </ItemGroup>
-  <Target Name="PrepareWhisperModel" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+  <Target Name="PrepareWhisperModel" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true' and '$(IncludeWhisperModel)' == 'true'">
     <DownloadFile Condition="!Exists('$(WhisperModel)')"
-                  SourceUrl="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+                  SourceUrl="$(WhisperUrl)"
                   DestinationFolder="$(MSBuildProjectDirectory)\Models" DestinationFileName="ggml-base.bin.partial" />
     <PropertyGroup>
       <ModelToCheck Condition="Exists('$(WhisperModel)')">$(WhisperModel)</ModelToCheck>

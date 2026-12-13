@@ -21,9 +21,7 @@ internal sealed class LocalTranscriber
         if (source.WaveFormat.SampleRate != SampleRate)
             source = new WdlResamplingSampleProvider(source, SampleRate);
 
-        var modelPath = Path.Combine(AppContext.BaseDirectory, "Models", "ggml-base.bin");
-        if (!File.Exists(modelPath)) throw new FileNotFoundException($"找不到本地转写模型：{modelPath}", modelPath);
-        await using var factory = new LazyFactory(modelPath);
+        await using var factory = new LazyFactory();
 
         var transcript = new StringBuilder();
         var estimatedSamples = reader.Length / reader.WaveFormat.BlockAlign * SampleRate / reader.WaveFormat.SampleRate;
@@ -99,11 +97,12 @@ internal sealed class LocalTranscriber
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class LazyFactory(string path) : IAsyncDisposable
+    private sealed class LazyFactory : IAsyncDisposable
     {
         private WhisperFactory? factory;
         private WhisperProcessor? processor;
-        internal WhisperProcessor Processor => processor ??= (factory ??= WhisperFactory.FromPath(path))
+        internal WhisperProcessor Processor => processor ??= (factory ??= WhisperFactory.FromPath(
+            WhisperModel.Find() ?? throw new FileNotFoundException("请在 AI 转写页下载本地模型。")))
             .CreateBuilder().WithLanguageDetection().Build();
         public async ValueTask DisposeAsync()
         {

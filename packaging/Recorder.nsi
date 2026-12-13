@@ -12,15 +12,22 @@ SetCompressorDictSize 16
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define STARTUP '"$INSTDIR\${EXE}" --tray'
-Name "${TITLE}"
-OutFile "..\artifacts\CallJot-Setup-win-x64.exe"
+!if "${EDITION}" == "CallJot-Lite"
+    !define PRODUCT "${TITLE} 轻量版"
+    !define MODEL_NOTE "不含本地转写模型，可在需要时下载。"
+!else
+    !define PRODUCT "${TITLE}"
+    !define MODEL_NOTE "内含 Whisper Base 本地转写模型。"
+!endif
+Name "${PRODUCT}"
+OutFile "..\artifacts\${EDITION}-Setup-win-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\CallJot"
 InstallDirRegKey HKCU "${ARP}" "InstallLocation"
 Icon "..\src\CallJot\Assets\CallJot.ico"
 UninstallIcon "..\src\CallJot\Assets\CallJot.ico"
 ShowInstDetails nevershow
-!define MUI_WELCOMEPAGE_TITLE "安装${TITLE}"
-!define MUI_WELCOMEPAGE_TEXT "安装到当前 Windows 账户。首次安装将开启登录后自动启动至托盘，可在应用设置中关闭。$\r$\n$\r$\n录音开始前仍需确认。"
+!define MUI_WELCOMEPAGE_TITLE "安装${PRODUCT}"
+!define MUI_WELCOMEPAGE_TEXT "${MODEL_NOTE}$\r$\n$\r$\n首次安装默认登录后启动至托盘，可在设置中关闭。录音开始前仍需确认。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
@@ -82,7 +89,8 @@ Section "安装"
         Delete "$INSTDIR\Assets\Recorder.png"
         Delete "$INSTDIR\Assets\Recorder.ico"
     ${EndIf}
-    WriteRegStr HKCU "${ARP}" "DisplayName" "${TITLE}"
+    WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.0.1"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

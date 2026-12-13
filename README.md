@@ -9,7 +9,14 @@
 
 需要 **Windows 11 x64**、桌面版微信和可用的麦克风。声笺是独立的第三方桌面工具，与微信或腾讯没有隶属关系。
 
-1. 从 [GitHub Releases](https://github.com/BeiChen-CN/CallJot/releases) 获取安装包 `CallJot-Setup-win-x64.exe`，或将免安装版 `CallJot-win-x64.zip` 完整解压后运行 `CallJot.exe`。也可按下文从源码构建。
+| 版本 | 安装版 | 便携版 | 本地转写 |
+| --- | --- | --- | --- |
+| 轻量版 | [下载 EXE](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Lite-Setup-win-x64.exe) | [下载 ZIP](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Lite-win-x64.zip) | 不含模型，可选下载 |
+| 完整版 | [下载 EXE](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Setup-win-x64.exe) | [下载 ZIP](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-win-x64.zip) | 内置 Whisper Base，离线可用 |
+
+两版均支持录音、回听、书签和远程语音转写。轻量版不会自动下载模型，也不会自动上传录音。两版共用配置与安装目录，覆盖安装会保留已有模型。
+
+1. 运行安装包，或将便携版完整解压后运行 `CallJot.exe`。也可按下文从源码构建。
 2. 打开「设置」，选择与微信一致的麦克风和录音目录。建议佩戴耳机，避免外放回声。
 3. 保持「接通时提醒录音」开启。征得所有通话参与者同意后，点击「确认录音」。选择「本次不录」、按 Esc 或关闭确认窗口都会跳过本次录音。
 4. 挂断或选择「停止并保存」后，在「录音库」播放录音、添加书签或转写。首次安装默认开启「开机自启动至托盘」，可在设置中关闭。
@@ -29,7 +36,9 @@
 
 ## AI 与隐私
 
-默认使用随发布包附带的 Whisper Base 多语言模型。使用远程服务前，在「AI 设置」填写 OpenAI 兼容服务的基础地址（例如 `https://api.openai.com/v1`）或完整接口地址、模型名称和 API Key。
+轻量版需要本地转写时，可在「AI 转写」页点击「下载模型」，确认后从 Hugging Face 下载约 141 MiB 的 Whisper Base 多语言模型，校验成功后保存到 `%LOCALAPPDATA%\WeChatCallRecorder\Models\ggml-base.bin`。也可手动将模型放在 `CallJot.exe` 旁的 `Models` 文件夹。使用「本地转写 + AI 整理文字」也需要该模型。
+
+仅使用远程语音转写无需本地模型。在「AI 设置」选择「远程语音转写」，填写 OpenAI 兼容服务的基础地址（例如 `https://api.openai.com/v1`）或完整接口地址、模型名称和 API Key。
 
 | 模式 | 数据处理 | 兼容接口 |
 | --- | --- | --- |
@@ -68,10 +77,13 @@ dotnet run --project src/CallJot/CallJot.csproj -c Release --no-build
 ### 生成发布包
 
 ```powershell
+# 轻量版，无需下载模型
+.\packaging\Build-Installer.ps1 -Lite
+# 完整版
 .\packaging\Build-Installer.ps1
 ```
 
-脚本下载并校验 NSIS 编译器，也可用 `-Compiler` 指定本机 `makensis.exe`。安装包 `CallJot-Setup-win-x64.exe` 和便携包 `CallJot-win-x64.zip` 均生成在 `artifacts/` 下。两者都包含 .NET 运行时、Windows App SDK 和本地模型，适合作为 GitHub Releases 附件发布。
+只构建轻量版可直接运行 `dotnet build CallJot.sln -c Release -p:IncludeWhisperModel=false`。打包脚本会下载并校验 NSIS 编译器，也可用 `-Compiler` 指定本机 `makensis.exe`。安装包和便携包均生成在 `artifacts/` 下，包含 .NET 运行时和 Windows App SDK。轻量版文件名带有 `Lite`。
 
 ## 许可证
 

@@ -265,7 +265,10 @@
                                     <StackPanel Margin="24,18,290,18" VerticalAlignment="Center" Spacing="5">
                                         <TextBlock x:Name="ModelName" Style="{StaticResource SectionHeading}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TimerInk}" />
                                         <TextBlock x:Name="PrivacyHint" Style="{StaticResource Hint}" />
-                                        <Button Content="AI 设置" Click="ConfigureModel" Margin="0,8,0,0" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                            <Button Content="AI 设置" Click="ConfigureModel" />
+                                            <Button x:Name="DownloadModel" Visibility="Collapsed" Content="下载模型" Click="DownloadModelClick" />
+                                        </StackPanel>
                                     </StackPanel>
                                 </Grid>
                             </Border>

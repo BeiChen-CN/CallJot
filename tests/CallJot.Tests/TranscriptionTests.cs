@@ -7,6 +7,28 @@ namespace CallJot.Tests;
 public class TranscriptionTests
 {
     [TestMethod]
+    public async Task ModelInstallRejectsCorruptionAndCancellationWithoutLeavingPartialFiles()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(dir.FullName, "Models", "ggml-base.bin");
+            byte[] content = [4, 5, 6];
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)).ToLowerInvariant();
+            Task Install(byte[] data, CancellationToken token = default) => WhisperModel.InstallAsync(
+                new MemoryStream(data), file, digest, new Progress<long>(), token);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => Install([1, 2]));
+            Assert.IsFalse(File.Exists(file));
+            await Assert.ThrowsAsync<OperationCanceledException>(() => Install(content, new CancellationToken(true)));
+            Assert.IsEmpty(dir.GetFiles("*", SearchOption.AllDirectories));
+            await Install(content);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => Install([8, 9]));
+            CollectionAssert.AreEqual(content, File.ReadAllBytes(file));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
     public void ChineseTranscriptKeepsTimestampsAndLatinText()
     {
         Assert.AreEqual("[00:00:03] 会议时间 AI", LocalTranscriber.Simplify("[00:00:03] 會議時間 AI"));

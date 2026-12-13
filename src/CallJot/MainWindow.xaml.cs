@@ -43,7 +43,9 @@ public sealed partial class MainWindow : Window
     private ConfirmationWindow? previewPrompt;
     private CallDiagnostics? diagnostics;
     private TranscriptionWindow? transcript;
-    internal Task Transcription => transcript?.Completion ?? Task.CompletedTask;
+    private CancellationTokenSource? modelDownload;
+    private Task downloadTask = Task.CompletedTask;
+    internal Task Transcription => Task.WhenAll(downloadTask, transcript?.Completion ?? Task.CompletedTask);
     internal event Action? HiddenToTray;
     internal event Action<bool, bool, string>? TrayChanged;
 
@@ -137,15 +139,8 @@ public sealed partial class MainWindow : Window
             current.Sessions.Any(s => s.State == RecordingState.Stopping) || current.Result != snapshot.Result;
         current = snapshot;
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
-        AiHint.Text = snapshot.Settings.Ai.Mode switch
-        {
-            ModelMode.Chat => "本地转写，仅上传文字",
-            ModelMode.Audio => "远程转写，上传录音",
-            _ => "本地转写，不上传"
-        };
+        UpdateModelStatus();
         updating = true;
-        PrivacyHint.Text = AiHint.Text;
-        ModelName.Text = snapshot.Settings.Ai.Mode == ModelMode.Local ? "本地 Whisper" : snapshot.Settings.Ai.Model;
         SettingsReminder.IsOn = Automatic.IsOn = snapshot.Settings.AutoRecordEnabled;
         updating = false;
         Folder.Text = snapshot.Settings.OutputDirectory;
@@ -514,6 +509,60 @@ public sealed partial class MainWindow : Window
     {
         if (((Button)sender).DataContext is RecordingFile file) Launch(new("explorer.exe", $"/select,\"{file.Path}\""));
     }
+    private void UpdateModelStatus()
+    {
+        var ai = current.Settings.Ai;
+        bool missing = WhisperModel.Find() == null;
+        DownloadModel.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+        ModelName.Text = ai.Mode == ModelMode.Local ? "本地 Whisper" : ai.Model;
+        AiHint.Text = PrivacyHint.Text = ai.Mode switch
+        {
+            ModelMode.Audio => "远程转写，上传录音",
+            _ when missing => "本地模型未安装 · 141 MiB",
+            ModelMode.Chat => "本地转写，仅上传文字",
+            _ => "本地转写，不上传"
+        };
+    }
+
+    private async void DownloadModelClick(object sender, RoutedEventArgs args) => await EnsureModelAsync();
+
+    private async Task<bool> EnsureModelAsync()
+    {
+        if (WhisperModel.Find() != null) return true;
+        if (modelDownload != null) return false;
+        var choice = await ShowDialogAsync(new ContentDialog
+        {
+            Title = "下载本地转写模型？",
+            Content = "Whisper Base · 约 141 MiB，来自 Hugging Face。录音和回听无需下载，也可在 AI 设置中配置远程语音转写。",
+            PrimaryButtonText = "下载模型", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+        });
+        if (choice != ContentDialogResult.Primary || exiting) return false;
+        using var cancel = modelDownload = new CancellationTokenSource();
+        var status = new TextBlock { Text = "正在连接…" };
+        var dialog = new ContentDialog { Title = "下载 Whisper Base", Content = status, CloseButtonText = "取消" };
+        var progress = new Progress<long>(bytes => status.Text = $"已下载 {bytes / 1048576d:F1} MiB");
+        var visible = ShowDialogAsync(dialog);
+        dialog.Closing += (_, _) => cancel.Cancel();
+        downloadTask = FetchModelAsync(progress, cancel.Token);
+        await downloadTask;
+        dialog.Hide();
+        await visible;
+        modelDownload = null;
+        if (exiting) return false;
+        UpdateModelStatus();
+        return WhisperModel.Find() != null;
+    }
+
+    private async Task FetchModelAsync(IProgress<long> progress, CancellationToken token)
+    {
+        try { await WhisperModel.DownloadAsync(progress, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            if (!exiting) ShowError("模型下载失败 · " + ex.Message);
+        }
+    }
+
     private async void ConfigureModel(object sender, RoutedEventArgs e)
     {
         var dialog = new ModelDialog(current.Settings.Ai);
@@ -562,6 +611,7 @@ public sealed partial class MainWindow : Window
         }
         if (transcript == null || transcript.ClosedByUser)
         {
+            if (ai.Mode != ModelMode.Audio && !await EnsureModelAsync()) return;
             if (ai.Mode != ModelMode.Local)
             {
                 Uri endpoint;
@@ -579,7 +629,11 @@ public sealed partial class MainWindow : Window
                 };
                 var decision = await ShowDialogAsync(confirm);
                 if (exiting || decision == ContentDialogResult.None) return;
-                if (decision == ContentDialogResult.Secondary) ai = new();
+                if (decision == ContentDialogResult.Secondary)
+                {
+                    if (!await EnsureModelAsync()) return;
+                    ai = new();
+                }
             }
             transcript = new(file, ai);
         }
@@ -642,6 +696,7 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        modelDownload?.Cancel();
         Player.Shutdown();
         AppWindow.Hide();
         clock.Stop();
