@@ -1,0 +1,246 @@
+using CallJot.Audio;
+using CallJot.Detection;
+using CallJot.Recording;
+using CallJot.Playback;
+using CallJot.Settings;
+using CallJot.Storage;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public class RecordingCoordinatorTests
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
+    private readonly RecordingStore store = new();
+    private readonly List<Session> sessions = [];
+    private readonly CallIdentity id = new(42, DateTime.UnixEpoch, 1);
+    private AppSettings Settings => new() { OutputDirectory = folder.FullName };
+    private RecordingCoordinator Create(AppSettings? value = null) => new(() =>
+    {
+        var session = new Session();
+        sessions.Add(session);
+        return session;
+    }, store, value ?? Settings, folder.FullName);
+    [TestCleanup] public void Cleanup() => folder.Delete(true);
+    private static CallStatus Connected(CallIdentity id) => new(new(id.RootProcessId, id.RootStartedUtc), CallPhase.Connected, id);
+
+    private sealed class Session : IRecordingSession
+    {
+        public event Action<Exception>? Failed;
+        public event Action<float, float>? Levels;
+        public int Pid, Stops;
+        public string Path = "";
+        public bool Disposed, DiskFull;
+        public Task StartAsync(int pid, string? microphone, string path, CancellationToken token)
+        {
+            Pid = pid;
+            Path = path;
+            if (microphone == "denied") throw new UnauthorizedAccessException("麦克风访问被拒绝");
+            using var output = new PcmOutput(File.OpenWrite(path));
+            output.Write([1, -1], 2);
+            Levels?.Invoke(.5f, .5f);
+            return Task.CompletedTask;
+        }
+        public void LoseDevice() => Failed?.Invoke(new IOException("设备已移除"));
+        public Task StopAsync()
+        {
+            Stops++;
+            if (DiskFull) throw new IOException("磁盘写入失败");
+            return Task.CompletedTask;
+        }
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    private static Task Accept(RecordingCoordinator c)
+    {
+        var request = c.Snapshot.Sessions.Single(s => s.State == RecordingState.AwaitingConfirmation);
+        return c.AnswerAsync(request.Id, request.Request, true);
+    }
+
+    [TestMethod]
+    public async Task LiveMarksBelongToFinalizedTakeAndOldControlsCannotStopRetry()
+    {
+        var c = Create();
+        await c.ObserveAsync([Connected(id)]);
+        Assert.IsFalse(await c.MarkAsync(id, 0, TimeSpan.Zero));
+        await Accept(c);
+        var first = c.Snapshot.Sessions.Single();
+        var mark = TimeSpan.FromMilliseconds(320);
+        Assert.IsTrue(await c.MarkAsync(id, first.Started, mark));
+        Assert.IsFalse(await c.MarkAsync(id, first.Started, mark + TimeSpan.FromMilliseconds(10)));
+        using (var output = new PcmOutput(File.Create(first.Path!))) output.Write(new float[96000], 96000);
+        await c.StopAsync(id, first.Started);
+        var history = PlaybackHistory.Load(first.Path!, TimeSpan.FromSeconds(1), folder.FullName);
+        Assert.AreEqual(mark, history.Bookmarks.Single());
+        await c.RetryAsync(id);
+        await Accept(c);
+        await c.StopAsync(id, first.Started);
+        Assert.IsFalse(await c.MarkAsync(id, first.Started, mark));
+        Assert.AreEqual(RecordingState.Recording, c.Snapshot.Sessions.Single().State);
+        await c.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task DeclineDisconnectAndOldResponsesCannotStartCapture()
+    {
+        var c = Create();
+        await c.ObserveAsync([Connected(id)]);
+        var first = c.Snapshot.Sessions.Single();
+        await c.ObserveAsync([Connected(id)]);
+        Assert.AreEqual(first.Request, c.Snapshot.Sessions.Single().Request);
+        Assert.IsEmpty(folder.GetFiles());
+        Assert.IsEmpty(sessions);
+        await c.AnswerAsync(id, first.Request, false);
+        await c.ObserveAsync([Connected(id)]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        await c.RetryAsync(id);
+        await c.AnswerAsync(id, first.Request, true);
+        var retry = c.Snapshot.Sessions.Single();
+        await c.ConfigureAsync(Settings with { AutoRecordEnabled = false });
+        await c.AnswerAsync(id, retry.Request, true);
+        await c.ConfigureAsync(Settings);
+        var last = c.Snapshot.Sessions.Single();
+        await c.ObserveAsync([new(default, CallPhase.Idle, null)]);
+        await c.AnswerAsync(id, last.Request, true);
+        Assert.IsEmpty(folder.GetFiles());
+        Assert.IsEmpty(sessions);
+    }
+
+    [TestMethod]
+    public async Task SimultaneousCallsRequireSeparateConsent()
+    {
+        var c = Create();
+        var other = id with { RootProcessId = 99 };
+        await c.ObserveAsync([Connected(id), Connected(other)]);
+        var requests = c.Snapshot.Sessions;
+        await c.AnswerAsync(id, requests[1].Request, true);
+        Assert.IsEmpty(sessions);
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => c.AnswerAsync(other, requests[1].Request, true)));
+        Assert.AreEqual(99, sessions.Single().Pid);
+        await c.ShutdownAsync();
+        await c.AnswerAsync(id, requests[0].Request, true);
+        Assert.AreEqual(1, sessions.Single().Stops);
+    }
+
+    [TestMethod]
+    public async Task OnlyConfirmedTreeStartsAndGraceEndsOnce()
+    {
+        var c = Create();
+        var machine = new CallStateMachine();
+        var root = new ProcessRoot(42, DateTime.UnixEpoch);
+        var other = new CallStatus(new(53, DateTime.UnixEpoch), CallPhase.Pending, null);
+        int ticks = 0;
+        Task Feed(CallObservation sample) => c.ObserveAsync([other, new(root, machine.Observe(sample, TimeSpan.FromMilliseconds(500 * ticks++)), machine.ActiveCall)]);
+        var dial = new CallObservation(42, root.StartedUtc, 3, true, true, false, false, false, false, true);
+        var ready = dial with { HasDurationControl = true, DurationReady = true };
+        var chat = dial with { WindowExists = false };
+        await Feed(chat); await Feed(dial); await Feed(chat); await Feed(ready);
+        Assert.IsEmpty(sessions);
+        await Feed(ready); await Feed(ready with { CallWindow = 4 });
+        await Accept(c);
+        await Feed(dial with { IsHidden = true }); await Feed(dial with { IsMinimized = true });
+        await Feed(chat with { ReadSucceeded = false }); await Feed(ready);
+        Assert.AreEqual(42, sessions.Single().Pid);
+        Assert.AreEqual(0, sessions[0].Stops);
+        for (int i = 0; i < 6; i++) await Feed(chat);
+        Assert.AreEqual(1, sessions.Single().Stops);
+        await Feed(ready); await Feed(ready);
+        await Accept(c);
+        await Feed(chat with { RootExists = false });
+        Assert.HasCount(2, sessions);
+        Assert.AreEqual(1, sessions[1].Stops);
+        Assert.IsTrue(sessions.All(s => s.Disposed));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSamplingSuppressionToggleAndReusedPid()
+    {
+        var c = Create();
+        var status = Connected(id);
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => c.ObserveAsync([status, status]))));
+        await Accept(c);
+        await c.StopAsync(id); await c.ObserveAsync([status]);
+        Assert.AreEqual(1, sessions.Single().Stops);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        await c.RetryAsync(id); await c.RetryAsync(id);
+        await Accept(c);
+        Assert.HasCount(2, sessions);
+        await c.ConfigureAsync(Settings with { AutoRecordEnabled = false });
+        await c.ObserveAsync([status]);
+        Assert.AreEqual(1, sessions[1].Stops);
+        await c.ConfigureAsync(Settings);
+        await Accept(c);
+        await c.ObserveAsync([Connected(id with { RootStartedUtc = DateTime.UnixEpoch.AddHours(1) })]);
+        await Accept(c);
+        await c.RetryAsync(id);
+        await c.ShutdownAsync(); await c.ShutdownAsync();
+        Assert.HasCount(4, sessions.Select(s => s.Path).Distinct().ToArray());
+        Assert.IsTrue(sessions.All(s => s.Stops == 1 && s.Disposed));
+    }
+
+    [TestMethod]
+    public async Task FailedStartAndWriteStayFailedUntilExplicitRetry()
+    {
+        var c = Create(Settings with { MicrophoneDeviceId = "denied" });
+        await c.ObserveAsync([Connected(id)]); await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        Assert.IsTrue(sessions.Single().Disposed);
+        Assert.IsEmpty(folder.GetFiles());
+        Assert.AreEqual("麦克风访问被拒绝", c.Snapshot.Sessions.Single().Error);
+        await c.ConfigureAsync(Settings); await c.RetryAsync(id);
+        await Accept(c);
+        sessions[1].DiskFull = true;
+        await c.StopAsync(id); await c.ObserveAsync([Connected(id)]);
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        Assert.AreEqual("中断", store.List(folder.FullName, []).Single().Status);
+        await c.RetryAsync(id);
+        await Accept(c);
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        c.Changed += s => { if (s.Sessions.Single().Error == "设备已移除") signal.TrySetResult(); };
+        sessions[2].LoseDevice();
+        await signal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.HasCount(3, sessions.Select(s => s.Path).Distinct().ToArray());
+        Assert.IsTrue(sessions.All(s => s.Disposed));
+    }
+
+    [TestMethod]
+    public async Task UnwritableDirectoryNeverFallsBackAndCorruptWavIsKept()
+    {
+        var file = Path.Combine(folder.FullName, "broken.wav");
+        File.WriteAllText(file, "damaged");
+        var c = Create(Settings with { OutputDirectory = file });
+        await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        Assert.IsEmpty(sessions);
+        await c.ConfigureAsync(Settings); await c.RetryAsync(id); await Accept(c); await c.StopAsync(id);
+        var rows = store.List(folder.FullName, []);
+        Assert.AreEqual("不可读取", rows.Single(r => !r.Playable).Status);
+        Assert.AreEqual("damaged", File.ReadAllText(file));
+        Assert.MatchesRegex(@"^\d{8}_\d{6}_\d{3}_[0-9A-Fa-f]{8}\.wav$", rows.Single(r => r.Playable).Name);
+    }
+
+    [TestMethod]
+    public void LibraryDurationAndSizeDoNotWrapAtDayOrGigabyteBoundaries()
+    {
+        Assert.AreEqual("25:02:03", RecordingFile.FormatDuration(new TimeSpan(1, 1, 2, 3)));
+        Assert.AreEqual($"{2d:F2} GB", RecordingFile.FormatSize(2L << 30));
+    }
+
+    [TestMethod]
+    public void SettingsAreReplacedOnlyAfterEditing()
+    {
+        var path = Path.Combine(folder.FullName, "settings.json");
+        Assert.IsTrue(AppSettings.Load(path, out var warning).AutoRecordEnabled);
+        Assert.IsNull(warning);
+        File.WriteAllText(path, "{");
+        Assert.AreEqual(new AppSettings(), AppSettings.Load(path, out warning));
+        Assert.IsNotNull(warning);
+        Assert.AreEqual("{", File.ReadAllText(path));
+        var settings = Settings with { AutoRecordEnabled = false, MicrophoneDeviceId = "mic" };
+        settings.Save(path);
+        Assert.AreEqual(settings, AppSettings.Load(path, out warning));
+        Assert.IsNull(warning);
+        Assert.HasCount(1, folder.GetFiles());
+    }
+}

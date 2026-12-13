@@ -1,0 +1,96 @@
+<Window x:Class="CallJot.Diagnostics.CallDiagnostics"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="通话识别诊断">
+    <Grid Background="{StaticResource PageBrush}" RowDefinitions="Auto,*,Auto">
+        <Grid Margin="22,16,22,12" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <StackPanel Spacing="3" VerticalAlignment="Center">
+                <TextBlock x:Name="MonitorState" AutomationProperties.AutomationId="MonitorState" Text="实时监测" Style="{StaticResource SectionHeading}" HorizontalAlignment="Left" />
+                <TextBlock x:Name="SampleTime" AutomationProperties.AutomationId="SampleTime" Text="等待首次采样" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="PauseMonitor" AutomationProperties.AutomationId="PauseMonitor" Click="ToggleMonitor"
+                    ToolTipService.ToolTip="仅暂停此页更新，通话识别和录音继续运行">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <FontIcon x:Name="PauseIcon" Glyph="&#xE769;" FontSize="14" />
+                    <TextBlock x:Name="PauseLabel" Text="暂停监测" />
+                </StackPanel>
+            </Button>
+            <Button Grid.Column="2" x:Name="RefreshSample" AutomationProperties.AutomationId="RefreshSample" Click="Refresh"
+                    ToolTipService.ToolTip="查看检测器的下一次采样，不扫描控件树" AutomationProperties.Name="刷新采样">
+                <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE72C;" FontSize="14" /><TextBlock Text="刷新" /></StackPanel>
+            </Button>
+            <Button Grid.Column="3" x:Name="CopyReport" AutomationProperties.AutomationId="CopyReport" Style="{StaticResource AccentButtonStyle}"
+                    Content="复制报告" Click="Copy" IsEnabled="False" ToolTipService.ToolTip="复制当前采样、变化记录和已读取的窗口结构" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+            <StackPanel Margin="22,4,22,6" Spacing="12">
+                <Border Style="{StaticResource Card}" Padding="0">
+                    <StackPanel>
+                        <Grid Background="{StaticResource StudioFill}" CornerRadius="11,11,0,0" Padding="18,16" ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                            <Border Background="{StaticResource Mint}" Width="44" Height="44" CornerRadius="22" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE9D9;" FontSize="22" Foreground="{StaticResource Accent}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="5">
+                                <TextBlock x:Name="Summary" AutomationProperties.AutomationId="DiagnosticSummary" Text="等待检测数据" FontSize="22"
+                                           FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="Advice" AutomationProperties.AutomationId="DiagnosticAdvice" Foreground="{StaticResource TimerInk}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Padding="18,12,18,14" Spacing="8">
+                            <Grid x:Name="ColumnLabels" ColumnDefinitions="1.2*,1.25*,*,*,*" ColumnSpacing="8" Visibility="Collapsed">
+                                <TextBlock Text="微信根进程" Style="{StaticResource Hint}" />
+                                <TextBlock Grid.Column="1" Text="当前阶段" Style="{StaticResource Hint}" />
+                                <TextBlock Grid.Column="2" Text="通话窗口" Style="{StaticResource Hint}" />
+                                <TextBlock Grid.Column="3" Text="计时控件" Style="{StaticResource Hint}" />
+                                <TextBlock Grid.Column="4" Text="接通确认" Style="{StaticResource Hint}" />
+                            </Grid>
+                            <ItemsControl x:Name="RootRows" AutomationProperties.AutomationId="RootRows" AutomationProperties.Name="各微信进程的通话识别状态">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="1.2*,1.25*,*,*,*" ColumnSpacing="8" Padding="0,8" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
+                                            <TextBlock Text="{Binding Process}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Phase}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Window}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="3" Text="{Binding Timer}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="4" Text="{Binding Confirmation}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="每 0.5 秒采样，计时控件连续两次可见且就绪后确认接通。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="状态变化" Style="{StaticResource SectionHeading}" HorizontalAlignment="Left" />
+                            <TextBlock Grid.Column="1" Text="最近 40 条 · 仅本次窗口有效" Style="{StaticResource Hint}" />
+                        </Grid>
+                        <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+                            <TextBlock x:Name="ChangeLog" AutomationProperties.AutomationId="ChangeLog" IsTextSelectionEnabled="True" LineHeight="24"
+                                       FontFamily="Consolas, Microsoft YaHei UI" Text="等待首次采样" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="窗口结构" Style="{StaticResource SectionHeading}" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="InspectionHint" Text="按需读取，不自动刷新" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ProgressRing Grid.Column="1" x:Name="Inspecting" IsActive="False" Width="20" Height="20" />
+                            <Button Grid.Column="2" x:Name="InspectWindows" AutomationProperties.AutomationId="InspectWindows" Content="读取窗口结构" Click="Inspect" />
+                        </Grid>
+                        <TextBox x:Name="Structure" AutomationProperties.Name="微信窗口结构快照" AutomationProperties.AutomationId="Structure"
+                                 Visibility="Collapsed" IsReadOnly="True" AcceptsReturn="True" MaxHeight="230" TextWrapping="NoWrap"
+                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="13" Padding="10" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <TextBlock Grid.Row="2" x:Name="Notice" Style="{StaticResource Hint}" Margin="22,10,22,14" TextWrapping="Wrap"
+                   Text="只读诊断 · 不记录联系人姓名、聊天内容或音频，关闭后清空记录。" />
+    </Grid>
+</Window>

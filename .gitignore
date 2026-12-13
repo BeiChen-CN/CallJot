@@ -1,0 +1,53 @@
+# Visual Studio, Rider and local tool state
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.DotSettings.user
+*.userosscache
+*.sln.docstates
+Thumbs.db
+.DS_Store
+
+# Managed and packaged output
+[Bb]in/
+[Oo]bj/
+TestResults/
+artifacts/
+publish/
+packaging/compiler/
+packaging/nsis.7z
+*.exe
+*.dll
+*.pdb
+*.msix
+*.nupkg
+*.zip
+*.log
+*.tmp
+*.partial
+
+# Downloaded speech models
+**/Models/*.bin
+**/Models/*.onnx
+
+# Local recordings, transcripts, playback history and credentials
+Recordings/
+Playback/*.json
+*.wav
+*.wav.interrupted
+*.mp3
+*.m4a
+*.flac
+*.srt
+*.vtt
+*.txt
+settings.json
+*.local.json
+.env
+.env.*
+*.pfx
+*.p12
+*.key
+*.pem

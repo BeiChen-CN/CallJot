@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Product>声笺 · CallJot</Product>
+    <Copyright>Copyright (c) 2026 BeiChen-CN</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/BeiChen-CN/CallJot</RepositoryUrl>
+    <AssemblyTitle>声笺 · CallJot</AssemblyTitle>
+    <Description>微信通话录音与本地转写</Description>
+    <WhisperModel>$(MSBuildProjectDirectory)\Models\ggml-base.bin</WhisperModel>
+    <WhisperSha256>60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe</WhisperSha256>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/CallJot.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CallJot.Tests" />
+    <Content Include="Assets/*.png;Assets/*.ico" CopyToOutputDirectory="PreserveNewest" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" PrivateAssets="build;buildTransitive;analyzers;contentFiles" />
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <Content Include="Models/ggml-base.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Models/Whisper.LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="NAudio.Extras" Version="3.3.0" />
+  </ItemGroup>
+  <Target Name="PrepareWhisperModel" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <DownloadFile Condition="!Exists('$(WhisperModel)')"
+                  SourceUrl="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+                  DestinationFolder="$(MSBuildProjectDirectory)\Models" DestinationFileName="ggml-base.bin.partial" />
+    <PropertyGroup>
+      <ModelToCheck Condition="Exists('$(WhisperModel)')">$(WhisperModel)</ModelToCheck>
+      <ModelToCheck Condition="'$(ModelToCheck)' == ''">$(WhisperModel).partial</ModelToCheck>
+    </PropertyGroup>
+    <GetFileHash Files="$(ModelToCheck)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualModelSha256" />
+    </GetFileHash>
+    <Error Condition="'$(ActualModelSha256)' != '$(WhisperSha256)'" Text="Whisper 模型校验失败，请删除 $(ModelToCheck) 后重新构建。" />
+    <Move Condition="!Exists('$(WhisperModel)')" SourceFiles="$(ModelToCheck)" DestinationFiles="$(WhisperModel)" />
+  </Target>
+  <Target Name="PublishCompiledViews" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <CompiledView Include="$(TargetDir)**/*.xbf;$(TargetDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(CompiledView)">
+        <RelativePath>%(CompiledView.RecursiveDir)%(CompiledView.Filename)%(CompiledView.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

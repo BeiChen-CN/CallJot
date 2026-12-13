@@ -1,0 +1,56 @@
+using System.Text.Json;
+
+namespace CallJot.Settings;
+
+internal sealed record AppSettings
+{
+    public bool AutoRecordEnabled { get; init; } = true;
+    public string OutputDirectory { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WeChatCallRecorder", "Recordings");
+    public string? MicrophoneDeviceId { get; init; }
+    public ModelSettings Ai { get; init; } = new();
+    public AppearanceSettings Appearance { get; init; } = new();
+    public IslandSettings Island { get; init; } = new();
+    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeChatCallRecorder", "settings.json");
+
+    internal static AppSettings Load(string path, out string? warning)
+    {
+        warning = null;
+        try
+        {
+            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
+            if (settings == null || string.IsNullOrWhiteSpace(settings.OutputDirectory) || !Path.IsPathFullyQualified(settings.OutputDirectory))
+                throw new JsonException("录音目录无效");
+            if (settings.Ai is not { Url: not null, Model: not null } || !Enum.IsDefined(settings.Ai.Mode))
+                throw new JsonException("AI 配置无效");
+            if (settings.Island is not { IsValid: true })
+            {
+                warning = "灵动岛设置无效，已恢复默认位置和样式。";
+                settings = settings with { Island = new() };
+            }
+            if (settings.Appearance is not { IsValid: true })
+            {
+                warning = "无法识别已保存的外观，已恢复默认外观。";
+                return settings with { Appearance = new() };
+            }
+            return settings;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            warning = $"无法读取设置，已使用默认值。{e.Message}";
+            return new();
+        }
+    }
+
+    internal void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(this));
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+    }
+}

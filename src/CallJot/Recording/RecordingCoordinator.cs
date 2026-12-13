@@ -1,0 +1,217 @@
+using System.Diagnostics;
+using CallJot.Detection;
+using CallJot.Playback;
+using CallJot.Settings;
+using CallJot.Storage;
+
+namespace CallJot.Recording;
+
+internal enum RecordingState { Idle, AwaitingConfirmation, Starting, Recording, Stopping, Failed, Suppressed }
+internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Active, bool Stale,
+    long Started, string? Path, string? Error, long Request = 0);
+internal record RecorderSnapshot(AppSettings Settings, CallPhase Phase, RecordingStatus[] Sessions, string? Result);
+
+internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactory, RecordingStore store, AppSettings initial,
+    string? historyDirectory = null)
+{
+    private sealed class Entry(CallIdentity id)
+    {
+        internal RecordingStatus Status = new(id, RecordingState.Idle, true, false, 0, null, null);
+        internal IRecordingSession? Session;
+        internal List<TimeSpan>? Marks;
+    }
+
+    private readonly SemaphoreSlim gate = new(1);
+    private readonly Dictionary<CallIdentity, Entry> entries = [];
+    private AppSettings settings = initial;
+    private bool exiting;
+    private long nextRequest;
+    private CallPhase phase = CallPhase.WeixinUnavailable;
+    private string? result;
+    internal event Action<RecorderSnapshot>? Changed;
+    internal event Action<CallIdentity, float, float>? Levels;
+    internal RecorderSnapshot Snapshot => new(settings, phase, entries.Values.Select(e => e.Status).ToArray(), result);
+    private void Publish() => Changed?.Invoke(Snapshot);
+
+    private async Task Serialize(Func<Task> operation)
+    {
+        await gate.WaitAsync().ConfigureAwait(false);
+        try { if (!exiting) await operation().ConfigureAwait(false); }
+        finally { gate.Release(); }
+    }
+
+    internal Task ObserveAsync(CallStatus[] observations) => Serialize(async () =>
+    {
+        var next = observations.Max(o => o.Phase);
+        bool changed = phase != next;
+        phase = next;
+        foreach (var (id, entry) in entries.ToArray())
+        {
+            var observation = Array.Find(observations, o => o.ActiveCall == id);
+            if (observation != null)
+            {
+                if (entry.Status.Stale != observation.IsStale)
+                {
+                    entry.Status = entry.Status with { Stale = observation.IsStale };
+                    changed = true;
+                }
+                continue;
+            }
+            if (!entry.Status.Active) continue;
+            entry.Status = entry.Status with { Active = false };
+            await Stop(entry, RecordingState.Idle);
+            if (entry.Status.State != RecordingState.Failed) entries.Remove(id);
+            changed = true;
+        }
+        foreach (var item in observations)
+        {
+            if (item.ActiveCall is not { } id || entries.ContainsKey(id)) continue;
+            foreach (var old in entries.Where(e => !e.Value.Status.Active).Select(e => e.Key).ToArray()) entries.Remove(old);
+            var entry = entries[id] = new Entry(id);
+            if (settings.AutoRecordEnabled) RequestConfirmation(entry);
+            else entry.Status = entry.Status with { State = RecordingState.Suppressed };
+            changed = true;
+        }
+        if (changed) Publish();
+    });
+
+    internal Task StopAsync(CallIdentity id, long? started = null) => Serialize(async () =>
+    {
+        if (entries.TryGetValue(id, out var entry) && entry.Session != null &&
+            (started == null || entry.Status.Started == started)) await Stop(entry, RecordingState.Suppressed);
+    });
+
+    internal async Task<bool> MarkAsync(CallIdentity id, long started, TimeSpan elapsed)
+    {
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (exiting || !entries.TryGetValue(id, out var entry) || entry.Status.State != RecordingState.Recording ||
+                entry.Status.Started != started || elapsed < TimeSpan.Zero) return false;
+            var marks = entry.Marks ??= [];
+            if (marks.Count > 0 && elapsed - marks[^1] < PlaybackHistory.MinimumGap) return false;
+            marks.Add(elapsed);
+            return true;
+        }
+        finally { gate.Release(); }
+    }
+
+    private void RequestConfirmation(Entry entry)
+    {
+        entry.Status = entry.Status with { State = RecordingState.AwaitingConfirmation, Request = ++nextRequest, Started = 0 };
+    }
+
+    internal Task AnswerAsync(CallIdentity id, long request, bool accepted) => Serialize(async () =>
+    {
+        if (!entries.TryGetValue(id, out var entry) || !entry.Status.Active ||
+            entry.Status.State != RecordingState.AwaitingConfirmation || entry.Status.Request != request) return;
+        if (accepted) await Start(entry);
+        else
+        {
+            entry.Status = entry.Status with { State = RecordingState.Suppressed };
+            Publish();
+        }
+    });
+
+    internal Task RetryAsync(CallIdentity id) => Serialize(() =>
+    {
+        if (entries.TryGetValue(id, out var entry) && entry.Status.Active &&
+            entry.Status.State is RecordingState.Suppressed or RecordingState.Failed)
+        {
+            RequestConfirmation(entry);
+            Publish();
+        }
+        return Task.CompletedTask;
+    });
+
+    internal Task ConfigureAsync(AppSettings value) => Serialize(async () =>
+    {
+        if (entries.Values.Any(e => e.Session != null) &&
+            (settings.MicrophoneDeviceId != value.MicrophoneDeviceId || settings.OutputDirectory != value.OutputDirectory))
+            throw new InvalidOperationException("录音中无法更改麦克风或目录");
+        bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
+        settings = value;
+        if (toggle)
+        {
+            foreach (var entry in entries.Values.Where(e => e.Status.Active))
+            {
+                if (value.AutoRecordEnabled && entry.Session == null && entry.Status.State != RecordingState.AwaitingConfirmation)
+                    RequestConfirmation(entry);
+                else if (!value.AutoRecordEnabled && entry.Status.State == RecordingState.AwaitingConfirmation)
+                    entry.Status = entry.Status with { State = RecordingState.Suppressed };
+                else if (!value.AutoRecordEnabled && entry.Session != null) await Stop(entry, RecordingState.Suppressed);
+            }
+        }
+        Publish();
+    });
+
+    internal Task ShutdownAsync() => Serialize(async () =>
+    {
+        exiting = true;
+        foreach (var entry in entries.Values) await Stop(entry, RecordingState.Idle);
+    });
+
+    private async Task Start(Entry entry)
+    {
+        result = null;
+        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0 };
+        Publish();
+        try
+        {
+            string path = store.Reserve(settings.OutputDirectory);
+            entry.Status = entry.Status with { Path = path };
+            var session = entry.Session = sessionFactory();
+            var id = entry.Status.Id;
+            session.Levels += (remote, mic) => Levels?.Invoke(id, remote, mic);
+            session.Failed += error => _ = Task.Run(() => Serialize(async () =>
+            {
+                if (entry.Session == session) await Stop(entry, RecordingState.Failed, error);
+            }));
+            await session.StartAsync(id.RootProcessId, settings.MicrophoneDeviceId, path, CancellationToken.None);
+            entry.Status = entry.Status with { State = RecordingState.Recording, Started = Stopwatch.GetTimestamp() };
+            Publish();
+        }
+        catch (Exception error) { await Stop(entry, RecordingState.Failed, error); }
+    }
+
+    private async Task Stop(Entry entry, RecordingState target, Exception? error = null)
+    {
+        if (entry.Session is { } session)
+        {
+            entry.Status = entry.Status with { State = RecordingState.Stopping };
+            Publish();
+            try { await session.StopAsync(); } catch (Exception e) { error ??= e; }
+            try { await session.DisposeAsync(); } catch (Exception e) { error ??= e; }
+            entry.Session = null;
+        }
+        else if (error == null) return;
+
+        string? message = error?.Message;
+        if (error != null && entry.Status.Path is { } path)
+        {
+            try { store.Interrupt(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += " · " + e.Message; }
+        }
+        result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录音中断";
+        if (entry.Marks is { Count: > 0 } marks)
+        {
+            entry.Marks = null;
+            var file = RecordingStore.Read(new FileInfo(entry.Status.Path!));
+            if (file.Length is { } length && length > TimeSpan.Zero)
+            {
+                try
+                {
+                    var history = PlaybackHistory.Load(file.Path, length, historyDirectory);
+                    foreach (var mark in marks) history.Add(mark < length ? mark : length - TimeSpan.FromTicks(1));
+                    history.Save();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    result += " · 书签保存失败";
+                }
+            }
+        }
+        entry.Status = entry.Status with { State = error == null ? target : RecordingState.Failed, Error = message };
+        Publish();
+    }
+}

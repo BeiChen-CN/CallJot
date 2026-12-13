@@ -1,0 +1,81 @@
+<UserControl x:Class="CallJot.Playback.PlayerDock"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" IsTabStop="False">
+    <UserControl.Resources>
+        <Style x:Key="Transport" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="40" /><Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="20" />
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Border x:Name="Shade" Background="#12141C" Opacity="0" Visibility="Collapsed" Tapped="Dismiss" />
+        <Border x:Name="Sheet" VerticalAlignment="Bottom" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" BorderBrush="{StaticResource PanelEdge}" BorderThickness="0,1,0,0" CornerRadius="18,18,0,0">
+            <Border.RenderTransform><TranslateTransform x:Name="SheetOffset" /></Border.RenderTransform>
+            <Grid Padding="22,0,22,10" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="0">
+                <Grid x:Name="Handle" Height="28" Background="Transparent" Visibility="Collapsed" ManipulationMode="TranslateY" ManipulationDelta="DragSheet" ManipulationCompleted="FinishDrag">
+                    <Border Background="{StaticResource Subtle}" Width="52" Height="6" CornerRadius="3" Opacity="0.55" />
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Height="40">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center" HorizontalAlignment="Left">
+                        <FontIcon Glyph="&#xE8D6;" FontSize="16" Foreground="{StaticResource Accent}" />
+                        <TextBlock Grid.Column="1" x:Name="TrackName" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" x:Name="State" Style="{StaticResource Hint}" />
+                    </Grid>
+                    <Button Grid.Column="1" x:Name="Expand" Style="{StaticResource QuietButton}" Click="ToggleSheet" Content="展开播放器" />
+                    <Button Grid.Column="2" Style="{StaticResource Transport}" Click="ClosePlayer" AutomationProperties.Name="关闭播放器" ToolTipService.ToolTip="关闭播放器"><FontIcon Glyph="&#xE711;" FontSize="14" /></Button>
+                </Grid>
+                <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14">
+                    <StackPanel x:Name="Controls" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Style="{StaticResource Transport}" AutomationProperties.Name="后退 10 秒" ToolTipService.ToolTip="后退 10 秒（←）" Click="Backward"><FontIcon Glyph="&#xED3C;" FontSize="20" /></Button>
+                        <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Width="44" Height="44" Padding="0" CornerRadius="22" Click="PlayPause" AutomationProperties.Name="播放或暂停" ToolTipService.ToolTip="播放或暂停（空格）">
+                            <Canvas Width="24" Height="24"><Polygon x:Name="LeftShape" Fill="{StaticResource AccentText}" /><Polygon x:Name="RightShape" Fill="{StaticResource AccentText}" /></Canvas>
+                        </Button>
+                        <Button Style="{StaticResource Transport}" AutomationProperties.Name="前进 10 秒" ToolTipService.ToolTip="前进 10 秒（→）" Click="Forward"><Grid><FontIcon Glyph="&#xE72C;" FontSize="20" /><TextBlock Text="10" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid></Button>
+                    </StackPanel>
+                    <Grid x:Name="Timeline" Grid.Column="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                        <TextBlock x:Name="Elapsed" FontFamily="Consolas" VerticalAlignment="Center" Text="00:00:00" />
+                        <Grid Grid.Column="1" x:Name="Track" Height="44" SizeChanged="TrackResized">
+                            <Grid x:Name="Wave" Margin="6,0" IsHitTestVisible="False">
+                                <Border Height="1" Background="{StaticResource MeterTrack}" VerticalAlignment="Center" />
+                                <Path x:Name="Envelope" Fill="{StaticResource Subtle}" Opacity="0.48" />
+                                <Path x:Name="Played" Fill="{StaticResource Accent}"><Path.Clip><RectangleGeometry x:Name="PlayedClip" /></Path.Clip></Path>
+                                <Canvas x:Name="Pins" />
+                                <Border Width="2" Background="{StaticResource Accent}" HorizontalAlignment="Left"><Border.RenderTransform><TranslateTransform x:Name="CursorOffset" /></Border.RenderTransform></Border>
+                            </Grid>
+                            <Slider x:Name="SeekBar" Minimum="0" Maximum="1" StepFrequency="0.01" Opacity="0" VerticalAlignment="Stretch" AutomationProperties.Name="波形播放位置（秒）" IsThumbToolTipEnabled="False" ValueChanged="SeekChanged" GotFocus="SeekFocus" LostFocus="SeekFocus" />
+                            <Border x:Name="ScrubArea" Background="Transparent" ManipulationMode="None" PointerPressed="BeginScrub" PointerMoved="ShowTime" PointerReleased="EndScrub" PointerCaptureLost="CancelScrub" PointerCanceled="CancelScrub" />
+                            <Border x:Name="FocusRing" IsHitTestVisible="False" Visibility="Collapsed" BorderBrush="{StaticResource Accent}" CornerRadius="5" BorderThickness="2" />
+                            <Canvas IsHitTestVisible="False"><Border x:Name="Bubble" Width="94" Height="36" Background="#26282C" CornerRadius="8" Opacity="0" Canvas.Top="-34"><Border.RenderTransform><TranslateTransform x:Name="BubbleOffset" /></Border.RenderTransform><TextBlock x:Name="HoverTime" FontFamily="Consolas" FontSize="15" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border></Canvas>
+                        </Grid>
+                        <TextBlock Grid.Column="2" x:Name="Duration" FontFamily="Consolas" Foreground="{StaticResource Subtle}" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Grid.Column="2" x:Name="Options" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Style="{StaticResource Transport}" AutomationProperties.Name="播放音量" ToolTipService.ToolTip="播放音量"><FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="17" />
+                            <Button.Flyout><Flyout><Slider x:Name="Volume" AutomationProperties.Name="音量" Minimum="0" Maximum="100" Value="80" Width="175" Header="音量" ValueChanged="VolumeChanged" /></Flyout></Button.Flyout>
+                        </Button>
+                        <ComboBox x:Name="Rate" AutomationProperties.Name="播放倍速" SelectedIndex="2" SelectionChanged="RateChanged" MinWidth="90">
+                            <x:String>0.5×</x:String><x:String>0.75×</x:String><x:String>1×</x:String><x:String>1.25×</x:String><x:String>1.5×</x:String><x:String>1.75×</x:String><x:String>2×</x:String>
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+                <StackPanel Grid.Row="3" x:Name="Details" Visibility="Collapsed" Spacing="12" Margin="0,16,0,10">
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+                        <Button Content="设置 A 点" Click="SetStart" />
+                        <Button Grid.Column="1" Content="设置 B 点" Click="SetEnd" />
+                        <Button Grid.Column="2" x:Name="ClearRegion" Click="ClearLoop" Content="清除循环" />
+                        <TextBlock Grid.Column="3" x:Name="LoopStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                        <Button Grid.Column="4" Content="添加书签" Click="Bookmark" Style="{StaticResource AccentButtonStyle}" />
+                    </Grid>
+                    <Border Background="{StaticResource PanelFill}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+                            <TextBlock Text="时间书签" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="NoMarks" Grid.Column="1" Text="暂无书签" Style="{StaticResource Hint}" />
+                            <ScrollViewer Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" MinHeight="42"><StackPanel x:Name="Marks" Orientation="Horizontal" Spacing="8" /></ScrollViewer>
+                        </Grid>
+                    </Border>
+                    <TextBlock x:Name="Help" Visibility="Collapsed" Style="{StaticResource Hint}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

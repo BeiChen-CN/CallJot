@@ -1,0 +1,78 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+
+namespace CallJot.Settings;
+
+[JsonConverter(typeof(JsonStringEnumConverter<ModelMode>))]
+internal enum ModelMode { Local, Chat, Audio }
+
+internal sealed record ModelSettings
+{
+    public ModelMode Mode { get; init; }
+    public string Url { get; init; } = "";
+    public string Model { get; init; } = "";
+    public string? EncryptedKey { get; init; }
+
+    internal Uri Endpoint()
+    {
+        if (!Uri.TryCreate(Url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new ArgumentException("请输入 HTTPS 服务地址，不含账号、参数或片段。本机服务也可用 HTTP。");
+        var path = uri.AbsolutePath.TrimEnd('/');
+        const string chat = "/chat/completions", audio = "/audio/transcriptions";
+        var suffix = Mode switch
+        {
+            ModelMode.Chat => chat,
+            ModelMode.Audio => audio,
+            _ => throw new ArgumentException("请选择远程接口类型。")
+        };
+        if (path.EndsWith(Mode == ModelMode.Chat ? audio : chat, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("URL 与所选接口类型不匹配，请填写基础地址或对应的完整接口地址。");
+        if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) path += suffix;
+        return new Uri(uri.GetLeftPart(UriPartial.Authority) + path);
+    }
+
+    internal ModelSettings Edit(ModelMode mode, string url, string model, string key, bool remove)
+    {
+        var value = this with { Mode = mode, Url = url.Trim(), Model = model.Trim() };
+        if (mode == ModelMode.Local) return this with { Mode = mode, EncryptedKey = remove ? null : EncryptedKey };
+        var endpoint = value.Endpoint();
+        if (string.IsNullOrWhiteSpace(value.Model)) throw new ArgumentException("请填写服务商提供的模型名称。");
+        key = key.Trim();
+        if (remove) return value with { EncryptedKey = null };
+        if (key.Length == 0)
+        {
+            if (EncryptedKey != null && (!Uri.TryCreate(Url, UriKind.Absolute, out var old) ||
+                old.GetLeftPart(UriPartial.Authority) != endpoint.GetLeftPart(UriPartial.Authority)))
+                throw new ArgumentException("服务地址已变更，请重新输入 API Key 或勾选清除密钥。");
+            return value;
+        }
+        if (key.Any(c => c is < '!' or > '~')) throw new ArgumentException("API Key 不能包含空格、换行或非英文字符。");
+        byte[] bytes = Encoding.UTF8.GetBytes(key);
+        try
+        {
+            var encrypted = ProtectedData.Protect(bytes, Entropy(endpoint), DataProtectionScope.CurrentUser);
+            return value with { EncryptedKey = Convert.ToBase64String(encrypted) };
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static byte[] Entropy(Uri endpoint) => Encoding.UTF8.GetBytes("WeChatCallRecorder/" + endpoint.GetLeftPart(UriPartial.Authority));
+
+    internal string? ReadKey()
+    {
+        if (EncryptedKey == null) return null;
+        try
+        {
+            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(EncryptedKey), Entropy(Endpoint()), DataProtectionScope.CurrentUser);
+            try { return Encoding.UTF8.GetString(bytes); }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        catch (Exception e) when (e is FormatException or CryptographicException)
+        {
+            throw new InvalidOperationException("无法解密已保存的密钥，请在 AI 设置中重新输入 API Key。");
+        }
+    }
+}
