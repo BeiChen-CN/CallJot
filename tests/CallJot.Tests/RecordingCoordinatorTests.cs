@@ -58,6 +58,33 @@ public class RecordingCoordinatorTests
     }
 
     [TestMethod]
+    public async Task VideoChoiceUsesConfirmedWindowAndEditedDisplayName()
+    {
+        var details = new CallDetails(324, 123, true, "联系人");
+        var video = new Session();
+        var c = new RecordingCoordinator(() => throw new AssertFailedException("unexpected audio"), store, Settings, folder.FullName,
+            (target, _) => { Assert.AreEqual(details, target); return video; });
+        await c.ObserveAsync([Connected(id) with { Details = details }]);
+        Assert.IsEmpty(folder.GetFiles());
+        await c.AnswerAsync(id, c.Snapshot.Sessions.Single().Request, true, true, "小王");
+        Assert.EndsWith("_小王.mp4", video.Path);
+        Assert.IsTrue(c.Snapshot.Sessions.Single().Video);
+        await c.ShutdownAsync();
+        Assert.AreEqual(1, video.Stops);
+    }
+
+    [TestMethod]
+    public async Task VideoCannotStartWithoutValidWindow()
+    {
+        var c = Create();
+        await c.ObserveAsync([Connected(id)]);
+        await c.AnswerAsync(id, c.Snapshot.Sessions.Single().Request, true, true);
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        Assert.IsEmpty(sessions);
+        Assert.IsEmpty(folder.GetFiles());
+    }
+
+    [TestMethod]
     public async Task LiveMarksBelongToFinalizedTakeAndOldControlsCannotStopRetry()
     {
         var c = Create();
@@ -217,7 +244,7 @@ public class RecordingCoordinatorTests
         var rows = store.List(folder.FullName, []);
         Assert.AreEqual("不可读取", rows.Single(r => !r.Playable).Status);
         Assert.AreEqual("damaged", File.ReadAllText(file));
-        Assert.MatchesRegex(@"^\d{8}_\d{6}_\d{3}_[0-9A-Fa-f]{8}\.wav$", rows.Single(r => r.Playable).Name);
+        Assert.MatchesRegex(@"^\d{8}_未知联系人\.wav$", rows.Single(r => r.Playable).Name);
     }
 
     [TestMethod]

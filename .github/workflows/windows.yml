@@ -1,0 +1,66 @@
+name: Windows build and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content src/CallJot/CallJot.csproj -Raw)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match the project version' }
+      - run: dotnet build CallJot.sln -c Release
+      - name: Run MSTest behavior suite
+        run: dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory!=InteractiveDesktop' --report-trx
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests
+          path: '**/*.trx'
+          if-no-files-found: warn
+      - name: Package and verify distributions
+        shell: pwsh
+        run: |
+          ./packaging/Build-Installer.ps1 -SharedRuntime
+          ./packaging/Build-Installer.ps1
+          ./packaging/Test-Packages.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            artifacts/CallJot*.exe
+            artifacts/CallJot*.zip
+            artifacts/SHA256SUMS
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-packages
+          path: release
+      - name: Publish tested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY" --title "声笺 · CallJot $GITHUB_REF_NAME" CallJot*.exe CallJot*.zip SHA256SUMS

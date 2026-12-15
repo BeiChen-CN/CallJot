@@ -6,12 +6,15 @@ internal sealed record CallObservation(int RootProcessId, DateTime RootStartedUt
     bool IsMinimized, bool IsHidden, bool ReadSucceeded);
 internal sealed record CallIdentity(int RootProcessId, DateTime RootStartedUtc, long Sequence);
 internal readonly record struct ProcessRoot(int Id, DateTime StartedUtc);
-internal record CallStatus(ProcessRoot Root, CallPhase Phase, CallIdentity? ActiveCall, bool IsStale = false);
+internal record CallStatus(ProcessRoot Root, CallPhase Phase, CallIdentity? ActiveCall, bool IsStale = false,
+    CallDetails? Details = null);
 
-internal sealed class CallStateMachine
+internal sealed class CallStateMachine(DetectionRules rules)
 {
+    internal CallStateMachine() : this(DetectionRules.BuiltIn) { }
+
     private TimeSpan? missingSince, unreadableSince;
-    private int confirmations;
+    internal int Confirmations { get; private set; }
     private long sequence;
     private ProcessRoot? root;
     public CallIdentity? ActiveCall { get; private set; }
@@ -21,7 +24,7 @@ internal sealed class CallStateMachine
     private void Reset()
     {
         ActiveCall = null;
-        confirmations = 0;
+        Confirmations = 0;
         TrackedWindow = 0;
         missingSince = unreadableSince = null;
         IsStale = false;
@@ -43,7 +46,7 @@ internal sealed class CallStateMachine
             if (destroyed || (readable && !o.HasDurationControl))
             {
                 missingSince ??= now;
-                if (now - missingSince >= TimeSpan.FromSeconds(2)) Reset();
+                if (now - missingSince >= rules.EndGrace) Reset();
             }
             else missingSince = null;
 
@@ -52,18 +55,18 @@ internal sealed class CallStateMachine
                 if (readable && o.HasDurationControl) TrackedWindow = o.CallWindow;
                 if (o.ReadSucceeded && (visible || o.HasDurationControl)) unreadableSince = null;
                 else unreadableSince ??= now;
-                IsStale = now - unreadableSince >= TimeSpan.FromSeconds(5);
+                IsStale = now - unreadableSince >= rules.StaleAfter;
                 return CallPhase.Connected;
             }
         }
 
         if (!readable || !o.HasDurationControl || !o.DurationReady)
         {
-            confirmations = 0;
+            Confirmations = 0;
             if (!o.ReadSucceeded || (o.WindowExists && !visible)) return CallPhase.DetectionUnavailable;
             return visible ? CallPhase.Pending : CallPhase.Idle;
         }
-        if (++confirmations < 2) return CallPhase.Pending;
+        if (++Confirmations < rules.ConfirmationSamples) return CallPhase.Pending;
         TrackedWindow = o.CallWindow;
         ActiveCall = new(current.Id, current.StartedUtc, ++sequence);
         return CallPhase.Connected;

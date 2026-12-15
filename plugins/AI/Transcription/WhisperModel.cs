@@ -6,19 +6,33 @@ namespace CallJot.Transcription;
 internal static class WhisperModel
 {
     private const string FileName = "ggml-base.bin";
+    private static readonly string Cached = Path.Combine(Settings.UserPaths.Data, "Models", FileName);
     private static readonly string Bundled = Path.Combine(AppContext.BaseDirectory, "Models", FileName);
-    private static readonly string Cached = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "WeChatCallRecorder", "Models", FileName);
-    internal static string? Find() => File.Exists(Bundled) ? Bundled : File.Exists(Cached) ? Cached : null;
+    internal static string? Find() => File.Exists(Cached) ? Cached : File.Exists(Bundled) ? Bundled : null;
 
     private static string Metadata(string key) => typeof(WhisperModel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(attribute => attribute.Key == key).Value!;
 
-    internal static async Task DownloadAsync(IProgress<long> progress, CancellationToken cancellationToken)
+    internal static async Task<bool> VerifyAsync(CancellationToken cancellationToken)
     {
-        if (Find() != null) return;
+        await using var file = new FileStream(Find() ?? Cached, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var digest = await SHA256.HashDataAsync(file, cancellationToken);
+        return Convert.ToHexString(digest).Equals(Metadata("WhisperSha256"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static async Task ImportAsync(string path, IProgress<long> progress, CancellationToken token)
+    {
+        await using var stream = File.OpenRead(path);
+        await InstallAsync(stream, Cached, Metadata("WhisperSha256"), progress, token);
+    }
+
+    internal static async Task DownloadAsync(IProgress<long> progress, CancellationToken cancellationToken, bool mirror)
+    {
+        string url = Metadata("WhisperUrl");
+        if (mirror) url = url.Replace("https://huggingface.co/", "https://hf-mirror.com/", StringComparison.Ordinal);
         using var client = new HttpClient();
-        using var response = await client.GetAsync(Metadata("WhisperUrl"), HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         await InstallAsync(stream, Cached, Metadata("WhisperSha256"), progress, cancellationToken);

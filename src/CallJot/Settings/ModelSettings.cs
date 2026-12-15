@@ -13,6 +13,22 @@ internal sealed record ModelSettings
     public string Url { get; init; } = "";
     public string Model { get; init; } = "";
     public string? EncryptedKey { get; init; }
+    public string SummaryPreset { get; init; } = DefaultPreset;
+    public Dictionary<string, string>? SummaryTemplates { get; init; }
+
+    private const string DefaultPreset = "通话要点";
+    internal static IReadOnlyDictionary<string, string> Presets { get; } = new Dictionary<string, string>
+    {
+        [DefaultPreset] = "请用简体中文整理通话，简明列出主要内容、结论和待办，保留关键时间、数字和人名。",
+        ["会议纪要"] = "按议题整理会议纪要，区分已确认的决议、仍有分歧的问题和后续行动，注明负责人和期限。",
+        ["待办清单"] = "逐条列出待办、负责人、截止时间和依赖条件，标明哪些事项仍需确认。",
+        ["客户跟进"] = "整理客户需求、顾虑、双方承诺和下一步跟进计划，保留金额、日期和约定条件。",
+        ["自定义"] = "按时间顺序整理通话，在每个关键事件前标出原文时间。"
+    };
+
+    internal string ActivePreset => SummaryPreset != null && Presets.ContainsKey(SummaryPreset) ? SummaryPreset : DefaultPreset;
+    internal string TemplateFor(string preset) => SummaryTemplates?.TryGetValue(preset, out var text) == true && !string.IsNullOrWhiteSpace(text)
+        ? text : Presets[preset];
 
     internal Uri Endpoint()
     {

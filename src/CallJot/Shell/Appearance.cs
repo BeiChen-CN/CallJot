@@ -2,6 +2,9 @@ using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using CallJot.Settings;
 using Windows.UI;
 using Windows.UI.ViewManagement;
@@ -44,10 +47,15 @@ internal static class Appearance
     internal static void ShowArtwork(Microsoft.UI.Xaml.Controls.Image image, Scene scene, bool preview = false)
     {
         image.Visibility = scene.Art == null ? Visibility.Collapsed : Visibility.Visible;
-        if (scene.Art == null) { image.Source = null; return; }
+        image.Source = ArtworkSource(image.Source, scene, preview);
+    }
+
+    internal static BitmapImage? ArtworkSource(ImageSource? source, Scene scene, bool preview = false)
+    {
+        if (scene.Art == null) return null;
         var uri = new Uri($"ms-appx:///Assets/{scene.Art}{(preview ? "Preview" : "")}.png");
-        if (image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage existing && existing.UriSource == uri) return;
-        image.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelHeight = preview ? 150 : 400, UriSource = uri };
+        if (source is BitmapImage existing && existing.UriSource == uri) return existing;
+        return new BitmapImage { DecodePixelHeight = preview ? 150 : 400, UriSource = uri };
     }
 
     private static readonly List<Window> Windows = [];
@@ -58,6 +66,58 @@ internal static class Appearance
     internal static WindowMaterial EffectiveMaterial { get; private set; }
     internal static event Action? Changed;
     internal static bool Animations => SystemSettings.AnimationsEnabled;
+    internal static bool HighContrast => System.Windows.Forms.SystemInformation.HighContrast;
+    internal static bool SeeThrough => EffectiveMaterial is WindowMaterial.Transparent or WindowMaterial.SemiTransparent;
+    internal static bool TransparencyUnavailable { get; private set; }
+    internal static ImageBrush Picture { get; } = new();
+    internal static BitmapImage? Photo { get; private set; }
+    internal static string? PhotoError { get; private set; }
+    private static string? photoPath;
+
+    internal static async Task<BitmapImage> DecodePhotoAsync(StorageFile file)
+    {
+        using var stream = await file.OpenReadAsync();
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        var image = new BitmapImage();
+        const int maxSide = 2560;
+        if (Math.Max(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight) > maxSide)
+        {
+            if (decoder.OrientedPixelWidth >= decoder.OrientedPixelHeight) image.DecodePixelWidth = maxSide;
+            else image.DecodePixelHeight = maxSide;
+        }
+        stream.Seek(0);
+        await image.SetSourceAsync(stream);
+        return image;
+    }
+
+    internal static bool PhotoReadFailure(Exception error) => error is IOException or UnauthorizedAccessException or
+        ArgumentException or NotSupportedException or System.Runtime.InteropServices.COMException;
+
+    internal static void UsePhoto(string path, BitmapImage image)
+    {
+        photoPath = path;
+        Photo = image;
+        PhotoError = null;
+        if (Current.BackgroundPath == path) Changed?.Invoke();
+    }
+
+    private static async void RestorePhoto(string? path)
+    {
+        photoPath = path;
+        Photo = null;
+        PhotoError = null;
+        if (path == null) return;
+        BitmapImage image;
+        try { image = await DecodePhotoAsync(await StorageFile.GetFileFromPathAsync(path)); }
+        catch (Exception e) when (PhotoReadFailure(e))
+        {
+            if (photoPath != path || Photo != null) return;
+            PhotoError = "无法读取背景图片，已显示当前风格。请重新选择图片。";
+            Changed?.Invoke();
+            return;
+        }
+        if (photoPath == path && Photo == null) UsePhoto(path, image);
+    }
 
     static Appearance()
     {
@@ -96,7 +156,17 @@ internal static class Appearance
         title.ButtonInactiveForegroundColor = Rgb(Dark ? 0xAAAAAA : 0x666666);
         title.ButtonHoverForegroundColor = title.ButtonForegroundColor;
         title.ButtonHoverBackgroundColor = Rgb(Dark ? 0xFFFFFF : 0, 25);
-        if (EffectiveMaterial == WindowMaterial.Solid) window.SystemBackdrop = null;
+        if (SeeThrough && window is MainWindow)
+        {
+            if (window.SystemBackdrop is not DesktopTransparency)
+                window.SystemBackdrop = new DesktopTransparency(WinRT.Interop.WindowNative.GetWindowHandle(window), () =>
+                {
+                    TransparencyUnavailable = true;
+                    Queue.TryEnqueue(() => Apply(Current));
+                });
+        }
+        else if (EffectiveMaterial == WindowMaterial.Solid || (SeeThrough && !DesktopAcrylicController.IsSupported()))
+            window.SystemBackdrop = null;
         else if (EffectiveMaterial is WindowMaterial.Mica or WindowMaterial.MicaAlt)
         {
             var kind = EffectiveMaterial == WindowMaterial.Mica ? MicaKind.Base : MicaKind.BaseAlt;
@@ -122,9 +192,11 @@ internal static class Appearance
         Current = settings;
         Dark = settings.Mode == ThemeMode.Dark || (settings.Mode == ThemeMode.System &&
             SystemSettings.GetColorValue(UIColorType.Background).R < 128);
-        EffectiveMaterial = !SystemSettings.AdvancedEffectsEnabled ? WindowMaterial.Solid : settings.Material switch
+        if (photoPath != settings.BackgroundPath) RestorePhoto(settings.BackgroundPath);
+        EffectiveMaterial = HighContrast || !SystemSettings.AdvancedEffectsEnabled ? WindowMaterial.Solid : settings.Material switch
         {
             WindowMaterial.Solid => WindowMaterial.Solid,
+            WindowMaterial.Transparent or WindowMaterial.SemiTransparent => TransparencyUnavailable ? WindowMaterial.Solid : settings.Material,
             WindowMaterial.Mica or WindowMaterial.MicaAlt => MicaController.IsSupported() ? settings.Material : WindowMaterial.Solid,
             _ => DesktopAcrylicController.IsSupported() ? settings.Material : WindowMaterial.Solid
         };
@@ -136,7 +208,7 @@ internal static class Appearance
         var tone = Rgb(Dark ? scene.Shadow : scene.Highlight);
         bool illustrated = settings.Style is not (VisualStyle.Classic or VisualStyle.Minimal);
         var card = Rgb(Dark ? 0x2B2C31 : 0xFFFFFF);
-        if (illustrated) card = Mix(card, tone, Dark ? .13 : .055);
+        if (illustrated) card = Mix(card, tone, Dark ? .20 : .09);
         var ink = Rgb(Dark ? 0xFFFFFF : 0x10151A);
         var onAccent = Rgb(Dark ? 0x12141B : 0xFFFFFF);
         Set("Accent", accent);
@@ -147,13 +219,13 @@ internal static class Appearance
         Set("TextOnAccentFillColorPrimaryBrush", onAccent);
         Set("TextOnAccentFillColorSecondaryBrush", onAccent);
         Set("AccentText", onAccent);
-        Set("Mint", Mix(card, accent, Dark ? .13 : .10));
-        Set("Subtle", Rgb(Dark ? 0xCDD1DA : 0x485463));
+        Set("Mint", Mix(card, accent, Dark ? .13 : .09));
+        Set("Subtle", Rgb(Dark ? 0xDADEE7 : 0x394655));
         Set("Danger", Rgb(Dark ? 0xFFA29A : 0xB42318));
-        Set("TimerInk", Mix(ink, accent, .24));
+        Set("TimerInk", Mix(ink, illustrated ? tone : accent, Dark ? .16 : .28));
         Set("MeterTrack", Mix(card, ink, .16));
         if (settings.Style == VisualStyle.Minimal) Gradient("StudioFill", card, card);
-        else if (illustrated) Gradient("StudioFill", Mix(card, tone, .09), Mix(card, tone, .86));
+        else if (illustrated) Gradient("StudioFill", Mix(card, tone, .15), Mix(card, tone, .90));
         else Gradient("StudioFill", Mix(card, accent, .06), Mix(card, accent, Dark ? .25 : .22));
         ApplyMaterial(page, card, ink, illustrated ? tone : accent);
         foreach (var window in Windows) ApplyWindow(window);
@@ -172,6 +244,8 @@ internal static class Appearance
             WindowMaterial.Smoked => (108, 88, 164, .03),
             WindowMaterial.Pearl => (53, 80, 156, .04),
             WindowMaterial.Liquid => (18, 32, 108, .14),
+            WindowMaterial.Transparent => (0, 0, 182, 0d),
+            WindowMaterial.SemiTransparent => (128, 42, 208, .05),
             _ => (255, 255, 255, 0d)
         };
         if (EffectiveMaterial == WindowMaterial.Smoked)
@@ -186,33 +260,43 @@ internal static class Appearance
             _ => value
         });
         Set("Surface", Mix(page, accent, tint, Alpha(baseAlpha)));
-        Set("PageBrush", Mix(page, accent, tint, Alpha(pageAlpha)));
-        var line = Mix(card, ink, 1, Dark ? (byte)34 : (byte)25);
+        // Secondary windows have no image layer. Keep their own text and controls on a stable surface.
+        Set("PageBrush", Mix(page, accent, tint, SeeThrough ? (byte)220 : Alpha(pageAlpha)));
+        bool photo = Current.BackgroundPath != null && !HighContrast;
+        bool illustrated = !HighContrast && CurrentScene.Art != null && !SeeThrough;
+        byte stageAlpha = Alpha(pageAlpha);
+        if (photo || illustrated) stageAlpha = Math.Min(stageAlpha, photo ? (byte)40 : (byte)72);
+        Set("StageBrush", Mix(page, accent, tint, stageAlpha));
+        var line = Mix(ink, accent, illustrated ? .25 : 0, Dark ? (byte)42 : (byte)30);
         Set("Line", line);
-        var fill = Mix(card, accent, tint / 2, Alpha(cardAlpha));
+        byte CardOpacity(int value) => photo || SeeThrough ? Math.Max(Alpha(value), Dark ? (byte)178 : (byte)170) : Alpha(value);
+        var fill = Mix(card, accent, tint / 2, CardOpacity(cardAlpha));
         var white = Rgb(0xFFFFFF);
         if (liquid)
         {
-            Gradient("PanelFill", Mix(card, white, Dark ? .16 : .8, Alpha(164)), fill, Mix(card, accent, .12, Alpha(162)));
+            Gradient("PanelFill", Mix(card, white, Dark ? .16 : .8, CardOpacity(164)), fill, Mix(card, accent, .12, CardOpacity(162)));
             Gradient("PanelEdge", Rgb(0xFFFFFF, Dark ? (byte)132 : (byte)242), Rgb(0xFFFFFF, 38), Mix(white, accent, .28, 124));
         }
         else if (EffectiveMaterial == WindowMaterial.Pearl)
         {
             var blue = Rgb(0x87D9FA);
             var rose = Rgb(0xF5AADA);
-            Gradient("PanelFill", Mix(card, blue, .16, Alpha(180)), fill, Mix(card, rose, .14, Alpha(180)));
+            Gradient("PanelFill", Mix(card, blue, .16, CardOpacity(180)), fill, Mix(card, rose, .14, CardOpacity(180)));
             Gradient("PanelEdge", Mix(white, blue, .66, 177), Rgb(0xFFFFFF, 85), Mix(white, rose, .68, 177));
         }
         else if (EffectiveMaterial == WindowMaterial.Smoked)
         {
-            Gradient("PanelFill", Mix(card, ink, .045, Alpha(189)), fill, Mix(card, page, .14, Alpha(182)));
+            Gradient("PanelFill", Mix(card, ink, .045, CardOpacity(189)), fill, Mix(card, page, .14, CardOpacity(182)));
             Gradient("PanelEdge", Rgb(0xFFFFFF, 77), line, Rgb(0, 54));
         }
         else
         {
-            Gradient("PanelFill", fill, fill, fill);
-            var rim = EffectiveMaterial == WindowMaterial.Frosted ? Rgb(0xFFFFFF, Dark ? (byte)70 : (byte)228) : line;
-            Gradient("PanelEdge", rim, line, line);
+            if (illustrated && !photo)
+                Gradient("PanelFill", Mix(card, accent, Dark ? .16 : .09, fill.A), fill, Mix(card, accent, .05, fill.A));
+            else Gradient("PanelFill", fill, fill, fill);
+            var rim = EffectiveMaterial == WindowMaterial.Frosted || SeeThrough
+                ? Rgb(0xFFFFFF, Dark ? (byte)84 : (byte)228) : line;
+            Gradient("PanelEdge", rim, line, illustrated ? Mix(ink, accent, .65, 70) : line);
         }
     }
 }

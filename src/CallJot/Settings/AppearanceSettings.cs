@@ -6,7 +6,10 @@ namespace CallJot.Settings;
 internal enum ThemeMode { System, Light, Dark }
 
 [JsonConverter(typeof(JsonStringEnumConverter<WindowMaterial>))]
-internal enum WindowMaterial { Solid, Mica, Frosted, Acrylic, Liquid, MicaAlt, Smoked, Pearl }
+internal enum WindowMaterial { Solid, Mica, Frosted, Acrylic, Liquid, MicaAlt, Smoked, Pearl, Transparent, SemiTransparent }
+
+[JsonConverter(typeof(JsonStringEnumConverter<BackgroundFit>))]
+internal enum BackgroundFit { Cover, Contain, Stretch }
 
 [JsonConverter(typeof(JsonStringEnumConverter<SurfaceDensity>))]
 internal enum SurfaceDensity { Airy, Standard, Dense }
@@ -28,9 +31,19 @@ internal sealed record AppearanceSettings
 
     public int? CustomRgb { get; init; }
     public bool UseCustom { get; init; }
+    public string? BackgroundPath { get; init; }
+    public int BackgroundOpacity { get; init; } = 45;
+    public BackgroundFit BackgroundFit { get; init; }
 
     internal bool IsValid => Enum.IsDefined(Style) && Enum.IsDefined(Mode) && Enum.IsDefined(Material) && Enum.IsDefined(Density) && Enum.IsDefined(Accent) &&
+        Enum.IsDefined(BackgroundFit) && BackgroundOpacity is >= 0 and <= 100 &&
+        (BackgroundPath == null || IsLocalImagePath(BackgroundPath)) &&
         (CustomRgb is >= 0 and <= 0xFFFFFF || (CustomRgb == null && !UseCustom));
+
+    // A photo can move or be temporarily unavailable. Keep the user's other preferences in that case.
+    internal static bool IsLocalImagePath(string path) => path is [_, ':', ..] &&
+        Path.IsPathFullyQualified(path) && !path.Contains('\0') &&
+        Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
 
     // Retain the original color for the picker and glass tint. Adjust only the foreground variant.
     internal static int ReadableAccent(int rgb, bool dark)

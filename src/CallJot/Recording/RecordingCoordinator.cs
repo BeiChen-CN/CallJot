@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using CallJot.Detection;
+using CallJot.Audio;
+using CallJot.Video;
 using CallJot.Playback;
 using CallJot.Settings;
 using CallJot.Storage;
@@ -8,17 +10,18 @@ namespace CallJot.Recording;
 
 internal enum RecordingState { Idle, AwaitingConfirmation, Starting, Recording, Stopping, Failed, Suppressed }
 internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Active, bool Stale,
-    long Started, string? Path, string? Error, long Request = 0);
+    long Started, string? Path, string? Error, long Request = 0, CallDetails? Details = null, bool Video = false);
 internal record RecorderSnapshot(AppSettings Settings, CallPhase Phase, RecordingStatus[] Sessions, string? Result);
 
-internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactory, RecordingStore store, AppSettings initial,
-    string? historyDirectory = null)
+internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFactory, RecordingStore store, AppSettings initial,
+    string? historyDirectory = null, Func<CallDetails, RecordingOptions, IRecordingSession>? videoFactory = null)
 {
     private sealed class Entry(CallIdentity id)
     {
         internal RecordingStatus Status = new(id, RecordingState.Idle, true, false, 0, null, null);
         internal IRecordingSession? Session;
         internal List<TimeSpan>? Marks;
+        internal int Attempt;
     }
 
     private readonly SemaphoreSlim gate = new(1);
@@ -50,6 +53,19 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactor
             var observation = Array.Find(observations, o => o.ActiveCall == id);
             if (observation != null)
             {
+                if (entry.Session == null && observation.Details is { } details && entry.Status.Details != details)
+                {
+                    var old = entry.Status.Details;
+                    var merged = details with { Contact = details.Contact ?? old?.Contact };
+                    if (merged != old)
+                    {
+                        entry.Status = entry.Status with { Details = merged };
+                        if (entry.Status.State == RecordingState.AwaitingConfirmation &&
+                            (old?.Window != merged.Window || old?.WindowPid != merged.WindowPid || (merged.IsVideo && old?.IsVideo != true)))
+                            RequestConfirmation(entry);
+                        changed = true;
+                    }
+                }
                 if (entry.Status.Stale != observation.IsStale)
                 {
                     entry.Status = entry.Status with { Stale = observation.IsStale };
@@ -68,6 +84,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactor
             if (item.ActiveCall is not { } id || entries.ContainsKey(id)) continue;
             foreach (var old in entries.Where(e => !e.Value.Status.Active).Select(e => e.Key).ToArray()) entries.Remove(old);
             var entry = entries[id] = new Entry(id);
+            entry.Status = entry.Status with { Details = item.Details };
             if (settings.AutoRecordEnabled) RequestConfirmation(entry);
             else entry.Status = entry.Status with { State = RecordingState.Suppressed };
             changed = true;
@@ -101,11 +118,11 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactor
         entry.Status = entry.Status with { State = RecordingState.AwaitingConfirmation, Request = ++nextRequest, Started = 0 };
     }
 
-    internal Task AnswerAsync(CallIdentity id, long request, bool accepted) => Serialize(async () =>
+    internal Task AnswerAsync(CallIdentity id, long request, bool accepted, bool video = false, string? contact = null) => Serialize(async () =>
     {
         if (!entries.TryGetValue(id, out var entry) || !entry.Status.Active ||
             entry.Status.State != RecordingState.AwaitingConfirmation || entry.Status.Request != request) return;
-        if (accepted) await Start(entry);
+        if (accepted) await Start(entry, video, contact);
         else
         {
             entry.Status = entry.Status with { State = RecordingState.Suppressed };
@@ -151,16 +168,24 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactor
         foreach (var entry in entries.Values) await Stop(entry, RecordingState.Idle);
     });
 
-    private async Task Start(Entry entry)
+    private async Task Start(Entry entry, bool video, string? contact)
     {
         result = null;
-        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0 };
+        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0, Video = video };
         Publish();
         try
         {
-            string path = store.Reserve(settings.OutputDirectory);
+            var details = entry.Status.Details;
+            var options = settings.Recording;
+            if (video && (details == null || details.Window == 0 || details.WindowPid <= 0 || entry.Status.Stale))
+                throw new InvalidOperationException("通话窗口不可用，请恢复窗口后重试");
+            string path = store.Reserve(settings.OutputDirectory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
+            entry.Attempt++;
             entry.Status = entry.Status with { Path = path };
-            var session = entry.Session = sessionFactory();
+            IRecordingSession Audio() => sessionFactory?.Invoke() ?? new CallAudioSession(options.SplitChannels);
+            var session = entry.Session = video
+                ? videoFactory?.Invoke(details!, options) ?? new VideoSession(details!.Window, details.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
+                : options.Audio == AudioFormat.Wav && options.SampleRate == 48000 ? Audio() : new AudioExportSession(Audio(), options);
             var id = entry.Status.Id;
             session.Levels += (remote, mic) => Levels?.Invoke(id, remote, mic);
             session.Failed += error => _ = Task.Run(() => Serialize(async () =>
@@ -192,7 +217,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession> sessionFactor
             try { store.Interrupt(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += " · " + e.Message; }
         }
-        result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录音中断";
+        result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录制中断";
         if (entry.Marks is { Count: > 0 } marks)
         {
             entry.Marks = null;

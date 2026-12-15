@@ -12,12 +12,12 @@ SetCompressorDictSize 16
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define STARTUP '"$INSTDIR\${EXE}" --tray'
-!if "${EDITION}" == "CallJot-Lite"
-    !define PRODUCT "${TITLE} 轻量版"
-    !define MODEL_NOTE "不含本地转写模型，可在需要时下载。"
+!if "${EDITION}" == "CallJot-Slim"
+    !define PRODUCT "${TITLE} 精简版"
+    !define MODEL_NOTE "需要 .NET 10 桌面运行时 (x64)。播放器和 AI 插件单独安装。"
 !else
     !define PRODUCT "${TITLE}"
-    !define MODEL_NOTE "内含 Whisper Base 本地转写模型。"
+    !define MODEL_NOTE "支持音视频录制。播放器和 AI 插件单独安装。"
 !endif
 Name "${PRODUCT}"
 OutFile "..\artifacts\${EDITION}-Setup-win-x64.exe"
@@ -90,7 +90,7 @@ Section "安装"
         Delete "$INSTDIR\Assets\Recorder.ico"
     ${EndIf}
     WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
-    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.0.1"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.1.0"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

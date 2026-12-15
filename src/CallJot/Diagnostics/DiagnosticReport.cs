@@ -3,7 +3,7 @@ using CallJot.Detection;
 
 namespace CallJot.Diagnostics;
 
-internal sealed class DiagnosticRow(RootSample sample)
+internal sealed class DiagnosticRow(RootSample sample, DetectionRules rules)
 {
     private CallObservation Observation => sample.Observation;
     private bool RecheckingEnd => sample.Status.Phase == CallPhase.Connected &&
@@ -28,14 +28,14 @@ internal sealed class DiagnosticRow(RootSample sample)
         { IsMinimized: true } => "已最小化",
         { IsHidden: true } => "已隐藏",
         { ReadSucceeded: false } => "读取失败",
-        _ when sample.WindowClass == WeixinCallDetector.TrayClass => "来电可见",
+        _ when rules.IsTray(sample.WindowClass) => "来电可见",
         _ => "通话可见"
     };
     public string Timer => Observation switch
     {
         { ReadSucceeded: false } => "未知",
         { WindowExists: false } => "—",
-        _ when sample.WindowClass == WeixinCallDetector.TrayClass => "未检查",
+        _ when rules.IsTray(sample.WindowClass) => "未检查",
         { HasDurationControl: false } => "未发现",
         { DurationReady: false } => "未就绪",
         _ => "已就绪"
@@ -43,28 +43,32 @@ internal sealed class DiagnosticRow(RootSample sample)
     public string Confirmation => RecheckingEnd ? "结束复核" : sample.Status.Phase switch
     {
         CallPhase.Connected => "已确认",
-        CallPhase.Pending when Observation.DurationReady => "1 / 2",
-        _ => "0 / 2"
+        CallPhase.Pending when Observation.DurationReady => $"{sample.Confirmations} / {rules.ConfirmationSamples}",
+        _ => $"0 / {rules.ConfirmationSamples}"
     };
 
     internal int Priority => sample.Status.IsStale ? 4 :
         !Observation.ReadSucceeded || Observation.IsHidden || Observation.IsMinimized ? 3 :
         RecheckingEnd ? 2 : sample.Status.Phase == CallPhase.Pending ? 1 : 0;
 
-    internal string? Advice => sample.Status.IsStale ? "超过 5 秒无法确认状态，仍保留通话。请恢复微信通话窗口。" :
-        RecheckingEnd ? "正在复核通话是否结束，窗口或计时控件连续消失 2 秒后解除接通。" :
+    internal string? Advice => sample.Status.IsStale ? $"超过 {rules.StaleAfter.TotalSeconds} 秒无法确认状态，仍保留通话。请恢复微信通话窗口。" :
+        RecheckingEnd ? $"正在复核通话是否结束，窗口或计时控件连续消失 {rules.EndGrace.TotalSeconds} 秒后解除接通。" :
         Observation.IsHidden || Observation.IsMinimized ? "请恢复微信通话窗口，让计时控件可见。" :
         !Observation.ReadSucceeded ? "读取窗口失败，请确认微信与录音软件的运行权限一致。" :
         sample.Status.Phase != CallPhase.Pending ? null :
-        Observation.DurationReady ? "计时控件首次就绪，等待下一次采样确认。" :
-        sample.WindowClass == WeixinCallDetector.TrayClass ? "检测到来电，接听前不会确认接通。" :
+        Observation.DurationReady ? $"计时控件已连续 {sample.Confirmations} 次就绪，等待采样确认。" :
+        rules.IsTray(sample.WindowClass) ? "检测到来电，接听前不会确认接通。" :
         "等待计时控件就绪。若已接通，请保持通话窗口可见并刷新结构。";
 
     internal string Description => $"{Process}　{Phase} · {Window} · 计时 {Timer} · {Confirmation}";
 }
 
-internal sealed class DiagnosticReport
+internal sealed class DiagnosticReport(DetectionRules rules)
 {
+    internal DiagnosticReport() : this(DetectionRules.BuiltIn) { }
+
+    internal string RuleStatus => $"识别规则 · {rules.Status}。每 0.5 秒采样，计时控件连续 {rules.ConfirmationSamples} 次就绪后确认接通。" +
+        $"结束复核 {rules.EndGrace.TotalSeconds} 秒，状态不可读 {rules.StaleAfter.TotalSeconds} 秒后提示。";
     private const int Capacity = 40;
     private readonly Queue<string> changes = new(Capacity);
     internal DetectorSample? Current { get; private set; }
@@ -93,10 +97,10 @@ internal sealed class DiagnosticReport
                 if (!sample.Roots.Exists(r => r.Status.Root == old.Status.Root)) Log($"PID {old.Status.Root.Id}　微信进程已退出");
         if (!sample.EnumerationFailed && sample.Roots.Count == 0 && previous?.Roots.Count != 0) Log("未检测到微信进程");
         foreach (var root in sample.Roots)
-            if (previous == null || !previous.Roots.Contains(root)) Log(new DiagnosticRow(root).Description);
+            if (previous == null || !previous.Roots.Contains(root)) Log(new DiagnosticRow(root, rules).Description);
         if (!changed) return false;
 
-        Rows = sample.Roots.OrderBy(r => r.Status.Root.Id).Select(r => new DiagnosticRow(r)).ToArray();
+        Rows = sample.Roots.OrderBy(r => r.Status.Root.Id).Select(r => new DiagnosticRow(r, rules)).ToArray();
         int connected = sample.Roots.Count(r => r.Status.Phase == CallPhase.Connected);
         Summary = sample.EnumerationFailed ? "微信检测暂不可用" : Rows.Length switch
         {
@@ -117,16 +121,16 @@ internal sealed class DiagnosticReport
 
     internal string Format(string? inspection)
     {
-        var text = new StringBuilder("微信通话识别诊断").AppendLine();
+        var text = new StringBuilder("微信通话识别诊断").AppendLine().AppendLine(RuleStatus);
         if (Current is { } sample)
         {
             text.AppendLine($"采样时间 {sample.Time:yyyy-MM-dd HH:mm:ss.fff zzz}　{Summary}").AppendLine(Advice);
             foreach (var root in sample.Roots)
             {
                 var o = root.Observation;
-                text.AppendLine(new DiagnosticRow(root).Description)
+                text.AppendLine(new DiagnosticRow(root, rules).Description)
                     .AppendLine($"RootStartedUtc={root.Status.Root.StartedUtc:O} Phase={root.Status.Phase} IsStale={root.Status.IsStale}")
-                    .AppendLine($"HWND=0x{o.CallWindow:X} ClassName={root.WindowClass ?? "—"} WindowExists={o.WindowExists} IsMinimized={o.IsMinimized} IsHidden={o.IsHidden}")
+                    .AppendLine($"HWND=0x{o.CallWindow:X} ClassName={WindowInspection.Identifier(root.WindowClass ?? "")} WindowExists={o.WindowExists} IsMinimized={o.IsMinimized} IsHidden={o.IsHidden}")
                     .AppendLine($"ReadSucceeded={o.ReadSucceeded} HasDurationControl={o.HasDurationControl} DurationReady={o.DurationReady}");
             }
             text.AppendLine().AppendLine("[状态变化 · 新到旧]").AppendLine(History);

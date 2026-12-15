@@ -8,26 +8,31 @@ internal static class WaveformReader
     {
         token.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bins);
-        using var file = File.OpenRead(path);
+        var extension = Path.GetExtension(path.AsSpan());
+        bool compressed = extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".m4a", StringComparison.OrdinalIgnoreCase);
+        using var file = compressed ? null : File.OpenRead(path);
         try
         {
             token.ThrowIfCancellationRequested();
-            using var reader = new WaveFileReader(file);
+            using WaveStream reader = file == null
+                ? new MediaFoundationReader(path, new() { SingleReaderObject = true })
+                : new WaveFileReader(file);
             var format = reader.WaveFormat;
             if (format.SampleRate <= 0 || format.Channels <= 0 || format.BlockAlign <= 0 ||
                 format.BlockAlign * 8 != format.BitsPerSample * format.Channels ||
                 reader.Length <= 0 || reader.Length % format.BlockAlign != 0)
                 throw new InvalidDataException("录音文件为空或音频帧不完整。");
 
-            return ReadPeaks(reader.ToSampleProvider(), reader.Length / format.BlockAlign, bins, token);
+            return ReadPeaks(reader.ToSampleProvider(), reader.Length / format.BlockAlign, bins, compressed, token);
         }
-        catch (Exception e) when (e is FormatException or EndOfStreamException)
+        catch (Exception e) when (e is FormatException or EndOfStreamException or System.Runtime.InteropServices.COMException)
         {
-            throw new InvalidDataException("无法读取 WAV 录音文件。", e);
+            throw new InvalidDataException("无法读取录音文件。", e);
         }
     }
 
-    private static float[] ReadPeaks(ISampleProvider source, long frames, int bins, CancellationToken token)
+    private static float[] ReadPeaks(ISampleProvider source, long frames, int bins, bool estimatedLength, CancellationToken token)
     {
         int channels = source.WaveFormat.Channels;
         Span<float> buffer = stackalloc float[4096];
@@ -55,6 +60,12 @@ internal static class WaveformReader
                 {
                     token.ThrowIfCancellationRequested();
                     int count = source.Read(buffer);
+                    // Media Foundation derives length from container duration, which can include encoder padding.
+                    if (count == 0 && estimatedLength && frame > 0)
+                    {
+                        peaks[bin] = MathF.Min(1, peak);
+                        return peaks;
+                    }
                     if (count == 0 || count % channels != 0) throw new EndOfStreamException();
                     remaining = buffer[..count];
                 }

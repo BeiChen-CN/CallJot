@@ -5,8 +5,7 @@
         <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel Padding="16,10,16,14" Spacing="10">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                    <Image Source="ms-appx:///Assets/CallJot.png" Width="26" Height="26" />
-                    <TextBlock Grid.Column="1" Text="声笺 · CallJot" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Grid.ColumnSpan="2" Text="快捷面板" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <ToggleButton x:Name="Pin" Grid.Column="2" Width="34" Height="34" Padding="0" CornerRadius="17" AutomationProperties.Name="固定面板" ToolTipService.ToolTip="固定面板">
                         <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="15" />
                     </ToggleButton>
@@ -54,8 +53,8 @@
                     <ToggleSwitch Grid.Column="2" x:Name="Reminder" AutomationProperties.Name="接通时提醒录音" MinWidth="0" OnContent="" OffContent="" Toggled="ToggleReminder" />
                 </Grid>
                 <Grid x:Name="Shortcuts" ColumnDefinitions="*,*,*" ColumnSpacing="8">
-                    <Button x:Name="LibraryButton" HorizontalAlignment="Stretch" CornerRadius="10" Height="46" Click="OpenLibrary" AutomationProperties.Name="录音库">
-                        <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B7;" FontSize="16" /><TextBlock Text="录音库" /></StackPanel>
+                    <Button x:Name="LibraryButton" HorizontalAlignment="Stretch" CornerRadius="10" Height="46" Click="OpenLibrary" AutomationProperties.Name="录制库">
+                        <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B7;" FontSize="16" /><TextBlock Text="录制库" /></StackPanel>
                     </Button>
                     <Button x:Name="SettingsButton" Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="10" Height="46" Click="OpenSettings" AutomationProperties.Name="设置">
                         <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE713;" FontSize="16" /><TextBlock Text="设置" /></StackPanel>

@@ -48,6 +48,7 @@
             <SolidColorBrush x:Key="Danger" Color="#B42318" />
             <SolidColorBrush x:Key="Line" Color="#E3E6EA" />
             <SolidColorBrush x:Key="PageBrush" Color="#F4F6F8" />
+            <SolidColorBrush x:Key="StageBrush" Color="#F4F6F8" />
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#00765E" />
             <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#006B57" />
             <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#005A49" />

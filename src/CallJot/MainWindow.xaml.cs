@@ -10,7 +10,7 @@ using CallJot.Recording;
 using CallJot.Settings;
 using CallJot.Shell;
 using CallJot.Storage;
-using CallJot.Transcription;
+using CallJot.Plugins;
 using Windows.Storage.Pickers;
 
 namespace CallJot;
@@ -42,10 +42,7 @@ public sealed partial class MainWindow : Window
     private ConfirmationWindow? prompt;
     private ConfirmationWindow? previewPrompt;
     private CallDiagnostics? diagnostics;
-    private TranscriptionWindow? transcript;
-    private CancellationTokenSource? modelDownload;
-    private Task downloadTask = Task.CompletedTask;
-    internal Task Transcription => Task.WhenAll(downloadTask, transcript?.Completion ?? Task.CompletedTask);
+    internal Task Transcription { get; private set; } = Task.CompletedTask;
     internal event Action? HiddenToTray;
     internal event Action<bool, bool, string>? TrayChanged;
 
@@ -62,10 +59,10 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = HomeItem;
         Motion.TraceBorder(AllRecordings, Outline);
         Motion.Press(AllRecordings);
-        Player.VisibilityChanged += visible => DockSpace.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        Look.Owner = this;
+        VersionLabel.Text = $"版本 {Updates.Current} · Windows x64";
         Studio.SizeChanged += (_, e) => SessionList.MaxHeight = Math.Clamp(e.NewSize.Height - 145, 150, 324);
-        Player.Notify += ShowError;
-        Root.AddHandler(UIElement.PreviewKeyDownEvent, (Microsoft.UI.Xaml.Input.KeyEventHandler)Player.HandleKey, false);
+        Root.AddHandler(UIElement.PreviewKeyDownEvent, (Microsoft.UI.Xaml.Input.KeyEventHandler)((sender, e) => activePlayer?.HandleKey(sender, e)), false);
         activePage = Studio;
         Appearance.Changed += RefreshAppearance;
         Closed += (_, _) => Appearance.Changed -= RefreshAppearance;
@@ -85,7 +82,7 @@ public sealed partial class MainWindow : Window
             if (exiting) return;
             e.Cancel = true;
             diagnostics?.Close();
-            Player.Pause();
+            activePlayer?.Pause();
             AppWindow.Hide();
             HiddenToTray?.Invoke();
         };
@@ -147,8 +144,11 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(Folder, Folder.Text);
         var sessions = snapshot.Sessions;
         bool busy = sessions.Any(s => s.State is RecordingState.Starting or RecordingState.Recording or RecordingState.Stopping);
-        Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = !busy;
-        Player.SetCaptureActive(busy);
+        Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
+        var preset = snapshot.Settings.Recording;
+        RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
+        captureBusy = busy;
+        activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch
         {
             CallPhase.WeixinUnavailable => "未检测到微信",
@@ -178,7 +178,8 @@ public sealed partial class MainWindow : Window
         prompt?.Dismiss(immediately: pending != null);
         prompt = null;
         if (pending == null) return;
-        prompt = new(pending, sessions.Length > 1, async accepted => await Task.Run(() => coordinator.AnswerAsync(pending.Id, pending.Request, accepted)));
+        prompt = new(pending, sessions.Length > 1, async (accepted, video, name) =>
+            await Task.Run(() => coordinator.AnswerAsync(pending.Id, pending.Request, accepted, video, name)));
         prompt.Activate();
     }
 
@@ -226,7 +227,7 @@ public sealed partial class MainWindow : Window
         {
             if (version != listVersion || exiting) return;
             SetRecordings([], true);
-            ShowError("无法打开录音目录 · " + e.Message);
+            ShowError("无法打开录制目录 · " + e.Message);
         }
     }
 
@@ -243,7 +244,7 @@ public sealed partial class MainWindow : Window
         var settings = Appearance.Current;
         StyleLabel.Text = Appearance.CurrentScene.Name;
         ((RadioMenuFlyoutItem)StyleMenu.Items[(int)settings.Style]).IsChecked = true;
-        Appearance.ShowArtwork(AiArtwork, Appearance.CurrentScene);
+        Backdrop.Refresh();
         foreach (CallView call in Calls.Children) call.ApplyStyle();
         RefreshEmptyArtwork();
         bool tiles = settings.LibraryTiles;
@@ -326,7 +327,8 @@ public sealed partial class MainWindow : Window
         PageTitle.Text = item.Content.ToString();
         Reminder.Visibility = item == HomeItem ? Visibility.Visible : Visibility.Collapsed;
         FrameworkElement next = item == HomeItem ? Studio : item == LibraryItem ? Library :
-            item == AiItem ? AiPage : item == AppearanceItem ? LookPage : Preferences;
+            item == AiItem ? AiPage : item == AppearanceItem ? LookPage : item == PluginsItem ? PluginsPage :
+            item == AboutItem ? AboutPage : Preferences;
         if (activePage != null && activePage != next)
         {
             pageMotion.Navigate(activePage, next);
@@ -335,6 +337,9 @@ public sealed partial class MainWindow : Window
         activePage = next;
         UpdateShortcut();
         if (item == SettingsItem) RefreshStartup();
+        if (item == PluginsItem) RefreshPlugins();
+        if (item == AiItem) LoadAi();
+        if (item == AboutItem) Motion.Reveal(VersionLabel, 90, 5);
         if (item == LibraryItem)
         {
             Motion.RevealStats(Stats);
@@ -398,9 +403,10 @@ public sealed partial class MainWindow : Window
         recordings = files;
         RecentCount.Text = failed ? "—" : $"共 {files.Length:N0} 条";
         panel?.UpdateFiles(files.Length, files.FirstOrDefault()?.Duration, failed);
-        AiRecent.ItemsSource = Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
+        Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
+        ai?.SetFiles(files);
         NoRecent.Visibility = files.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTip.Text = failed ? "无法打开录音目录" : "暂无录音";
+        EmptyTip.Text = failed ? "无法打开录制目录" : "暂无录制";
         FilterFiles();
     }
 
@@ -422,7 +428,7 @@ public sealed partial class MainWindow : Window
         TotalTime.Text = directoryFailed ? "—" : RecordingFile.FormatDuration(TimeSpan.FromTicks(matches.Sum(f => f.Length?.Ticks ?? 0)));
         TotalSize.Text = directoryFailed ? "—" : RecordingFile.FormatSize(matches.Sum(f => f.Bytes));
         Empty.Visibility = matches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = directoryFailed ? "无法打开录音目录" : recordings.Length == 0 ? "还没有录音" : "没有符合条件的录音";
+        EmptyText.Text = directoryFailed ? "无法打开录制目录" : recordings.Length == 0 ? "暂无录制" : "没有符合条件的录制";
     }
 
     internal void ShowError(string message)
@@ -503,81 +509,17 @@ public sealed partial class MainWindow : Window
     }
     private void Play(object sender, RoutedEventArgs e)
     {
-        if (((Button)sender).DataContext is RecordingFile file) Player.Open(file);
+        if (((Button)sender).DataContext is RecordingFile file) OpenMedia(file);
     }
     private void ShowFile(object sender, RoutedEventArgs e)
     {
         if (((Button)sender).DataContext is RecordingFile file) Launch(new("explorer.exe", $"/select,\"{file.Path}\""));
     }
-    private void UpdateModelStatus()
+    private async void ConfigureRecording(object sender, RoutedEventArgs args)
     {
-        var ai = current.Settings.Ai;
-        bool missing = WhisperModel.Find() == null;
-        DownloadModel.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
-        ModelName.Text = ai.Mode == ModelMode.Local ? "本地 Whisper" : ai.Model;
-        AiHint.Text = PrivacyHint.Text = ai.Mode switch
-        {
-            ModelMode.Audio => "远程转写，上传录音",
-            _ when missing => "本地模型未安装 · 141 MiB",
-            ModelMode.Chat => "本地转写，仅上传文字",
-            _ => "本地转写，不上传"
-        };
-    }
-
-    private async void DownloadModelClick(object sender, RoutedEventArgs args) => await EnsureModelAsync();
-
-    private async Task<bool> EnsureModelAsync()
-    {
-        if (WhisperModel.Find() != null) return true;
-        if (modelDownload != null) return false;
-        var choice = await ShowDialogAsync(new ContentDialog
-        {
-            Title = "下载本地转写模型？",
-            Content = "Whisper Base · 约 141 MiB，来自 Hugging Face。录音和回听无需下载，也可在 AI 设置中配置远程语音转写。",
-            PrimaryButtonText = "下载模型", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
-        });
-        if (choice != ContentDialogResult.Primary || exiting) return false;
-        using var cancel = modelDownload = new CancellationTokenSource();
-        var status = new TextBlock { Text = "正在连接…" };
-        var dialog = new ContentDialog { Title = "下载 Whisper Base", Content = status, CloseButtonText = "取消" };
-        var progress = new Progress<long>(bytes => status.Text = $"已下载 {bytes / 1048576d:F1} MiB");
-        var visible = ShowDialogAsync(dialog);
-        dialog.Closing += (_, _) => cancel.Cancel();
-        downloadTask = FetchModelAsync(progress, cancel.Token);
-        await downloadTask;
-        dialog.Hide();
-        await visible;
-        modelDownload = null;
-        if (exiting) return false;
-        UpdateModelStatus();
-        return WhisperModel.Find() != null;
-    }
-
-    private async Task FetchModelAsync(IProgress<long> progress, CancellationToken token)
-    {
-        try { await WhisperModel.DownloadAsync(progress, token); }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
-        {
-            if (!exiting) ShowError("模型下载失败 · " + ex.Message);
-        }
-    }
-
-    private async void ConfigureModel(object sender, RoutedEventArgs e)
-    {
-        var dialog = new ModelDialog(current.Settings.Ai);
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting) return;
-        var settings = current.Settings with { Ai = dialog.Value };
-        try
-        {
-            settings.Save(AppSettings.DefaultPath);
-            await coordinator.ConfigureAsync(settings);
-            ShowError("AI 设置已保存");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            ShowError("AI 设置未保存 · " + ex.Message);
-        }
+        var dialog = new RecordingDialog(current.Settings.Recording);
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && !exiting)
+            await Configure(current.Settings with { Recording = dialog.Value });
     }
 
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
@@ -590,55 +532,6 @@ public sealed partial class MainWindow : Window
         finally { Appearance.Changed -= UpdateTheme; }
     }
 
-    private async void Transcribe(object sender, RoutedEventArgs e)
-    {
-        if (((Button)sender).DataContext is not RecordingFile file) return;
-        if (transcript is { ClosedByUser: true, Completion.IsCompleted: false })
-        {
-            ShowError("正在取消上一次转写，请稍后再试。");
-            return;
-        }
-        var ai = current.Settings.Ai;
-        if (transcript is { ClosedByUser: false } previous && (previous.SourcePath != file.Path || previous.Settings != ai))
-        {
-            if (!previous.Completion.IsCompleted)
-            {
-                ShowError("请先完成或取消当前转写");
-                previous.Activate();
-                return;
-            }
-            previous.Close();
-        }
-        if (transcript == null || transcript.ClosedByUser)
-        {
-            if (ai.Mode != ModelMode.Audio && !await EnsureModelAsync()) return;
-            if (ai.Mode != ModelMode.Local)
-            {
-                Uri endpoint;
-                try { endpoint = ai.Endpoint(); }
-                catch (ArgumentException ex) { ShowError(ex.Message); return; }
-                bool audio = ai.Mode == ModelMode.Audio;
-                var confirm = new ContentDialog
-                {
-                    Title = audio ? "上传完整录音进行转写？" : "仅上传文字供 AI 整理？",
-                    Content = $"{file.Name}\n\n{ai.Model}\n{endpoint.AbsoluteUri}\n\n请确认服务可信且已获分享授权。",
-                    PrimaryButtonText = audio ? "上传录音" : "上传文字",
-                    SecondaryButtonText = "仅本地转写",
-                    CloseButtonText = "取消",
-                    DefaultButton = ContentDialogButton.Close
-                };
-                var decision = await ShowDialogAsync(confirm);
-                if (exiting || decision == ContentDialogResult.None) return;
-                if (decision == ContentDialogResult.Secondary)
-                {
-                    if (!await EnsureModelAsync()) return;
-                    ai = new();
-                }
-            }
-            transcript = new(file, ai);
-        }
-        transcript.Activate();
-    }
     private void Diagnose(object sender, RoutedEventArgs e) => OpenDiagnostics();
     private void OpenDiagnostics()
     {
@@ -696,8 +589,8 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
-        modelDownload?.Cancel();
-        Player.Shutdown();
+        activePlayer?.Shutdown();
+        Transcription = ai?.ShutdownAsync() ?? Task.CompletedTask;
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();
@@ -705,6 +598,5 @@ public sealed partial class MainWindow : Window
         prompt?.Dismiss();
         previewPrompt?.Dismiss();
         diagnostics?.Close();
-        if (transcript is { ClosedByUser: false }) transcript.Close();
     }
 }

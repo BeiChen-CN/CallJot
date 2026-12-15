@@ -5,12 +5,13 @@ namespace CallJot.Settings;
 internal sealed record AppSettings
 {
     public bool AutoRecordEnabled { get; init; } = true;
-    public string OutputDirectory { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WeChatCallRecorder", "Recordings");
+    public string OutputDirectory { get; init; } = UserPaths.Recordings;
     public string? MicrophoneDeviceId { get; init; }
+    public RecordingOptions Recording { get; init; } = new();
     public ModelSettings Ai { get; init; } = new();
     public AppearanceSettings Appearance { get; init; } = new();
     public IslandSettings Island { get; init; } = new();
-    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeChatCallRecorder", "settings.json");
+    internal static string DefaultPath => Path.Combine(UserPaths.Data, "settings.json");
 
     internal static AppSettings Load(string path, out string? warning)
     {
@@ -22,6 +23,11 @@ internal sealed record AppSettings
                 throw new JsonException("录音目录无效");
             if (settings.Ai is not { Url: not null, Model: not null } || !Enum.IsDefined(settings.Ai.Mode))
                 throw new JsonException("AI 配置无效");
+            if (settings.Recording is not { Valid: true })
+            {
+                warning = "录制参数无效，已恢复默认值。";
+                settings = settings with { Recording = new() };
+            }
             if (settings.Island is not { IsValid: true })
             {
                 warning = "灵动岛设置无效，已恢复默认位置和样式。";

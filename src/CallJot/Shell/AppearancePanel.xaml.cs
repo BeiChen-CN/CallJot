@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using CallJot.Settings;
-using Windows.UI;
+using Windows.Storage.Pickers;
 using static CallJot.Shell.Appearance;
 
 namespace CallJot.Shell;
@@ -16,10 +16,14 @@ public sealed partial class AppearancePanel : UserControl
     {
         [WindowMaterial.Solid] = "纯色", [WindowMaterial.Mica] = "云母", [WindowMaterial.MicaAlt] = "云母 Alt",
         [WindowMaterial.Acrylic] = "亚克力", [WindowMaterial.Frosted] = "毛玻璃", [WindowMaterial.Smoked] = "烟玻璃",
-        [WindowMaterial.Pearl] = "珠光玻璃", [WindowMaterial.Liquid] = "液态玻璃"
+        [WindowMaterial.Pearl] = "珠光玻璃", [WindowMaterial.Liquid] = "液态玻璃",
+        [WindowMaterial.Transparent] = "透明", [WindowMaterial.SemiTransparent] = "半透明"
     };
     private readonly Dictionary<AccentTone, Button> chips = [];
     internal event Action<AppearanceSettings>? Selected;
+    internal Window Owner { get; set; } = null!;
+    private bool draggingOpacity;
+    private readonly SolidColorBrush clear = new(Rgb(0, 0));
 
     public AppearancePanel()
     {
@@ -70,27 +74,23 @@ public sealed partial class AppearancePanel : UserControl
         }
         foreach (var (material, label) in MaterialText)
         {
-            var panel = new Grid { ColumnSpacing = 10 };
-            panel.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            panel.ColumnDefinitions.Add(new());
+            var panel = new StackPanel { Spacing = 5 };
             var preview = Preview(material);
             var shadow = new Border { IsHitTestVisible = false };
-            var frame = new Grid { Width = 48, Height = 44 };
+            var frame = new Grid { Height = 44 };
             frame.Children.Add(shadow);
             frame.Children.Add(preview);
             panel.Children.Add(frame);
-            var name = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(name, 1);
-            panel.Children.Add(name);
+            panel.Children.Add(new TextBlock { Text = label, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center });
             var button = Choice(label, panel);
-            button.Padding = new(7, 7, 5, 7);
+            button.Padding = new(5);
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.CornerRadius = new(10);
             button.Click += (_, _) => Select(Current with { Material = material });
             button.Tag = material;
-            Grid.SetColumn(button, Materials.Children.Count % 4);
-            Grid.SetRow(button, Materials.Children.Count / 4);
+            Grid.SetColumn(button, Materials.Children.Count % Materials.ColumnDefinitions.Count);
+            Grid.SetRow(button, Materials.Children.Count / Materials.ColumnDefinitions.Count);
             Materials.Children.Add(button);
             Motion.Lift(button, frame, shadow);
             Motion.Press(button);
@@ -110,17 +110,81 @@ public sealed partial class AppearancePanel : UserControl
             chips.Add(tone, button);
             Motion.Press(button);
         }
+        RemovePhoto.Click += (_, _) => Select(Current with { BackgroundPath = null });
+        PhotoFit.SelectionChanged += (_, _) =>
+        {
+            if (PhotoFit.SelectedIndex >= 0) Select(Current with { BackgroundFit = (BackgroundFit)PhotoFit.SelectedIndex });
+        };
+        // Preview while dragging. Persist once on release, or immediately for keyboard and accessibility input.
+        PhotoOpacity.AddHandler(PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => draggingOpacity = true), true);
+        PhotoOpacity.AddHandler(PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(FinishOpacity), true);
+        PhotoOpacity.AddHandler(PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(FinishOpacity), true);
+        PhotoOpacity.ValueChanged += (_, e) =>
+        {
+            int value = (int)e.NewValue;
+            OpacityLabel.Text = $"{value}%";
+            if (draggingOpacity)
+            {
+                if (Photo != null) Picture.Opacity = value / 100d;
+            }
+            else if (Current.BackgroundPath != null) Select(Current with { BackgroundOpacity = value });
+        };
+        Motion.Press(PickPhotoButton);
+        Motion.Press(RemovePhoto);
         Reset.Click += (_, _) => Select(new());
         Motion.Press(Reset);
         Motion.Press(EditCustom);
     }
 
-    private static Button Choice(string label, object content)
+    private void FinishOpacity(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        if (!draggingOpacity) return;
+        draggingOpacity = false;
+        if (Current.BackgroundPath != null) Select(Current with { BackgroundOpacity = (int)PhotoOpacity.Value });
+    }
+
+    private async void PickPhoto(object sender, RoutedEventArgs args)
+    {
+        PickPhotoButton.IsEnabled = RemovePhoto.IsEnabled = Reset.IsEnabled = false;
+        Windows.Storage.StorageFile file;
+        Microsoft.UI.Xaml.Media.Imaging.BitmapImage image;
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Owner));
+            foreach (string extension in new[] { ".png", ".jpg", ".jpeg", ".bmp" }) picker.FileTypeFilter.Add(extension);
+            file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            if (!AppearanceSettings.IsLocalImagePath(file.Path))
+            {
+                ShowPhotoHint("请选择本地的 JPG、PNG 或 BMP 图片。", true);
+                return;
+            }
+            image = await DecodePhotoAsync(file);
+        }
+        catch (Exception e) when (PhotoReadFailure(e))
+        {
+            ShowPhotoHint($"无法选择背景图片。{e.Message}", true);
+            return;
+        }
+        finally { PickPhotoButton.IsEnabled = RemovePhoto.IsEnabled = Reset.IsEnabled = true; }
+        UsePhoto(file.Path, image);
+        Select(Current with { BackgroundPath = file.Path });
+    }
+
+    private void ShowPhotoHint(string? message, bool error)
+    {
+        PhotoHint.Text = message ?? "";
+        PhotoHint.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+        PhotoHint.Foreground = DesktopWindow.Brush(error ? "Danger" : "Subtle");
+    }
+
+    private Button Choice(string label, object content)
     {
         var button = new Button
         {
             Content = content, BorderThickness = new(2), Padding = new(0),
-            Background = new SolidColorBrush(Rgb(0, 0)), BorderBrush = new SolidColorBrush(Rgb(0, 0))
+            Background = clear, BorderBrush = clear
         };
         AutomationProperties.SetName(button, label);
         return button;
@@ -137,6 +201,8 @@ public sealed partial class AppearancePanel : UserControl
             WindowMaterial.Pearl => (0x80D5F9, 0xE8A0D6, 115),
             WindowMaterial.Frosted => (0x75CAB8, 0x438AC3, 153),
             WindowMaterial.Acrylic => (0xEEAC8E, 0x9649B3, 92),
+            WindowMaterial.Transparent => (0x255C87, 0x71DAD1, 0),
+            WindowMaterial.SemiTransparent => (0x255C87, 0x71DAD1, 142),
             _ => (0x6687EB, 0x24D7C6, 58)
         };
         var backdrop = new LinearGradientBrush { EndPoint = new(1, 1) };
@@ -171,7 +237,8 @@ public sealed partial class AppearancePanel : UserControl
     }
 
     private static string AccentLabel => Current.UseCustom ? $"自定义 #{Current.CustomRgb:X6}" : Appearance.Colors[Current.Accent].Name;
-    internal string Description => $"{CurrentScene.Name} · {ModesText[(int)Current.Mode]} · {MaterialText[Current.Material]} · {AccentLabel}";
+    internal string Description => $"{CurrentScene.Name} · {ModesText[(int)Current.Mode]} · {MaterialText[Current.Material]} · {AccentLabel}" +
+        (Current.BackgroundPath == null ? "" : " · 自定义背景");
 
     private async void PickCustom(object sender, RoutedEventArgs args)
     {
@@ -217,6 +284,18 @@ public sealed partial class AppearancePanel : UserControl
     internal void Refresh(bool animate)
     {
         StyleName.Text = CurrentScene.Name;
+        bool customPhoto = Current.BackgroundPath != null;
+        PickPhotoLabel.Text = customPhoto ? "更换图片" : "选择图片";
+        AutomationProperties.SetName(PickPhotoButton, PickPhotoLabel.Text);
+        PhotoName.Text = customPhoto ? Path.GetFileName(Current.BackgroundPath) : "跟随界面风格";
+        ToolTipService.SetToolTip(PhotoName, Current.BackgroundPath);
+        PhotoOptions.Visibility = RemovePhoto.Visibility = customPhoto ? Visibility.Visible : Visibility.Collapsed;
+        if (Photo != null) { PhotoPreview.Source = Photo; PhotoPreview.Visibility = Visibility.Visible; }
+        else ShowArtwork(PhotoPreview, CurrentScene, true);
+        PhotoFit.SelectedIndex = (int)Current.BackgroundFit;
+        if (!draggingOpacity) PhotoOpacity.Value = Current.BackgroundOpacity;
+        OpacityLabel.Text = $"{(int)PhotoOpacity.Value}%";
+        ShowPhotoHint(PhotoError ?? (customPhoto ? HighContrast ? "高对比度模式下已隐藏图片。" : "只保存图片路径，移除背景会保留原文件。" : null), PhotoError != null);
         Density.SelectedIndex = (int)Current.Density;
         Density.IsEnabled = EffectiveMaterial != WindowMaterial.Solid;
         for (int i = 0; i < StyleChoices.Children.Count; i++)
@@ -229,8 +308,11 @@ public sealed partial class AppearancePanel : UserControl
         }
         ModeHint.Visibility = Current.Mode == ThemeMode.System ? Visibility.Visible : Visibility.Collapsed;
         ModeHint.Text = Dark ? "系统深色" : "系统浅色";
-        MaterialHint.Visibility = Current.Material == EffectiveMaterial ? Visibility.Collapsed : Visibility.Visible;
-        MaterialHint.Text = "透明效果不可用，已切换为纯色";
+        MaterialHint.Text = Current.Material != EffectiveMaterial
+            ? TransparencyUnavailable && Current.Material is WindowMaterial.Transparent or WindowMaterial.SemiTransparent
+                ? "桌面合成不可用，已临时使用纯色。" : "当前环境不支持所选材质，已使用纯色。请检查 Windows 的透明效果和对比度主题。"
+            : SeeThrough ? "主窗口背景可透出后方内容，文字和卡片保留衬色。需要开启 Windows 透明效果。" : "";
+        MaterialHint.Visibility = MaterialHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         ColorName.Text = AccentLabel;
         CustomName.Text = Current.CustomRgb is int rgb ? $"#{rgb:X6}" : "HEX / RGB";
         ColorSample.Background = Current.CustomRgb is int custom ? new SolidColorBrush(Rgb(custom)) : DesktopWindow.Brush("StudioFill");
@@ -255,9 +337,9 @@ public sealed partial class AppearancePanel : UserControl
         }
     }
 
-    private static void Mark(Button button, bool selected)
+    private void Mark(Button button, bool selected)
     {
-        button.BorderBrush = selected ? DesktopWindow.Brush("Accent") : new SolidColorBrush(Rgb(0, 0));
+        button.BorderBrush = selected ? DesktopWindow.Brush("Accent") : clear;
         AutomationProperties.SetItemStatus(button, selected ? "已选择" : "");
     }
 }

@@ -1,0 +1,38 @@
+name: 故障报告
+description: 录制、识别、插件或界面异常
+title: "[故障] "
+body:
+  - type: markdown
+    attributes:
+      value: 请勿提交密钥、真实录音、联系人姓名或完整配置。诊断报告请先脱敏。
+  - type: input
+    id: versions
+    attributes:
+      label: 声笺、微信和 Windows 版本
+      placeholder: 1.1.0 精简版 / 微信 4.x / Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关功能
+      options: [通话识别, 音频, 视频, 音频播放器, 视频播放器, AI 转写, 更新与安装, 其他]
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤和录制参数
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果与预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏后的错误信息或诊断结果
+      render: text

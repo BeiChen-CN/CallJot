@@ -56,7 +56,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="每 0.5 秒采样，计时控件连续两次可见且就绪后确认接通。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="RuleStatus" AutomationProperties.AutomationId="RuleStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

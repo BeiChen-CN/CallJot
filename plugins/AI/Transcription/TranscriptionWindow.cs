@@ -1,0 +1,267 @@
+using CallJot.Settings;
+using CallJot.Shell;
+using CallJot.Storage;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Pickers;
+
+namespace CallJot.Transcription;
+
+// The workspace lives in the host's AI tab, so navigating away keeps the job and result alive.
+internal sealed class TranscriptionWindow
+{
+    private readonly TextBlock mode = Heading();
+    private readonly TextBlock privacy = Hint();
+    private readonly TextBlock model = Hint();
+    private readonly ComboBox files = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        PlaceholderText = "暂无可转写的文件"
+    };
+    private readonly TextBox prompt = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 90 };
+    private readonly TextBlock status = Hint();
+    private readonly ProgressBar progress = new() { Foreground = DesktopWindow.Brush("Accent"), Visibility = Visibility.Collapsed };
+    private readonly TextBlock source = Hint();
+    private readonly TextBlock summary = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 15 };
+    private readonly ScrollViewer preview = new()
+    {
+        Visibility = Visibility.Collapsed, MaxHeight = 220, Padding = new(14, 10, 14, 10),
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled
+    };
+    private readonly TextBox result = new()
+    {
+        AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Padding = new(14, 10, 14, 10),
+        MinHeight = 158, MaxHeight = 400, FontSize = 15, CornerRadius = new(8),
+        PlaceholderText = "转写完成后，文字会显示在这里。"
+    };
+    private readonly Button copy = new() { Content = "复制", IsEnabled = false };
+    private readonly Button export = new() { Content = "导出 TXT", IsEnabled = false };
+    private readonly Button configure = new() { Content = "AI 设置" };
+    private readonly Button manage = new();
+    private readonly Button start = new() { Content = "开始转写", IsEnabled = false, Style = StyleFor("AccentButtonStyle") };
+    private readonly Button cancel = new() { Content = "取消", Visibility = Visibility.Collapsed };
+    private RecordingFile[] recent = [];
+    private bool busy;
+    private string? outputFile;
+
+    internal FrameworkElement View { get; }
+    internal string Prompt => prompt.Text.Trim();
+    private RecordingFile? Selected => files.SelectedIndex >= 0 && files.SelectedIndex < recent.Length ? recent[files.SelectedIndex] : null;
+
+    internal TranscriptionWindow(Func<Task> settings, Func<Task> manageModel, Action openLibrary,
+        Func<RecordingFile, Task> transcribe, Action cancelJob, Action<string> notify, Window owner)
+    {
+        var heading = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        mode.Foreground = DesktopWindow.Brush("TimerInk");
+        mode.TextTrimming = TextTrimming.CharacterEllipsis;
+        heading.Children.Add(mode);
+        heading.Children.Add(privacy);
+        var modelPanel = new StackPanel { Spacing = 12 };
+        var banner = new Grid { ColumnSpacing = 12 };
+        banner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        banner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        banner.Children.Add(new Border
+        {
+            Width = 42, Height = 42, CornerRadius = new(12), Background = DesktopWindow.Brush("Mint"),
+            Child = new FontIcon { Glyph = "\uE720", FontSize = 20, Foreground = DesktopWindow.Brush("Accent") }
+        });
+        Grid.SetColumn(heading, 1);
+        banner.Children.Add(heading);
+        modelPanel.Children.Add(Row(banner, configure));
+        modelPanel.Children.Add(new Border { Height = 1, Background = DesktopWindow.Brush("Line") });
+        modelPanel.Children.Add(Row(model, manage));
+        var modelCard = Card(modelPanel);
+        modelCard.Background = DesktopWindow.Brush("StudioFill");
+
+        var library = new Button { Content = "打开录制库", Style = StyleFor("QuietButton") };
+        var inputs = new StackPanel { Spacing = 10 };
+        inputs.Children.Add(Row(Heading("最近文件"), library));
+        inputs.Children.Add(files);
+        inputs.Children.Add(prompt);
+        inputs.Children.Add(Row(status, start, cancel));
+        inputs.Children.Add(progress);
+        var output = new StackPanel { Spacing = 10 };
+        output.Children.Add(Row(Heading("转写结果"), copy, export));
+        source.TextTrimming = TextTrimming.CharacterEllipsis;
+        source.TextWrapping = TextWrapping.NoWrap;
+        source.Visibility = Visibility.Collapsed;
+        output.Children.Add(source);
+        preview.Content = summary;
+        AutomationProperties.SetName(preview, "正在生成的摘要");
+        output.Children.Add(preview);
+        output.Children.Add(result);
+        var page = new StackPanel { Spacing = 14, Padding = new(0, 0, 10, 12) };
+        page.Children.Add(modelCard);
+        page.Children.Add(Card(inputs));
+        page.Children.Add(Card(output));
+        View = new ScrollViewer
+        {
+            Content = page, HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        AutomationProperties.SetName(files, "最近文件");
+        AutomationProperties.SetName(prompt, "提示词，可选");
+        AutomationProperties.SetName(result, "转写结果");
+        AutomationProperties.SetName(progress, "当前进度");
+        ScrollViewer.SetVerticalScrollBarVisibility(result, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(prompt, ScrollBarVisibility.Auto);
+        files.SelectionChanged += (_, _) =>
+        {
+            start.IsEnabled = !busy && Selected != null;
+            ToolTipService.SetToolTip(files, Selected?.Path);
+        };
+        configure.Click += async (_, _) => await settings();
+        manage.Click += async (_, _) => await manageModel();
+        library.Click += (_, _) => openLibrary();
+        start.Click += async (_, _) => { if (Selected is { } file) await transcribe(file); };
+        cancel.Click += (_, _) => cancelJob();
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                var data = new DataPackage();
+                data.SetText(result.Text);
+                Clipboard.SetContent(data);
+                Motion.CopySuccess(copy);
+            }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                notify("无法复制 · " + e.Message);
+            }
+        };
+        export.Click += async (_, _) =>
+        {
+            var text = result.Text;
+            try
+            {
+                var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(outputFile) };
+                picker.FileTypeChoices.Add("文本文档", new List<string> { ".txt" });
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
+                if (await picker.PickSaveFileAsync() is not { } target) return;
+                await File.WriteAllTextAsync(target.Path, text);
+                notify("已保存到 " + target.Path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
+                InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                notify("无法保存 · " + e.Message);
+            }
+        };
+    }
+
+    internal void SetFiles(RecordingFile[] recordings)
+    {
+        var selection = Selected;
+        var next = recordings.Where(file => file.Playable).Take(8).ToArray();
+        if (next.AsSpan().SequenceEqual(recent)) return;
+        recent = next;
+        files.ItemsSource = next.Select(Label).ToArray();
+        if (selection != null && recordings.Any(file => file.Playable && SameFile(file, selection))) Select(selection);
+        else files.SelectedIndex = recent.Length == 0 ? -1 : 0;
+    }
+
+    private static string Label(RecordingFile file) => $"{file.Duration}   ·   {file.Name}";
+    private static bool SameFile(RecordingFile a, RecordingFile b) => string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+
+    internal void Select(RecordingFile file)
+    {
+        int index = Array.FindIndex(recent, item => SameFile(item, file));
+        if (index < 0)
+        {
+            recent = [file, .. recent.Take(8)];
+            files.ItemsSource = recent.Select(Label).ToArray();
+            index = 0;
+        }
+        files.SelectedIndex = index;
+    }
+
+    internal void SetMode(ModelSettings settings)
+    {
+        mode.Text = settings.Mode switch
+        {
+            ModelMode.Chat => "本地转写 + AI 整理 · " + settings.Model,
+            ModelMode.Audio => "远程语音转写 · " + settings.Model,
+            _ => "本地转写"
+        };
+        privacy.Text = settings.Mode switch
+        {
+            ModelMode.Chat => $"摘要模板 · {settings.ActivePreset}。确认后发送转写、重点标记和提示词，音频留在本机",
+            ModelMode.Audio => "确认后发送音频和提示词，视频只提取音轨",
+            _ => "音频和文字都留在本机"
+        };
+        prompt.Text = "";
+        prompt.PlaceholderText = settings.Mode == ModelMode.Chat
+            ? "本次补充要求（可选） · 在 AI 设置中编辑摘要模板"
+            : "转写提示词（可选） · 可填写人名、术语或背景";
+    }
+
+    internal void SetModelStatus(bool installed, bool invalid)
+    {
+        model.Text = "Whisper Base  ·  " + (invalid ? "校验失败" : installed ? "已安装" : "未下载，约 141 MiB");
+        manage.Content = invalid ? "重新下载" : installed ? "校验模型" : "下载模型";
+    }
+
+    internal void SetBusy(bool value)
+    {
+        busy = value;
+        files.IsEnabled = prompt.IsEnabled = configure.IsEnabled = manage.IsEnabled = !value;
+        start.IsEnabled = !value && Selected != null;
+        start.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        cancel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        progress.IsIndeterminate = value;
+        progress.Visibility = cancel.Visibility;
+    }
+
+    internal void Status(string message, int? percent = null, bool error = false)
+    {
+        status.Text = message;
+        status.Foreground = DesktopWindow.Brush(error ? "Danger" : "Subtle");
+        progress.IsIndeterminate = busy && percent == null;
+        progress.Value = percent ?? 0;
+    }
+
+    internal void AppendSummary(string delta)
+    {
+        preview.Visibility = Visibility.Visible;
+        summary.Inlines.Add(new Run { Text = delta });
+    }
+
+    internal void ClearSummaryPreview()
+    {
+        preview.Visibility = Visibility.Collapsed;
+        summary.Inlines.Clear();
+    }
+
+    internal void ShowResult(RecordingFile file, string text)
+    {
+        outputFile = file.Name;
+        source.Text = file.Name;
+        source.Visibility = Visibility.Visible;
+        ToolTipService.SetToolTip(source, file.Path);
+        result.Text = text;
+        result.PlaceholderText = text.Length == 0 ? "未识别到语音" : "";
+        copy.IsEnabled = export.IsEnabled = text.Length != 0;
+    }
+
+    private static Style StyleFor(string key) => (Style)Application.Current.Resources[key];
+    private static TextBlock Heading(string text = "") => new() { Text = text, Style = StyleFor("SectionHeading") };
+    private static TextBlock Hint() => new() { Style = StyleFor("Hint"), TextWrapping = TextWrapping.Wrap };
+    private static Border Card(UIElement content) => new() { Style = StyleFor("Card"), Child = content, Padding = new(18, 14, 18, 14) };
+
+    private static Grid Row(FrameworkElement content, params Button[] actions)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(content);
+        foreach (var button in actions)
+        {
+            Grid.SetColumn(button, row.ColumnDefinitions.Count);
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(button);
+        }
+        return row;
+    }
+}

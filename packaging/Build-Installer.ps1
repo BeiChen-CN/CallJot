@@ -1,12 +1,11 @@
-param([string]$Compiler, [string]$PortableFolder, [switch]$Lite)
+param([string]$Compiler, [string]$PortableFolder, [switch]$SharedRuntime)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$edition = if ($Lite) { 'CallJot-Lite' } else { 'CallJot' }
-if (!$PortableFolder) { $PortableFolder = "$edition-win-x64" }
+$edition = if ($SharedRuntime) { 'CallJot-Slim' } else { 'CallJot' }
+if (!$PortableFolder) { $PortableFolder = if ($SharedRuntime) { 'CallJot-Slim-win-x64' } else { 'CallJot-Core-win-x64' } }
 $stage = Join-Path (Join-Path $root 'artifacts') $PortableFolder
-$includeModel = !$Lite
-if ($Lite -and (Test-Path (Join-Path $stage 'Models\ggml-base.bin'))) {
-    throw 'The Lite output directory already contains a model. Choose a fresh -PortableFolder.'
+if (Test-Path (Join-Path $stage 'Models\ggml-base.bin')) {
+    throw 'Use a fresh -PortableFolder. The old directory contains a local model.'
 }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('recorder-build-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force | Out-Null
@@ -27,11 +26,54 @@ try {
     $Compiler = (Resolve-Path $Compiler).Path
     $project = Join-Path $root 'src\CallJot\CallJot.csproj'
     $payload = Join-Path $temp 'publish'
-    dotnet publish $project -c Release -r win-x64 --self-contained true "-p:IncludeWhisperModel=$includeModel" -p:PublishSingleFile=false -p:PublishTrimmed=false -p:CopyOutputSymbolsToPublishDirectory=false -o $payload
+    $standalone = (!$SharedRuntime).ToString().ToLowerInvariant()
+    dotnet publish $project -c Release -r win-x64 --self-contained $standalone -p:PublishSingleFile=false -p:PublishTrimmed=false -p:CopyOutputSymbolsToPublishDirectory=false -o $payload
     if ($LASTEXITCODE) { throw 'Publish failed' }
-    if ((Test-Path (Join-Path $payload 'Models\ggml-base.bin')) -ne $includeModel) {
-        throw 'Unexpected Whisper model contents in publish output.'
+    # Windows ML is included by the umbrella SDK. Neither window capture nor any plugin uses it.
+    foreach ($name in 'onnxruntime.dll','DirectML.dll','Microsoft.Windows.AI.MachineLearning.dll') {
+        $unneeded = Join-Path $payload $name
+        if (Test-Path $unneeded) { Remove-Item -LiteralPath $unneeded }
     }
+    $hashes = @()
+    foreach ($id in 'AudioPlayer','VideoPlayer','AI') {
+        $dir = Join-Path $root "plugins\$id"
+        $name = "CallJot.$id"
+        dotnet build (Join-Path $dir "$name.csproj") -c Release
+        if ($LASTEXITCODE) { throw "Failed to build $name" }
+        $bin = Join-Path $dir 'bin\Release\net10.0-windows10.0.19041.0\win-x64'
+        $module = Join-Path $temp $id
+        New-Item -ItemType Directory -Path $module | Out-Null
+        Copy-Item (Join-Path $bin "$name.dll") $module
+        Copy-Item (Join-Path $root 'LICENSE') $module
+        if ($id -eq 'AI') {
+            Copy-Item (Join-Path $bin 'Whisper.net.dll') $module
+            Copy-Item (Join-Path $bin 'Microsoft.Extensions.AI.Abstractions.dll') $module
+            Copy-Item (Join-Path $bin 'Models') $module -Recurse
+            New-Item -ItemType Directory -Path (Join-Path $module 'runtimes') | Out-Null
+            Copy-Item (Join-Path $bin 'runtimes\win-x64') (Join-Path $module 'runtimes') -Recurse
+        }
+        $archive = Join-Path $root "artifacts\$name.zip"
+        # ZIP entry order, metadata and timestamps must be identical for both installers.
+        Add-Type -AssemblyName System.IO.Compression
+        $stream = [IO.File]::Create($archive)
+        try {
+            $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                foreach ($file in Get-ChildItem $module -File -Recurse | Sort-Object FullName) {
+                    $entry = $zip.CreateEntry($file.FullName.Substring($module.Length + 1).Replace('\','/'))
+                    $entry.LastWriteTime = [DateTimeOffset]::new(2025,1,1,0,0,0,[TimeSpan]::Zero)
+                    $target = $entry.Open()
+                    try {
+                        $src = $file.OpenRead()
+                        try { $src.CopyTo($target) } finally { $src.Dispose() }
+                    } finally { $target.Dispose() }
+                }
+            } finally { $zip.Dispose() }
+        } finally { $stream.Dispose() }
+        $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))).Replace('-','')
+        $hashes += "$digest  $name.zip"
+    }
+    [IO.File]::WriteAllLines((Join-Path $payload 'plugins.sha256'), $hashes, [Text.Encoding]::ASCII)
     $removal = Join-Path $temp 'remove.nsh'
     # Only uninstall shipped files, even if the user saved recordings in the program folder.
     $lines = foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {

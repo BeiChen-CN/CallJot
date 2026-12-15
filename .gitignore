@@ -39,6 +39,10 @@ Playback/*.json
 *.wav.interrupted
 *.mp3
 *.m4a
+*.mp4
+*.wmv
+*.capture
+*.interrupted
 *.flac
 *.srt
 *.vtt

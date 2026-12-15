@@ -1,5 +1,5 @@
-using System.Globalization;
-using System.Security.Cryptography;
+using System.Runtime.InteropServices;
+using CallJot.Settings;
 using NAudio.Wave;
 
 namespace CallJot.Storage;
@@ -7,6 +7,9 @@ namespace CallJot.Storage;
 internal record RecordingFile(string Path, TimeSpan? Length, long Bytes, string Status)
 {
     public bool Playable => Length.HasValue;
+    public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
+    public bool IsVideo => Format is "MP4" or "WMV";
+    public string PlayGlyph => IsVideo ? "\uE714" : "\uE768";
     public string Name => System.IO.Path.GetFileName(Path);
     public string Duration => Length is { } time ? FormatDuration(time) : "—";
     public string Size => FormatSize(Bytes);
@@ -21,13 +24,14 @@ internal record RecordingFile(string Path, TimeSpan? Length, long Bytes, string 
 
 internal sealed class RecordingStore
 {
-    internal string Reserve(string directory)
+    internal string Reserve(string directory, RecordingOptions options, string? contact, bool video, int attempt = 1)
     {
         Directory.CreateDirectory(directory);
-        string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-        while (true)
+        var name = options.FileStem(DateTime.Now, contact, video);
+        var extension = options.Extension(video);
+        for (int copy = attempt; ; copy++)
         {
-            var path = Path.Combine(directory, $"{stamp}_{RandomNumberGenerator.GetHexString(8)}.wav");
+            var path = Path.Combine(directory, name + (copy == 1 ? "" : $" ({copy})") + extension);
             try
             {
                 using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -42,7 +46,7 @@ internal sealed class RecordingStore
         var info = new FileInfo(path);
         if (!info.Exists) return;
         bool empty = info.Length == 0;
-        if (!empty)
+        if (!empty && info.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase))
         {
             try { using var reader = new WaveFileReader(path); empty = reader.Length == 0; }
             catch (Exception e) when (Unreadable(e)) { /* Preserve damaged recordings. */ }
@@ -51,14 +55,15 @@ internal sealed class RecordingStore
         else File.WriteAllText(path + ".interrupted", string.Empty);
     }
 
-    private static bool Unreadable(Exception e) => e is IOException or InvalidDataException or FormatException or
+    private static bool Unreadable(Exception e) => e is IOException or InvalidDataException or FormatException or COMException or
         ArgumentException or UnauthorizedAccessException or NotSupportedException or OverflowException or InvalidOperationException;
 
     internal RecordingFile[] List(string directory, IEnumerable<string> active)
     {
         Directory.CreateDirectory(directory);
         var excluded = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
-        return new DirectoryInfo(directory).EnumerateFiles("*.wav").Where(f => !excluded.Contains(f.FullName))
+        return new DirectoryInfo(directory).EnumerateFiles().Where(f => !excluded.Contains(f.FullName) &&
+                f.Extension.ToLowerInvariant() is ".wav" or ".mp3" or ".m4a" or ".mp4" or ".wmv")
             .OrderByDescending(f => f.LastWriteTimeUtc).Select(Read).ToArray();
     }
 
@@ -69,9 +74,20 @@ internal sealed class RecordingStore
         try
         {
             bytes = file.Length;
-            using var reader = new WaveFileReader(path);
-            if (reader.Length <= 0 || reader.WaveFormat.AverageBytesPerSecond <= 0) throw new InvalidDataException();
-            return new(path, reader.TotalTime, bytes, File.Exists(path + ".interrupted") ? "中断" : "已保存");
+            TimeSpan duration;
+            if (file.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+            {
+                using var reader = new WaveFileReader(path);
+                if (reader.Length <= 0 || reader.WaveFormat.AverageBytesPerSecond <= 0) throw new InvalidDataException();
+                duration = reader.TotalTime;
+            }
+            else
+            {
+                using var reader = new MediaFoundationReader(path);
+                duration = reader.TotalTime;
+                if (duration <= TimeSpan.Zero) throw new InvalidDataException();
+            }
+            return new(path, duration, bytes, File.Exists(path + ".interrupted") ? "中断" : "已保存");
         }
         catch (Exception e) when (Unreadable(e)) { return new(path, null, bytes, "不可读取"); }
     }

@@ -1,97 +1,88 @@
-<p align="center"><img src="src/CallJot/Assets/CallJot.png" width="88" alt="声笺图标"></p>
+<p align="center"><img src="src/CallJot/Assets/CallJot.png" width="84" alt="声笺图标"></p>
 <h1 align="center">声笺 · CallJot</h1>
-<p align="center">在 Windows 上录制微信通话，用书签回听重点，用本地 Whisper 转写文字。</p>
-<p align="center"><a href="LICENSE">MIT 许可证</a> · <a href="https://github.com/BeiChen-CN/CallJot/releases">下载</a> · <a href="https://github.com/BeiChen-CN/CallJot/issues">反馈问题</a></p>
+<p align="center">在 Windows 上录制微信通话，标记重点，按需安装播放器和 AI 转写。</p>
+<p align="center"><a href="LICENSE">MIT</a> · <a href="https://github.com/BeiChen-CN/CallJot/releases">下载</a> · <a href="https://github.com/BeiChen-CN/CallJot/issues/new/choose">反馈问题</a></p>
 
-![声笺录音台](docs/images/studio.png)
+需要 Windows 11 x64、桌面版微信、可用的麦克风和系统媒体组件。声笺是独立的第三方工具，与微信或腾讯没有隶属关系。**请在录制前征得通话各方同意。**
 
-## 开始使用
+## 安装与升级
 
-需要 **Windows 11 x64**、桌面版微信和可用的麦克风。声笺是独立的第三方桌面工具，与微信或腾讯没有隶属关系。
+从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 选择同一版本的主程序与插件。以下说明适用于 1.1.0 及以上版本。
 
-| 版本 | 安装版 | 便携版 | 本地转写 |
+| 主程序 | 安装包 | 便携包 | 运行环境 |
 | --- | --- | --- | --- |
-| 轻量版 | [下载 EXE](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Lite-Setup-win-x64.exe) | [下载 ZIP](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Lite-win-x64.zip) | 不含模型，可选下载 |
-| 完整版 | [下载 EXE](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-Setup-win-x64.exe) | [下载 ZIP](https://github.com/BeiChen-CN/CallJot/releases/latest/download/CallJot-win-x64.zip) | 内置 Whisper Base，离线可用 |
+| 标准版 | `CallJot-Setup-win-x64.exe` | `CallJot-win-x64.zip` | 自带 .NET 运行时 |
+| 精简版 | `CallJot-Slim-Setup-win-x64.exe` | `CallJot-Slim-win-x64.zip` | 需安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-两版均支持录音、回听、书签和远程语音转写。轻量版不会自动下载模型，也不会自动上传录音。两版共用配置与安装目录，覆盖安装会保留已有模型。
+两版均可独立录制音频和视频。退出旧版后运行安装包，或将便携版解压到新目录，再运行 `CallJot.exe`。首次安装默认登录后启动至托盘，可在设置中关闭。关闭窗口后从托盘打开快捷面板，右键退出。可在「关于」中手动检查更新。
 
-1. 运行安装包，或将便携版完整解压后运行 `CallJot.exe`。也可按下文从源码构建。
-2. 打开「设置」，选择与微信一致的麦克风和录音目录。建议佩戴耳机，避免外放回声。
-3. 保持「接通时提醒录音」开启。征得所有通话参与者同意后，点击「确认录音」。选择「本次不录」、按 Esc 或关闭确认窗口都会跳过本次录音。
-4. 挂断或选择「停止并保存」后，在「录音库」播放录音、添加书签或转写。首次安装默认开启「开机自启动至托盘」，可在设置中关闭。
+### 按需安装插件
 
-关闭主窗口后程序留在系统托盘。左键点击托盘图标打开快捷面板，右键可退出应用。
+在「插件」页点击对应的「安装插件」，选择下载的 ZIP，无需解压。也可提前把 ZIP 放在 `CallJot.exe` 旁。程序会按随附清单校验 SHA-256，来自其他版本或不同构建的插件可能不兼容。插件在本机进程中运行，请仅使用可信发布包。
+
+| 插件 | 功能 |
+| --- | --- |
+| `CallJot.AudioPlayer.zip` | 波形定位、0.5× 至 2× 倍速、A/B 循环、书签、续播 |
+| `CallJot.VideoPlayer.zip` | MP4 和 WMV 视频回放、倍速和书签 |
+| `CallJot.AI.zip` | 本地语音识别、远程音频转写、流式摘要和自定义模板 |
 
 ## 录制与回听
 
-- 通过 Windows UI Automation 识别微信通话窗口和计时控件。接通后仍需手动确认，不回录确认前的声音。
-- 使用 WASAPI 采集微信进程树播放的声音与所选麦克风，混合为 48 kHz、16 位、双声道 WAV。微信进程内的其他声音和麦克风拾取的环境音也可能被录入。
-- 屏幕上的灵动岛可查看时长、标记重点、停止录音。可在「设置 → 录音灵动岛」调整位置、大小和样式。
-- 内置播放器支持波形定位、0.5× 至 2× 倍速、A/B 循环、时间书签与断点续播。空格切换播放，左右方向键跳转 10 秒，Esc 收起播放器。
+1. 在「设置」中选择与微信一致的麦克风、保存目录和录制参数。可预览确认窗口和灵动岛，预览不会采集内容。
+2. 微信接通后确认联系人与录制方式。默认仅录音，检测到视频通话时会提示选择。仅在确认后开始录制。关闭、按 Esc 或选择「本次不录」都不会录制。
+3. 录制视频时只捕获选定的微信通话窗口。请保持窗口可见，最小化可能导致画面停留。窗口关闭或微信更新界面后可能需要重新确认。不会自动退回到捕获整个桌面。
+4. 点击灵动岛或托盘面板添加书签、停止保存。打开「录制库」搜索、筛选、排序或切换卡片视图。播放器快捷键为空格、左右方向键和 Esc。
 
-![深色模式下的波形播放器和时间书签](docs/images/player.png)
+音频可选 WAV、MP3、M4A，44.1 或 48 kHz，压缩音频可选 96、128 或 192 kbps。勾选左右分轨时，微信声音在左声道，麦克风在右声道，默认混音。微信进程树内的其他声音和麦克风拾取的环境音也可能被录入，建议佩戴耳机。视频可选 MP4 或 WMV、15/24/30 fps、360p 至 1080p。实际性能取决于设备和系统编码器。压缩录音和录屏会临时写入 PCM 音轨，请预留磁盘空间。
 
-截图使用合成音频，示例文件名仅用于展示。
+默认文件名为 `{日期}_{联系人}`，例如 `20261215_小林.wav`。支持 `{年}`、`{月}`、`{日}`、`{时间}`、`{类型}`。联系人无法确定时可手填，留空使用「未知联系人」，同名文件自动编号。文件名可能包含个人信息，请谨慎分享。
+
+![录制确认预览](docs/images/recording.png)
 
 ## AI 与隐私
 
-轻量版需要本地转写时，可在「AI 转写」页点击「下载模型」，确认后从 Hugging Face 下载约 141 MiB 的 Whisper Base 多语言模型，校验成功后保存到 `%LOCALAPPDATA%\WeChatCallRecorder\Models\ggml-base.bin`。也可手动将模型放在 `CallJot.exe` 旁的 `Models` 文件夹。使用「本地转写 + AI 整理文字」也需要该模型。
+- **本地转写**使用 Whisper Base 多语言模型。可选择 [Hugging Face 官方](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin)、第三方镜像或本地导入 `ggml-base.bin`。镜像的可用性随网络环境变化。约 141 MiB，校验 SHA-256 后安装。已存在的程序目录 `Models/ggml-base.bin` 也可复用。
+- **远程语音转写**使用 OpenAI 兼容的 `/audio/transcriptions`。确认后先本地提取音轨，转换为 16 kHz 单声道 PCM16 WAV，只发送处理后的音频和填写的提示词。视频画面不会上传。较长录音仍可能超出服务商限制。
+- **本地转写 + AI 整理文字**使用 `/chat/completions`，发送完整转写、模板及选择的提示信息。灵动岛和播放书签会标出最接近的转写片段。支持流式响应、普通 JSON 和取消操作，整理失败时保留原文。可在 AI 设置中编辑并保存五套模板。
 
-仅使用远程语音转写无需本地模型。在「AI 设置」选择「远程语音转写」，填写 OpenAI 兼容服务的基础地址（例如 `https://api.openai.com/v1`）或完整接口地址、模型名称和 API Key。
+远程模式需配置服务地址、模型名和 API Key。发送前会显示目标和内容范围，可切换为仅本地转写。请核实服务商条款并取得授权。API Key 使用当前 Windows 账户的 DPAPI 加密，录制文件和导出文本未加密。背景图仅引用本机路径，移走图片后可重新选择。
 
-| 模式 | 数据处理 | 兼容接口 |
-| --- | --- | --- |
-| 仅本地 Whisper | 音频和转写文字均在本机处理 | 无需密钥 |
-| 本地转写 + AI 整理文字 | 仅发送识别出的文字 | `/chat/completions` |
-| 远程语音转写 | 发送所选 WAV 文件 | `/audio/transcriptions` |
-
-每次发送前都会显示目标服务和数据范围，可改用本地转写。请先核实服务商的数据处理条款并取得授权。密钥通过 Windows DPAPI 按当前用户和服务地址加密保存。录音与导出的 TXT 文件本身未加密，请妥善保管。
-
-为兼容旧版，声笺沿用以下数据路径。
+## 数据和识别规则
 
 | 内容 | 位置 |
 | --- | --- |
-| 默认录音 | Windows「文档」下的 `WeChatCallRecorder\Recordings` |
-| 用户设置 | `%LOCALAPPDATA%\WeChatCallRecorder\settings.json` |
-| 书签和播放进度 | `%LOCALAPPDATA%\WeChatCallRecorder\Playback` |
+| 默认录制目录 | Windows「文档」下的 `CallJot\Recordings` |
+| 用户设置 | `%LOCALAPPDATA%\CallJot\settings.json` |
+| 播放历史和书签 | `%LOCALAPPDATA%\CallJot\Playback` |
+| 本地模型 | `%LOCALAPPDATA%\CallJot\Models` |
+| 可选插件 | `%LOCALAPPDATA%\CallJot\Plugins` 下按版本隔离 |
 
-## 通话未识别时
+首次运行会迁移旧 `WeChatCallRecorder` 目录的设置、默认录制目录、模型和播放记录。旧配置保留，已有新目录不覆盖。建议先退出旧版，做好备份。自定义保存位置不变，若新旧目录同时有录音，可在设置中切换。
 
-微信版本或窗口结构变化可能影响识别。请恢复通话窗口，确保微信与声笺以相同权限运行，打开「通话识别诊断」检查窗口和计时控件是否可见。计时控件连续两次就绪后，才会确认接通。
+声笺通过只读 UI Automation 检查微信通话窗口、计时控件和视频标志。识别失效时请恢复通话窗口并打开「通话识别诊断」。可将[规则文件](src/CallJot/Detection/weixin.rules.json)复制到 `%LOCALAPPDATA%\CallJot\weixin.rules.json`，按版本调整后重启。无效规则会回退到随附规则，诊断页显示当前来源。
 
-提交问题时建议附上 Windows 与微信版本、复现步骤及脱敏后的诊断报告。报告包含进程编号和采样时间，分享前请检查内容。不要上传通话录音、密钥或个人设置文件。
+提交问题请使用 [Issue 模板](https://github.com/BeiChen-CN/CallJot/issues/new/choose)。请勿附带真实录音、身份信息、密钥或完整配置。诊断报告含进程编号及采样时间，请先脱敏。
 
-## 从源码构建
+## 开发与发布
 
-在 Windows 11 x64 上安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)，在仓库根目录打开 PowerShell。
+安装 .NET 10 SDK，在 Windows 11 x64 的 PowerShell 中运行以下命令。只构建源码不会下载模型。
 
 ```powershell
 dotnet build CallJot.sln -c Release
-dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build
-dotnet run --project src/CallJot/CallJot.csproj -c Release --no-build
+dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory!=InteractiveDesktop' --report-trx
+dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory=InteractiveDesktop'
 ```
 
-首次构建会从 NuGet 还原依赖，下载并校验约 141 MiB 的 [Whisper Base 模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin)。也可提前将 `ggml-base.bin` 放到 `src/CallJot/Models/`。模型未纳入 Git，SHA-256 应为 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`。
-
-### 生成发布包
+桌面测试只录制其自建窗口和合成音轨，需要交互式桌面。普通构建输出没有插件校验清单，需要体验插件时请运行打包后的主程序。
 
 ```powershell
-# 轻量版，无需下载模型
-.\packaging\Build-Installer.ps1 -Lite
-# 完整版
+.\packaging\Build-Installer.ps1 -SharedRuntime
 .\packaging\Build-Installer.ps1
+.\packaging\Test-Packages.ps1
 ```
 
-只构建轻量版可直接运行 `dotnet build CallJot.sln -c Release -p:IncludeWhisperModel=false`。打包脚本会下载并校验 NSIS 编译器，也可用 `-Compiler` 指定本机 `makensis.exe`。安装包和便携包均生成在 `artifacts/` 下，包含 .NET 运行时和 Windows App SDK。轻量版文件名带有 `Lite`。
+打包脚本下载并校验 NSIS，支持 `-Compiler` 指定已有 `makensis.exe`。输出位于 `artifacts/`。GitHub Actions 在主分支提交和拉取请求中构建、执行非桌面测试并验证安装包和插件。推送与项目版本一致的 `v*` 标签时生成 GitHub Release，并附加 `SHA256SUMS`。
 
-## 许可证
+## 许可证与致谢
 
-声笺的原创代码与资源采用 [MIT 许可证](LICENSE)。使用、修改或分发时，请保留版权声明和许可文本。第三方组件、模型和动效沿用各自的许可证与署名。
-
-## 技术与致谢
-
-- [Windows App SDK / WinUI 3](https://github.com/microsoft/WindowsAppSDK) 提供桌面界面和窗口材质。
-- [NAudio](https://github.com/naudio/NAudio) 提供音频采集、混音与波形读取。
-- [Whisper.net](https://github.com/sandrohanea/whisper.net)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) 和 [OpenAI Whisper](https://github.com/openai/whisper) 提供本地转写。模型许可见 [Whisper.LICENSE](src/CallJot/Models/Whisper.LICENSE)。
-- 部分交互动效参考 [Motion Prompt](https://github.com/showheyohtaki/motion-prompt) 与[中文动效库](https://github.com/sadjjk/motion-prompt-zh)，相应代码保留了作者署名和许可声明。
+原创代码与资源采用 [MIT 许可证](LICENSE)。第三方组件、模型和动效遵循各自的许可证与署名。项目使用 [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)、[NAudio](https://github.com/naudio/NAudio)、[Whisper.net](https://github.com/sandrohanea/whisper.net)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) 和 [Whisper](https://github.com/openai/whisper)。模型许可见 [Whisper.LICENSE](plugins/AI/Models/Whisper.LICENSE)。交互动效参考 [Motion Prompt](https://github.com/showheyohtaki/motion-prompt) 和[中文动效库](https://github.com/sadjjk/motion-prompt-zh)。

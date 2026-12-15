@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "callWindowClasses": ["mmui::VOIPWindow"],
+  "trayWindowClasses": ["mmui::VOIPTrayWindow"],
+  "durationClasses": ["mmui::VOIPDurationTextView"],
+  "videoViewClasses": ["mmui::VOIPVideoStreamView"],
+  "videoActions": [
+    "关闭摄像头", "摄像头已开", "切换到语音通话", "切换为语音通话", "切换到语音",
+    "關閉攝影機", "切換到語音通話",
+    "Camera is on", "Turn Off Camera", "Switch to Voice Call", "Switch to Voice"
+  ],
+  "callerNameIds": ["voip_caller_name"],
+  "confirmationSamples": 2,
+  "endGraceSeconds": 2,
+  "staleSeconds": 5
+}

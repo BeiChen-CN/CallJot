@@ -6,7 +6,7 @@ namespace CallJot.Diagnostics;
 
 internal static class WindowInspection
 {
-    internal static string Capture(CancellationToken token)
+    internal static string Capture(CancellationToken token, DetectionRules rules)
     {
         var result = new StringBuilder().AppendLine($"[窗口结构 · {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}]");
         try
@@ -36,7 +36,8 @@ internal static class WindowInspection
                         result.Append($"HWND=0x{hwnd:X} ");
                         Describe(window, result);
                         // Never walk the main window, chat or contact lists.
-                        if (!cls.StartsWith("mmui::VOIP", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!cls.StartsWith("mmui::VOIP", StringComparison.OrdinalIgnoreCase) &&
+                            !rules.IsCallWindow(cls) && !rules.IsTray(cls)) continue;
                         foreach (AutomationElement child in window.FindAll(TreeScope.Descendants, Condition.TrueCondition))
                         {
                             token.ThrowIfCancellationRequested();

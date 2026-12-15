@@ -44,10 +44,11 @@ public partial class App : Application
             Exit();
             return;
         }
+        var migration = UserPaths.Migrate();
         var settings = AppSettings.Load(AppSettings.DefaultPath, out var warning);
         Appearance.Apply(settings.Appearance);
         var store = new RecordingStore();
-        coordinator = new(() => new CallAudioSession(), store, settings);
+        coordinator = new(null, store, settings);
         window = new(coordinator, store, detector);
         tray = new(window.ToggleTrayPanel, window.OpenFromTray, window.SetAutomatic, ExitRecorder);
         window.HiddenToTray += tray.Hint;
@@ -56,7 +57,7 @@ public partial class App : Application
         showListener = ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) =>
             queue.TryEnqueue(() => window.OpenFromTray(TrayTarget.Home)), null, Timeout.Infinite, false);
         if (!trayOnly) window.Activate();
-        window.Initialize(warning);
+        window.Initialize(warning ?? migration);
         detection = DetectAsync();
     }
 

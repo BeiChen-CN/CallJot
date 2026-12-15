@@ -9,30 +9,41 @@ namespace CallJot.Shell;
 
 public sealed partial class ConfirmationWindow : Window
 {
-    private readonly Action<bool>? answer;
+    private readonly Action<bool, bool, string>? answer;
     private bool answered, closed;
     private Storyboard? transition;
     internal long Request { get; }
 
     internal ConfirmationWindow() : this(null, false, null) { }
 
-    internal ConfirmationWindow(RecordingStatus? call, bool multiple, Action<bool>? answer)
+    internal ConfirmationWindow(RecordingStatus? call, bool multiple, Action<bool, bool, string>? answer)
     {
         InitializeComponent();
         this.answer = answer;
         Request = call?.Request ?? 0;
         if (call == null)
         {
-            Title = "录音确认预览";
-            Caption.Text = "声笺 · CallJot · 预览";
-            CallState.Text = "预览 · 不会录音";
+            Title = "录制确认预览";
+            Caption.Text = "通话录制预览";
+            CallState.Text = "预览 · 不会录制";
             CallIcon.Glyph = "\uE890";
         }
-        else if (multiple) Caption.Text = $"声笺 · CallJot · 进程 {call.Id.RootProcessId}";
+        else
+        {
+            if (multiple) Caption.Text = $"通话录制 · 进程 {call.Id.RootProcessId}";
+            Contact.Text = call.Details?.Contact ?? "";
+            if (call.Details?.IsVideo == true)
+            {
+                CallIcon.Glyph = "\uE714";
+                CallState.Text = "视频通话已接通";
+                Question.Text = "选择录制方式";
+            }
+            if (call.Details == null || call.Details.Window == 0) Choices.Visibility = Visibility.Collapsed;
+        }
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Header);
-        DesktopWindow.Center(this, 476, 310, true);
+        DesktopWindow.Center(this, 486, 402, true);
         RefreshArt();
         Appearance.Changed += RefreshArt;
         Motion.Press(Decline);
@@ -45,7 +56,7 @@ public sealed partial class ConfirmationWindow : Window
             transition?.Stop();
             if (answered) return;
             answered = true;
-            answer?.Invoke(false);
+            answer?.Invoke(false, false, "");
         };
     }
 
@@ -88,6 +99,14 @@ public sealed partial class ConfirmationWindow : Window
         Decide(false);
     }
 
+    private void VideoChanged(object sender, RoutedEventArgs args)
+    {
+        bool video = WithVideo.IsChecked == true;
+        Sources.Text = video ? "录制微信通话窗口、微信声音和麦克风" : "录制微信声音和麦克风";
+        AcceptLabel.Text = video ? "确认录视频" : "确认录音";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Accept, AcceptLabel.Text);
+    }
+
     private void AcceptClick(object sender, RoutedEventArgs args) => Decide(true);
     private void DeclineClick(object sender, RoutedEventArgs args) => Decide(false);
 
@@ -96,7 +115,7 @@ public sealed partial class ConfirmationWindow : Window
         if (answered || closed) return;
         answered = true;
         // Start or decline immediately. Visual feedback never gates the recorder.
-        answer?.Invoke(accept);
+        answer?.Invoke(accept, WithVideo.IsChecked == true, Contact.Text.Trim());
         if (closed) return;
         if (!Appearance.Animations) { Close(); return; }
         Body.IsHitTestVisible = false;

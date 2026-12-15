@@ -6,16 +6,27 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CallJot.Detection;
 
-internal readonly record struct RootSample(CallStatus Status, CallObservation Observation, string? WindowClass);
+internal readonly record struct RootSample(CallStatus Status, CallObservation Observation, string? WindowClass)
+{
+    internal int Confirmations { get; init; } = Observation.DurationReady ? 1 : 0;
+}
 internal sealed record DetectorSample(DateTimeOffset Time, List<RootSample> Roots, bool EnumerationFailed);
 
 internal sealed class WeixinCallDetector
 {
     internal const string TrayClass = "mmui::VOIPTrayWindow", WindowClass = "mmui::VOIPWindow",
         DurationClassName = "mmui::VOIPDurationTextView";
-    private readonly Dictionary<ProcessRoot, CallStateMachine> machines = [];
+    private readonly Dictionary<ProcessRoot, (CallStateMachine Machine, CallDetailsReader Reader)> trackers = [];
     private readonly Stopwatch clock = Stopwatch.StartNew();
-    private static readonly PropertyCondition Duration = new(AutomationElement.ClassNameProperty, DurationClassName);
+    internal DetectionRules Rules { get; } = DetectionRules.Load();
+    private readonly Condition duration;
+
+    internal WeixinCallDetector()
+    {
+        var classes = Rules.DurationClasses;
+        static Condition Match(string name) => new PropertyCondition(AutomationElement.ClassNameProperty, name);
+        duration = classes.Count == 1 ? Match(classes[0]) : new OrCondition(classes.Select(Match).ToArray());
+    }
 
     internal event Action<DetectorSample>? Sampled;
 
@@ -31,7 +42,7 @@ internal sealed class WeixinCallDetector
                     var start = clock.Elapsed;
                     CallStatus[] states;
                     var listener = Sampled;
-                    var evidence = listener == null ? null : new List<RootSample>(machines.Count);
+                    var evidence = listener == null ? null : new List<RootSample>(trackers.Count);
                     bool failed = false;
                     try { states = Sample(evidence); }
                     catch (Exception ex) when (IsAccessError(ex))
@@ -54,39 +65,45 @@ internal sealed class WeixinCallDetector
         return completion.Task;
     }
 
-    private CallStatus Observe(ProcessRoot root, CallStateMachine machine, CallObservation o,
-        List<RootSample>? evidence, string? windowClass)
+    private CallStatus Observe(ProcessRoot root, (CallStateMachine Machine, CallDetailsReader Reader) tracker,
+        CallObservation o, List<RootSample>? evidence, string? windowClass, AutomationElement? window = null)
     {
-        var status = new CallStatus(root, machine.Observe(o, clock.Elapsed), machine.ActiveCall, machine.IsStale);
-        evidence?.Add(new(status, o, windowClass));
+        var machine = tracker.Machine;
+        var now = clock.Elapsed;
+        var phase = machine.Observe(o, now);
+        var details = tracker.Reader.Read(machine.ActiveCall, o.CallWindow, window, now);
+        var status = new CallStatus(root, phase, machine.ActiveCall, machine.IsStale, details);
+        // Diagnostic samples must never contain a contact, even when subscribed mid-call.
+        evidence?.Add(new(details == null ? status : status with { Details = null }, o, windowClass)
+            { Confirmations = machine.Confirmations });
         return status;
     }
 
     private CallStatus[] Unavailable(List<RootSample>? evidence)
     {
-        if (machines.Count == 0) return [new(default, CallPhase.DetectionUnavailable, null)];
-        var states = new CallStatus[machines.Count];
+        if (trackers.Count == 0) return [new(default, CallPhase.DetectionUnavailable, null)];
+        var states = new CallStatus[trackers.Count];
         int i = 0;
-        foreach (var (root, machine) in machines)
-            states[i++] = Observe(root, machine, Missing(root, 0, false), evidence, null);
+        foreach (var (root, tracker) in trackers)
+            states[i++] = Observe(root, tracker, Missing(root, 0, false), evidence, null);
         return states;
     }
 
     private CallStatus[] Sample(List<RootSample>? evidence)
     {
         var windows = WindowsByRoot();
-        foreach (var old in machines.Keys.Where(k => !windows.ContainsKey(k)).ToArray())
+        foreach (var old in trackers.Keys.Where(k => !windows.ContainsKey(k)).ToArray())
         {
-            machines[old].Observe(Missing(old, 0, false) with { RootExists = false }, clock.Elapsed);
-            machines.Remove(old);
+            trackers[old].Machine.Observe(Missing(old, 0, false) with { RootExists = false }, clock.Elapsed);
+            trackers.Remove(old);
         }
         if (windows.Count == 0) return [new(default, CallPhase.WeixinUnavailable, null)];
         var result = new List<CallStatus>();
         foreach (var (root, handles) in windows)
         {
-            if (!machines.TryGetValue(root, out var machine)) machines[root] = machine = new();
-            var observation = Inspect(root, handles, machine.TrackedWindow, out var windowClass);
-            result.Add(Observe(root, machine, observation, evidence, windowClass));
+            if (!trackers.TryGetValue(root, out var tracker)) trackers[root] = tracker = (new(Rules), new(Rules));
+            var observation = Inspect(root, handles, tracker.Machine.TrackedWindow, out var windowClass, out var window);
+            result.Add(Observe(root, tracker, observation, evidence, windowClass, window));
         }
         return result.ToArray();
     }
@@ -97,9 +114,11 @@ internal sealed class WeixinCallDetector
     internal static bool IsAccessError(Exception e) => e is ElementNotAvailableException or COMException or
         InvalidOperationException or Win32Exception or UnauthorizedAccessException or ArgumentException or TimeoutException;
 
-    private static CallObservation Inspect(ProcessRoot root, List<nint> handles, nint tracked, out string? windowClass)
+    private CallObservation Inspect(ProcessRoot root, List<nint> handles, nint tracked,
+        out string? windowClass, out AutomationElement? readyWindow)
     {
         windowClass = null;
+        readyWindow = null;
         CallObservation? best = null;
         int rank = 0;
         bool failed = false;
@@ -110,15 +129,17 @@ internal sealed class WeixinCallDetector
             {
                 var window = AutomationElement.FromHandle(hwnd);
                 var cls = window.Current.ClassName;
-                if (cls is not (WindowClass or TrayClass)) continue;
-                var timer = cls == WindowClass ? window.FindFirst(TreeScope.Descendants, Duration) : null;
+                bool callWindow = Rules.IsCallWindow(cls);
+                if (!callWindow && !Rules.IsTray(cls)) continue;
+                var timer = callWindow ? window.FindFirst(TreeScope.Descendants, duration) : null;
                 bool ready = timer != null && timer.Current.IsEnabled && !timer.Current.IsOffscreen;
                 int score = ready && !hidden && !minimized ? 6 : timer != null ? 5 :
-                    hwnd == tracked ? 4 : hidden || minimized ? 1 : cls == WindowClass ? 3 : 2;
+                    hwnd == tracked ? 4 : hidden || minimized ? 1 : callWindow ? 3 : 2;
                 if (score > rank)
                 {
                     best = new(root.Id, root.StartedUtc, hwnd, true, true, timer != null, ready, minimized, hidden, true);
                     windowClass = cls;
+                    if (ready && !hidden && !minimized) readyWindow = window;
                     rank = score;
                 }
             }

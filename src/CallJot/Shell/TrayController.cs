@@ -14,7 +14,7 @@ internal sealed class TrayController : IDisposable
     {
         menu.Items.Add("快捷面板", null, (_, _) => panel());
         menu.Items.Add("主窗口", null, (_, _) => open(TrayTarget.Home));
-        menu.Items.Add("录音库", null, (_, _) => open(TrayTarget.Library));
+        menu.Items.Add("录制库", null, (_, _) => open(TrayTarget.Library));
         menu.Items.Add(new Forms.ToolStripSeparator());
         auto.Click += (_, _) => toggle(!auto.Checked);
         menu.Items.Add(auto);
@@ -33,7 +33,7 @@ internal sealed class TrayController : IDisposable
     {
         auto.Checked = enabled;
         auto.Enabled = !recording;
-        icon.Text = "声笺 · CallJot · " + (recording ? "正在录音" : status);
+        icon.Text = "声笺 · " + status;
     }
 
     internal void Hint()

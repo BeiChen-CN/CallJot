@@ -1,30 +1,24 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using NAudio.Wave;
-using NAudio.Wave.SampleProviders;
 using Whisper.net;
+using Whisper.net.LibraryLoader;
+using static CallJot.Transcription.TranscriptionAudio;
 
 namespace CallJot.Transcription;
 
 internal sealed class LocalTranscriber
 {
-    private const int SampleRate = 16_000;
-
-    internal async Task<string> TranscribeAsync(string path, IProgress<int> progress, CancellationToken cancellationToken)
+    internal async Task<string> TranscribeAsync(string path, IProgress<int> progress, CancellationToken cancellationToken,
+        string? prompt = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress.Report(0);
-        using var reader = new AudioFileReader(path);
-        if (reader.Length == 0) throw new InvalidDataException("录音文件中没有音频数据。");
-
-        var source = ToMono(reader);
-        if (source.WaveFormat.SampleRate != SampleRate)
-            source = new WdlResamplingSampleProvider(source, SampleRate);
-
-        await using var factory = new LazyFactory();
+        using var reader = Open(path);
+        var source = SpeechSamples(reader);
+        await using var factory = new LazyFactory(prompt);
 
         var transcript = new StringBuilder();
-        var estimatedSamples = reader.Length / reader.WaveFormat.BlockAlign * SampleRate / reader.WaveFormat.SampleRate;
+        var estimatedSamples = EstimatedSamples(reader);
         var samples = new float[Math.Clamp(estimatedSamples + SampleRate, 20 * SampleRate, 90 * SampleRate)];
         long offset = 0;
         int buffered = 0, lastPercent = 0;
@@ -79,6 +73,7 @@ internal sealed class LocalTranscriber
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (offset == 0) throw new InvalidDataException("文件中没有可读取的音频。");
         progress.Report(100);
         if (transcript.Length == 0) return string.Empty;
         return Simplify(transcript.ToString());
@@ -97,28 +92,28 @@ internal sealed class LocalTranscriber
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class LazyFactory : IAsyncDisposable
+    private sealed class LazyFactory(string? prompt) : IAsyncDisposable
     {
         private WhisperFactory? factory;
         private WhisperProcessor? processor;
-        internal WhisperProcessor Processor => processor ??= (factory ??= WhisperFactory.FromPath(
-            WhisperModel.Find() ?? throw new FileNotFoundException("请在 AI 转写页下载本地模型。")))
-            .CreateBuilder().WithLanguageDetection().Build();
+        internal WhisperProcessor Processor
+        {
+            get
+            {
+                if (processor != null) return processor;
+                // Prefer the native runtime extracted from the same verified plugin archive.
+                RuntimeOptions.LibraryPath ??= typeof(WhisperFactory).Assembly.Location;
+                factory = WhisperFactory.FromPath(WhisperModel.Find() ?? throw new FileNotFoundException("请在 AI 转写页下载本地模型。"));
+                var builder = factory.CreateBuilder().WithLanguageDetection();
+                if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
+                return processor = builder.Build();
+            }
+        }
         public async ValueTask DisposeAsync()
         {
             try { if (processor != null) await processor.DisposeAsync(); }
             finally { factory?.Dispose(); }
         }
-    }
-
-    private static ISampleProvider ToMono(ISampleProvider source)
-    {
-        var channels = source.WaveFormat.Channels;
-        if (channels <= 2) return source.ToMono();
-
-        var weights = new float[channels, 1];
-        for (int i = 0; i < channels; i++) weights[i, 0] = 1f / channels;
-        return new ChannelMixerSampleProvider(source, weights);
     }
 
     // Cut at the middle of the quietest 200 ms, leaving at least five seconds for the next pass.

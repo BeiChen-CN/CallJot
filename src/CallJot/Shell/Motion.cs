@@ -180,6 +180,29 @@ internal sealed class Motion
         visual.StartAnimation("RotationAngleInDegrees", rotation);
     }
 
+    // Motion Prompt #1-060 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#074
+    internal static void EnterCard(UIElement card, int delay)
+    {
+        if (!Appearance.Animations) return;
+        var move = new TranslateTransform();
+        card.RenderTransform = move;
+        var story = new Storyboard { FillBehavior = FillBehavior.Stop };
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        void Property(DependencyObject target, string property, int from, int to)
+        {
+            var animation = new DoubleAnimationUsingKeyFrames();
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = from });
+            if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay), Value = from });
+            animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(700 + delay), Value = to, EasingFunction = ease });
+            Storyboard.SetTarget(animation, target);
+            Storyboard.SetTargetProperty(animation, property);
+            story.Children.Add(animation);
+        }
+        Property(card, "Opacity", 0, 1);
+        Property(move, "Y", 28, 0);
+        story.Begin();
+    }
+
     internal static void Reveal(UIElement element, int delay = 0, double offset = 10)
     {
         if (!Appearance.Animations) return;

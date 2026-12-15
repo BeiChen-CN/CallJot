@@ -71,6 +71,83 @@ public class CallAudioSessionTests
         finally { File.Delete(path); }
     }
 
+    private static COMException Unsupported() => new("格式不支持", unchecked((int)0x88890008));
+
+    [TestMethod]
+    public async Task MicrophoneBuildAndStartFallbackPreserveDeviceAndSplitResampledAudio()
+    {
+        var voice = new Source(new WaveFormat(48000, 16, 2));
+        Source? rejected = null, mic = null;
+        int attempts = 0;
+        var path = Path.GetTempFileName();
+        try
+        {
+            await using var session = new CallAudioSession((pid, id, format) =>
+            {
+                if (pid != null) return Task.FromResult<ICapture>(voice);
+                Assert.AreEqual("headset", id);
+                if (++attempts == 1) throw Unsupported();
+                if (attempts == 2) return Task.FromResult<ICapture>(rejected = new Source(format, Unsupported()));
+                Assert.IsTrue(rejected!.Disposed);
+                Assert.AreEqual(1, (int)format.Channels);
+                Assert.AreEqual(44100, format.SampleRate);
+                Assert.AreEqual(WaveFormatEncoding.Pcm, format.Encoding);
+                return Task.FromResult<ICapture>(mic = new Source(format));
+            }, splitChannels: true);
+            await session.StartAsync(42, "headset", path, default);
+            var local = Enumerable.Repeat((short)-8000, 4410).ToArray();
+            var remote = new short[4800];
+            for (int i = 0; i < remote.Length; i += 2)
+            {
+                remote[i] = 16000;
+                remote[i + 1] = 4000;
+            }
+            mic!.Packet!(MemoryMarshal.AsBytes(local.AsSpan()));
+            voice.Packet!(MemoryMarshal.AsBytes(remote.AsSpan()));
+            await Task.Delay(100);
+            await session.StopAsync();
+            Assert.IsTrue(mic.Stopped && voice.Stopped);
+            using var reader = new WaveFileReader(path);
+            Assert.AreEqual(48000, reader.WaveFormat.SampleRate);
+            var bytes = new byte[reader.Length];
+            reader.ReadExactly(bytes);
+            for (int ms = 10; ms < 90; ms += 5)
+            {
+                Assert.AreEqual(ms < 50 ? 10000 : 0, (int)BitConverter.ToInt16(bytes, ms * 192), 2, $"微信 {ms}ms");
+                Assert.AreEqual(-8000, (int)BitConverter.ToInt16(bytes, ms * 192 + 2), 10, $"麦克风 {ms}ms");
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task FailedRestartReleasesDevicesAndDoesNotRetryAccessErrors(bool retryMic)
+    {
+        var other = new Source(new WaveFormat(48000, 16, 2));
+        var denied = new UnauthorizedAccessException("拒绝访问");
+        var attempted = new List<Source>();
+        var path = Path.GetTempFileName();
+        try
+        {
+            await using var session = new CallAudioSession((pid, _, format) =>
+            {
+                if ((pid == null) != retryMic) return Task.FromResult<ICapture>(other);
+                var source = new Source(format, attempted.Count == 0 ? Unsupported() : denied);
+                attempted.Add(source);
+                return Task.FromResult<ICapture>(source);
+            });
+            var error = await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => session.StartAsync(1, null, path, default));
+            Assert.AreSame(denied, error);
+            Assert.HasCount(2, attempted);
+            Assert.IsTrue(attempted.All(source => source.Disposed));
+            Assert.IsTrue(other.Disposed);
+            Assert.AreEqual(!retryMic, other.Stopped);
+        }
+        finally { File.Delete(path); }
+    }
+
     [TestMethod]
     public async Task RealMixerResamplesAndPreservesGapAndMicTimeline()
     {

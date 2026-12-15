@@ -9,7 +9,8 @@ namespace CallJot.Diagnostics;
 
 public sealed partial class CallDiagnostics : Window
 {
-    private readonly DiagnosticReport report = new();
+    private readonly DiagnosticReport report;
+    private readonly DetectionRules rules;
     private readonly CancellationTokenSource closing = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Channel<DetectorSample> samples = Channel.CreateBounded<DetectorSample>(new BoundedChannelOptions(40)
@@ -23,6 +24,9 @@ public sealed partial class CallDiagnostics : Window
     internal CallDiagnostics(WeixinCallDetector detector)
     {
         InitializeComponent();
+        rules = detector.Rules;
+        report = new(rules);
+        RuleStatus.Text = report.RuleStatus;
         DesktopWindow.Center(this, 820, 680);
         DesktopWindow.SetMinimumSize(this, 620, 430);
         AutomationProperties.SetName(PauseMonitor, PauseLabel.Text);
@@ -115,7 +119,7 @@ public sealed partial class CallDiagnostics : Window
         var token = closing.Token;
         try
         {
-            var value = await Task.Run(() => WindowInspection.Capture(token), token).WaitAsync(token);
+            var value = await Task.Run(() => WindowInspection.Capture(token, rules), token).WaitAsync(token);
             if (token.IsCancellationRequested) return;
             inspection = value;
             Structure.Text = value;

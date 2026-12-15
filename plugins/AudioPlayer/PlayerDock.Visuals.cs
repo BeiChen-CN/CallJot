@@ -8,7 +8,7 @@ using Windows.Foundation;
 
 namespace CallJot.Playback;
 
-public sealed partial class PlayerDock
+internal sealed partial class PlayerDock
 {
     private float[] peaks = [];
     private Storyboard? sheetAnimation, tooltipAnimation;
@@ -43,7 +43,8 @@ public sealed partial class PlayerDock
             DrawWave();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or InvalidOperationException or DllNotFoundException or OverflowException)
         {
             if (!token.IsCancellationRequested) Notify?.Invoke("无法显示波形 · " + e.Message);
         }

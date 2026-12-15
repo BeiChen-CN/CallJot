@@ -3,7 +3,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using CallJot.Shell;
 using CallJot.Storage;
 using Windows.Media.Core;
@@ -14,8 +16,22 @@ using MediaPlayer = Windows.Media.Playback.MediaPlayer;
 
 namespace CallJot.Playback;
 
-public sealed partial class PlayerDock : UserControl
+internal sealed partial class PlayerDock
 {
+    internal FrameworkElement View { get; }
+    private readonly Border Shade, Sheet, ScrubArea, FocusRing, Bubble;
+    private readonly TranslateTransform SheetOffset, CursorOffset, BubbleOffset;
+    private readonly Grid Handle, Timeline, Track, Wave;
+    private readonly StackPanel Controls, Options, Details, Marks;
+    private readonly TextBlock TrackName, State, Elapsed, Duration, HoverTime, LoopStatus, NoMarks, Help;
+    private readonly Button Expand, PlayButton, ClearRegion;
+    private readonly Polygon LeftShape, RightShape;
+    private readonly Microsoft.UI.Xaml.Shapes.Path Envelope, Played;
+    private readonly RectangleGeometry PlayedClip;
+    private readonly Canvas Pins;
+    private readonly Slider SeekBar;
+    private readonly FontIcon VolumeIcon;
+
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private MediaPlayer? player;
     private MediaSource? source;
@@ -29,9 +45,78 @@ public sealed partial class PlayerDock : UserControl
     internal event Action<bool>? VisibilityChanged;
     internal event Action<string>? Notify;
 
-    public PlayerDock()
+    internal PlayerDock()
     {
-        InitializeComponent();
+        using var stream = typeof(PlayerDock).Assembly.GetManifestResourceStream("CallJot.Playback.PlayerDock.xaml")
+            ?? throw new InvalidOperationException("播放器界面资源缺失。");
+        using var markup = new StreamReader(stream);
+        View = (FrameworkElement)XamlReader.Load(markup.ReadToEnd());
+        T Find<T>(string name) where T : FrameworkElement => View.FindName(name) as T
+            ?? throw new InvalidOperationException($"找不到播放器控件 {name}。");
+
+        Shade = Find<Border>(nameof(Shade));
+        Sheet = Find<Border>(nameof(Sheet));
+        SheetOffset = (TranslateTransform)Sheet.RenderTransform;
+        Handle = Find<Grid>(nameof(Handle));
+        TrackName = Find<TextBlock>(nameof(TrackName));
+        State = Find<TextBlock>(nameof(State));
+        Expand = Find<Button>(nameof(Expand));
+        Controls = Find<StackPanel>(nameof(Controls));
+        PlayButton = Find<Button>(nameof(PlayButton));
+        LeftShape = Find<Polygon>(nameof(LeftShape));
+        RightShape = Find<Polygon>(nameof(RightShape));
+        Timeline = Find<Grid>(nameof(Timeline));
+        Elapsed = Find<TextBlock>(nameof(Elapsed));
+        Track = Find<Grid>(nameof(Track));
+        Wave = Find<Grid>(nameof(Wave));
+        Envelope = Find<Microsoft.UI.Xaml.Shapes.Path>(nameof(Envelope));
+        Played = Find<Microsoft.UI.Xaml.Shapes.Path>(nameof(Played));
+        PlayedClip = (RectangleGeometry)Played.Clip;
+        Pins = Find<Canvas>(nameof(Pins));
+        CursorOffset = (TranslateTransform)Find<Border>("Cursor").RenderTransform;
+        SeekBar = Find<Slider>(nameof(SeekBar));
+        ScrubArea = Find<Border>(nameof(ScrubArea));
+        FocusRing = Find<Border>(nameof(FocusRing));
+        Bubble = Find<Border>(nameof(Bubble));
+        BubbleOffset = (TranslateTransform)Bubble.RenderTransform;
+        HoverTime = Find<TextBlock>(nameof(HoverTime));
+        Duration = Find<TextBlock>(nameof(Duration));
+        Options = Find<StackPanel>(nameof(Options));
+        VolumeIcon = Find<FontIcon>(nameof(VolumeIcon));
+        Details = Find<StackPanel>(nameof(Details));
+        ClearRegion = Find<Button>(nameof(ClearRegion));
+        LoopStatus = Find<TextBlock>(nameof(LoopStatus));
+        NoMarks = Find<TextBlock>(nameof(NoMarks));
+        Marks = Find<StackPanel>(nameof(Marks));
+        Help = Find<TextBlock>(nameof(Help));
+
+        Shade.Tapped += Dismiss;
+        Handle.ManipulationDelta += DragSheet;
+        Handle.ManipulationCompleted += FinishDrag;
+        Expand.Click += ToggleSheet;
+        Find<Button>("CloseButton").Click += ClosePlayer;
+        Find<Button>("BackButton").Click += Backward;
+        PlayButton.Click += PlayPause;
+        Find<Button>("ForwardButton").Click += Forward;
+        Track.SizeChanged += TrackResized;
+        SeekBar.ValueChanged += SeekChanged;
+        SeekBar.GotFocus += SeekFocus;
+        SeekBar.LostFocus += SeekFocus;
+        ScrubArea.PointerPressed += BeginScrub;
+        ScrubArea.PointerMoved += ShowTime;
+        ScrubArea.PointerReleased += EndScrub;
+        ScrubArea.PointerCaptureLost += CancelScrub;
+        ScrubArea.PointerCanceled += CancelScrub;
+        var volumeFlyout = (Flyout)Find<Button>("VolumeButton").Flyout;
+        ((Slider)volumeFlyout.Content).ValueChanged += VolumeChanged;
+        var rate = Find<ComboBox>("Rate");
+        rate.ItemsSource = new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×" };
+        rate.SelectedIndex = 2;
+        rate.SelectionChanged += RateChanged;
+        Find<Button>("StartButton").Click += SetStart;
+        Find<Button>("EndButton").Click += SetEnd;
+        ClearRegion.Click += ClearLoop;
+        Find<Button>("BookmarkButton").Click += Bookmark;
         clock.Tick += (_, _) => Tick();
         InitWave();
         Morph(false, false);
@@ -55,7 +140,7 @@ public sealed partial class PlayerDock : UserControl
         Help.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(TrackName, file.Path);
         State.Text = "加载中…";
-        Visibility = Visibility.Visible;
+        View.Visibility = Visibility.Visible;
         VisibilityChanged?.Invoke(true);
         SetReady(false);
         updating = true;
@@ -75,7 +160,7 @@ public sealed partial class PlayerDock : UserControl
             UpdateMarks();
             ResetLoop();
             LoadWaveform(file.Path, token);
-            var queue = DispatcherQueue;
+            var queue = View.DispatcherQueue;
             var current = player = new MediaPlayer { AutoPlay = false, Volume = volume, AudioCategory = MediaPlayerAudioCategory.Media };
             current.CommandManager.IsEnabled = false;
             current.MediaOpened += (_, _) => queue.TryEnqueue(() =>
@@ -169,7 +254,7 @@ public sealed partial class PlayerDock : UserControl
     {
         Release();
         SetExpanded(false, false);
-        Visibility = Visibility.Collapsed;
+        View.Visibility = Visibility.Collapsed;
         VisibilityChanged?.Invoke(false);
     }
 
@@ -253,7 +338,7 @@ public sealed partial class PlayerDock : UserControl
     {
         volume = args.NewValue / 100;
         if (player != null) player.Volume = volume;
-        if (VolumeIcon != null) VolumeIcon.Glyph = volume == 0 ? "\uE74F" : "\uE767";
+        VolumeIcon.Glyph = volume == 0 ? "\uE74F" : "\uE767";
     }
 
     private void SetStart(object sender, RoutedEventArgs args)

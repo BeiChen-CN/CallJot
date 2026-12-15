@@ -21,6 +21,20 @@ public class PcmOutputTests
         Assert.AreEqual(16383, (int)BitConverter.ToInt16(samples, 8), 1);
     }
 
+    [TestMethod]
+    public void SeparateChannelsKeepIndependentLevelsAndClampOverloads()
+    {
+        using var bytes = new MemoryStream();
+        using (var output = new PcmOutput(bytes, splitChannels: true)) output.Write([.5f, -.25f, 1.5f, -1.5f], 4);
+        using var reader = new WaveFileReader(new MemoryStream(bytes.ToArray()));
+        var samples = new byte[8];
+        reader.ReadExactly(samples);
+        Assert.AreEqual(16383, (int)BitConverter.ToInt16(samples), 1);
+        Assert.AreEqual(-8192, (int)BitConverter.ToInt16(samples, 2), 1);
+        Assert.AreEqual(32767, (int)BitConverter.ToInt16(samples, 4), 1);
+        Assert.AreEqual(-32767, (int)BitConverter.ToInt16(samples, 6), 1);
+    }
+
     private sealed class FullStream : MemoryStream
     {
         public bool Full;

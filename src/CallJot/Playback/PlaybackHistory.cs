@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CallJot.Settings;
 
 namespace CallJot.Playback;
 
@@ -31,15 +32,20 @@ internal sealed class PlaybackHistory
     public static PlaybackHistory Load(string audioPath, TimeSpan duration, string? storageDirectory = null)
     {
         var file = new FileInfo(audioPath);
-        string identity = FormattableString.Invariant($"{file.FullName.ToUpperInvariant()}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        storageDirectory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WeChatCallRecorder", "Playback");
-        var history = new PlaybackHistory(Path.Combine(storageDirectory, key + ".json"), duration);
+        string Key(string path)
+        {
+            string identity = FormattableString.Invariant($"{path.ToUpperInvariant()}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ".json";
+        }
+        storageDirectory ??= Path.Combine(UserPaths.Data, "Playback");
+        var history = new PlaybackHistory(Path.Combine(storageDirectory, Key(file.FullName)), duration);
+        var readPath = history._path;
+        if (!File.Exists(readPath) && string.Equals(file.DirectoryName, UserPaths.Recordings, StringComparison.OrdinalIgnoreCase))
+            readPath = Path.Combine(storageDirectory, Key(UserPaths.LegacyRecording(file.Name)));
         State? state;
         try
         {
-            using var stream = File.OpenRead(history._path);
+            using var stream = File.OpenRead(readPath);
             state = JsonSerializer.Deserialize<State>(stream);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException)

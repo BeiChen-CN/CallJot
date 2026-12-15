@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.Extras;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 using CallJot.Recording;
 
 namespace CallJot.Audio;
@@ -59,12 +60,19 @@ internal sealed class WasapiSource(WasapiRecorder recorder, MMDevice? device) : 
 
 internal sealed class CallAudioSession : IRecordingSession
 {
+    private const int UnsupportedFormat = unchecked((int)0x88890008);
+    private static readonly WaveFormat[] ProcessFormats =
+        [new(48000, 16, 2), WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)];
+    private static readonly WaveFormat[] MicrophoneFormats =
+        [new(48000, 16, 2), new(48000, 16, 1), new(44100, 16, 1), new(44100, 16, 2),
+         WaveFormat.CreateIeeeFloatWaveFormat(48000, 1), WaveFormat.CreateIeeeFloatWaveFormat(48000, 2),
+         WaveFormat.CreateIeeeFloatWaveFormat(44100, 1), WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)];
     private readonly Func<int?, string?, WaveFormat, Task<ICapture>> open;
+    private readonly bool splitChannels;
     private readonly RealtimeCaptureMixer mixer = new(WaveFormat.CreateIeeeFloatWaveFormat(48000, 2), TimeSpan.FromMilliseconds(20));
-    private ICapture? weixin, microphone;
+    private readonly Capture weixin = new(ProcessFormats), microphone = new(MicrophoneFormats);
     private PcmOutput? output;
     private Task? pump, stopping;
-    private bool micStarted, weixinStarted;
     private volatile bool closing;
     private long firstPacket, stopFrames = long.MaxValue;
     private float voicePeak, micPeak;
@@ -72,41 +80,54 @@ internal sealed class CallAudioSession : IRecordingSession
     public event Action<Exception>? Failed;
     public event Action<float, float>? Levels;
 
-    internal CallAudioSession() : this(WasapiSource.Open) { }
-    internal CallAudioSession(Func<int?, string?, WaveFormat, Task<ICapture>> open) => this.open = open;
+    internal CallAudioSession() : this(false) { }
+    internal CallAudioSession(bool splitChannels) : this(WasapiSource.Open, splitChannels) { }
+    internal CallAudioSession(Func<int?, string?, WaveFormat, Task<ICapture>> open, bool splitChannels = false)
+    {
+        this.open = open;
+        this.splitChannels = splitChannels;
+    }
+
+    private sealed class Capture(WaveFormat[] formats)
+    {
+        private int next;
+        public ICapture? Source { get; private set; }
+        public bool Started { get; set; }
+        public bool CanRetry(Exception error) => error.HResult == UnsupportedFormat && next < formats.Length;
+
+        public async Task OpenAsync(Func<int?, string?, WaveFormat, Task<ICapture>> open,
+            int? pid, string? deviceId, CancellationToken token)
+        {
+            if (Source is { } previous)
+            {
+                Source = null;
+                await previous.DisposeAsync();
+            }
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    Source = await open(pid, deviceId, formats[next++]);
+                    return;
+                }
+                catch (Exception ex) when (CanRetry(ex)) { }
+            }
+        }
+    }
 
     public async Task StartAsync(int rootProcessId, string? microphoneDeviceId, string outputPath, CancellationToken cancellationToken)
     {
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var pcm = new WaveFormat(48000, 16, 2);
-            bool fallback = false;
-            try { weixin = await open(rootProcessId, null, pcm); }
-            catch (Exception ex) when (ex.HResult == unchecked((int)0x88890008))
-            {
-                fallback = true;
-                weixin = await open(rootProcessId, null, WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
-            }
-            microphone = await open(null, microphoneDeviceId, pcm);
+            await weixin.OpenAsync(open, rootProcessId, null, cancellationToken);
+            await microphone.OpenAsync(open, null, microphoneDeviceId, cancellationToken);
             var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Write, FileShare.Read);
-            try { output = new(stream); }
+            try { output = new(stream, splitChannels); }
             catch { stream.Dispose(); throw; }
-            cancellationToken.ThrowIfCancellationRequested();
-            var mic = Bind(microphone, false);
-            var remote = Bind(weixin, true);
             mixer.Start();
-            mic();
-            micStarted = true;
-            try { remote(); }
-            catch (Exception ex) when (!fallback && ex.HResult == unchecked((int)0x88890008))
-            {
-                await weixin.DisposeAsync();
-                weixin = null;
-                weixin = await open(rootProcessId, null, WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
-                Bind(weixin, true)();
-            }
-            weixinStarted = true;
+            await StartCaptureAsync(microphone, null, microphoneDeviceId, cancellationToken);
+            await StartCaptureAsync(weixin, rootProcessId, null, cancellationToken);
             pump = Task.Run(PumpAsync);
         }
         catch
@@ -116,11 +137,52 @@ internal sealed class CallAudioSession : IRecordingSession
         }
     }
 
-    private Action Bind(ICapture source, bool remote)
+    private async Task StartCaptureAsync(Capture capture, int? pid, string? deviceId, CancellationToken token)
     {
-        var input = mixer.AddInput(source.Format);
+        bool remote = pid.HasValue;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var source = capture.Source!;
+            SingleChannel? channel = null;
+            var input = mixer.AddInput(source.Format, splitChannels ? provider => channel = new(provider, remote) : null);
+            try
+            {
+                StartSource(source, input, remote);
+                capture.Started = true;
+                return;
+            }
+            catch (Exception ex) when (capture.CanRetry(ex))
+            {
+                // A failed device must not keep feeding silent buffers through the resampler.
+                if (mixer.Output is MixingSampleProvider sum)
+                    sum.RemoveMixerInput(channel ?? input.SampleProvider);
+                await capture.OpenAsync(open, pid, deviceId, token);
+            }
+        }
+    }
+
+    // NAudio has already adapted both inputs to stereo float at the same sample rate.
+    private sealed class SingleChannel(ISampleProvider source, bool left) : ISampleProvider
+    {
+        public WaveFormat WaveFormat => source.WaveFormat;
+        public int Read(Span<float> buffer)
+        {
+            int count = source.Read(buffer);
+            for (int i = 0; i < count; i += 2)
+            {
+                float mono = (buffer[i] + buffer[i + 1]) * .5f;
+                buffer[i] = left ? mono : 0;
+                buffer[i + 1] = left ? 0 : mono;
+            }
+            return count;
+        }
+    }
+
+    private void StartSource(ICapture source, CaptureMixerInput input, bool remote)
+    {
         bool floating = source.Format.BitsPerSample == 32;
-        return () => source.Start(data =>
+        source.Start(data =>
         {
             if (data.IsEmpty) return;
             if (Volatile.Read(ref firstPacket) == 0) Interlocked.CompareExchange(ref firstPacket, Stopwatch.GetTimestamp(), 0);
@@ -175,10 +237,10 @@ internal sealed class CallAudioSession : IRecordingSession
         closing = true;
         var first = Volatile.Read(ref firstPacket);
         Volatile.Write(ref stopFrames, first == 0 ? 0 : (long)(Stopwatch.GetElapsedTime(first).TotalSeconds * 48000));
-        try { if (micStarted) microphone!.Stop(); } catch (Exception e) { Fail(e); }
-        try { if (weixinStarted) weixin!.Stop(); } catch (Exception e) { Fail(e); }
-        try { if (microphone != null) await microphone.DisposeAsync(); } catch (Exception e) { Fail(e); }
-        try { if (weixin != null) await weixin.DisposeAsync(); } catch (Exception e) { Fail(e); }
+        try { if (microphone.Started) microphone.Source!.Stop(); } catch (Exception e) { Fail(e); }
+        try { if (weixin.Started) weixin.Source!.Stop(); } catch (Exception e) { Fail(e); }
+        try { if (microphone.Source != null) await microphone.Source.DisposeAsync(); } catch (Exception e) { Fail(e); }
+        try { if (weixin.Source != null) await weixin.Source.DisposeAsync(); } catch (Exception e) { Fail(e); }
         if (pump != null) await pump;
         output?.Dispose();
         if (failure != null) throw failure;

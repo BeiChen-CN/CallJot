@@ -18,7 +18,7 @@ public sealed partial class TrayPanel : Window
     private bool updating, shuttingDown;
     private string idle = "等待通话";
     private string? result;
-    private string savedFiles = "暂无录音";
+    private string savedFiles = "暂无录制";
     private long dismissedAt;
 
     internal TrayPanel(MainWindow owner)
@@ -94,7 +94,7 @@ public sealed partial class TrayPanel : Window
 
     internal void UpdateFiles(int count, string? latest, bool failed)
     {
-        savedFiles = failed ? "无法读取录音目录" : count == 0 ? "暂无录音" : $"共 {count} 条 · 最近 {latest}";
+        savedFiles = failed ? "无法读取录制目录" : count == 0 ? "暂无录制" : $"共 {count} 条 · 最近 {latest}";
         if (selected == null && result == null) Info.Text = savedFiles;
     }
 
@@ -114,9 +114,9 @@ public sealed partial class TrayPanel : Window
             RecordingState.Recording => "停止并保存",
             RecordingState.Starting or RecordingState.Stopping => Status.Text,
             RecordingState.AwaitingConfirmation => "查看确认窗口",
-            RecordingState.Failed when session!.Active => "重试录音",
-            RecordingState.Suppressed => "开始录音",
-            _ => "打开录音目录"
+            RecordingState.Failed when session!.Active => "重试录制",
+            RecordingState.Suppressed => "开始录制",
+            _ => "打开录制目录"
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Primary, PrimaryText.Text);
         PrimaryIcon.Glyph = state switch

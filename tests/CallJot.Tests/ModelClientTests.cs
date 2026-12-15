@@ -68,17 +68,23 @@ public class ModelClientTests
     {
         const string endpoint = "http://127.0.0.1:8500/v1/audio/transcriptions";
         var settings = new ModelSettings().Edit(ModelMode.Audio, endpoint, "voice", "", false);
-        var path = Path.GetTempFileName();
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".wav");
         try
         {
-            File.WriteAllText(path, "sample");
+            using (var output = new CallJot.Audio.PcmOutput(File.Create(path)))
+                output.Write(Enumerable.Repeat(.25f, 96000).ToArray(), 96000);
             using var http = new HttpClient(new Handler(async (request, token) =>
             {
                 Assert.AreEqual(endpoint, request.RequestUri!.AbsoluteUri);
                 Assert.IsNull(request.Headers.Authorization);
                 var parts = ((MultipartFormDataContent)request.Content!).ToArray();
                 Assert.AreEqual("voice", await parts[0].ReadAsStringAsync(token));
-                Assert.AreEqual("sample", await parts[1].ReadAsStringAsync(token));
+                var bytes = await parts[1].ReadAsByteArrayAsync(token);
+                using var wav = new NAudio.Wave.WaveFileReader(new MemoryStream(bytes));
+                Assert.AreEqual(16000, wav.WaveFormat.SampleRate);
+                Assert.AreEqual(1, (int)wav.WaveFormat.Channels);
+                Assert.AreEqual(1, wav.TotalTime.TotalSeconds, .05);
+                Assert.IsLessThan(new FileInfo(path).Length / 4, (long)bytes.Length);
                 Assert.AreEqual("recording.wav", parts[1].Headers.ContentDisposition!.FileName!.Trim('"'));
                 return new HttpResponseMessage { Content = new StringContent("""{"text":"识别成功"}""") };
             }));
