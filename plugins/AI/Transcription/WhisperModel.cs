@@ -1,69 +1,96 @@
-using System.Reflection;
 using System.Security.Cryptography;
 
 namespace CallJot.Transcription;
 
-internal static class WhisperModel
+internal sealed record WhisperModel(string Id, string Name, long Bytes, string Sha256, string Hint)
 {
-    private const string FileName = "ggml-base.bin";
-    private static readonly string Cached = Path.Combine(Settings.UserPaths.Data, "Models", FileName);
-    private static readonly string Bundled = Path.Combine(AppContext.BaseDirectory, "Models", FileName);
-    internal static string? Find() => File.Exists(Cached) ? Cached : File.Exists(Bundled) ? Bundled : null;
+    // Hugging Face ggerganov/whisper.cpp, LFS metadata at 5359861c739e955e79d9a303bcbc70fb988958b1.
+    internal static readonly WhisperModel Base = new("base", "Base", 147951465,
+        "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", "默认模型，适合日常通话。");
 
-    private static string Metadata(string key) => typeof(WhisperModel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(attribute => attribute.Key == key).Value!;
-
-    internal static async Task<bool> VerifyAsync(CancellationToken cancellationToken)
+    internal static IReadOnlyList<WhisperModel> All { get; } = new WhisperModel[]
     {
-        await using var file = new FileStream(Find() ?? Cached, FileMode.Open, FileAccess.Read, FileShare.Read,
-            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var digest = await SHA256.HashDataAsync(file, cancellationToken);
-        return Convert.ToHexString(digest).Equals(Metadata("WhisperSha256"), StringComparison.OrdinalIgnoreCase);
+        new("tiny", "Tiny", 77691713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21", "速度优先，适合快速浏览录音。"),
+        new("tiny-q5_1", "Tiny Q5", 32152673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", "体积最小的量化版，适合低配置设备。"),
+        Base,
+        new("base-q5_1", "Base Q5", 59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", "Base 量化版，减少下载量和内存占用。"),
+        new("small", "Small", 487601967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", "兼顾识别效果和转写速度。"),
+        new("small-q5_1", "Small Q5", 190085487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", "Small 量化版，适合内存有限的设备。"),
+        new("medium", "Medium", 1533763059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208", "更注重识别效果，需要较多内存和处理时间。"),
+        new("medium-q5_0", "Medium Q5", 539212467, "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f", "Medium 量化版，减少下载量和内存占用。"),
+        new("large-v3-turbo", "Large v3 Turbo", 1624555275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", "加速版大模型，适合较长的录音。"),
+        new("large-v3-turbo-q5_0", "Large v3 Turbo Q5", 574041195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", "Turbo 量化版，减少下载量和内存占用。"),
+        new("large-v3", "Large v3", 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2", "优先考虑识别效果，内存占用高，CPU 转写较慢。"),
+        new("large-v3-q5_0", "Large v3 Q5", 1081140203, "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1", "Large v3 量化版，内存占用较低，CPU 转写较慢。")
+    };
+
+    internal string FileName => $"ggml-{Id}.bin";
+    internal string Url(bool mirror) => $"https://{(mirror ? "hf-mirror.com" : "huggingface.co")}/ggerganov/whisper.cpp/resolve/main/{FileName}";
+    internal string Size => FormatSize(Bytes);
+    internal static string FormatSize(long bytes) => bytes >= 1L << 30 ? $"{bytes / 1073741824d:F2} GiB" : $"{bytes / 1048576d:F0} MiB";
+
+    internal async Task<bool> VerifyAsync(string path, IProgress<long>? progress, CancellationToken token)
+    {
+        await using var file = Open(path);
+        return file.Length == Bytes && await HashAsync(file, null, Bytes, progress, token) == Sha256;
     }
 
-    internal static async Task ImportAsync(string path, IProgress<long> progress, CancellationToken token)
+    internal async Task ImportAsync(string path, string destination, IProgress<long> progress, CancellationToken token)
     {
-        await using var stream = File.OpenRead(path);
-        await InstallAsync(stream, Cached, Metadata("WhisperSha256"), progress, token);
+        await using var stream = Open(path);
+        if (stream.Length != Bytes) throw new InvalidDataException($"文件大小不符，请选择 {FileName}（{Size}）。");
+        await InstallAsync(stream, destination, Sha256, progress, token, Bytes);
     }
 
-    internal static async Task DownloadAsync(IProgress<long> progress, CancellationToken cancellationToken, bool mirror)
+    private static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+        81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+    internal async Task DownloadAsync(string destination, bool mirror, IProgress<long> progress, CancellationToken token)
     {
-        string url = Metadata("WhisperUrl");
-        if (mirror) url = url.Replace("https://huggingface.co/", "https://hf-mirror.com/", StringComparison.Ordinal);
         using var client = new HttpClient();
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await client.GetAsync(Url(mirror), HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await InstallAsync(stream, Cached, Metadata("WhisperSha256"), progress, cancellationToken);
+        if (response.Content.Headers.ContentLength is long length && length != Bytes)
+            throw new InvalidDataException("下载的模型大小不符，请更换来源后重试。");
+        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        await InstallAsync(stream, destination, Sha256, progress, token, Bytes);
     }
 
     internal static async Task InstallAsync(Stream source, string destination, string expectedHash,
-        IProgress<long> progress, CancellationToken cancellationToken)
+        IProgress<long> progress, CancellationToken cancellationToken, long? expectedSize = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         string partial = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            string digest;
             await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                var buffer = new byte[81920];
-                long last = 0;
-                int count;
-                while ((count = await source.ReadAsync(buffer, cancellationToken)) > 0)
-                {
-                    hash.AppendData(buffer, 0, count);
-                    await output.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-                    if (output.Position - last >= 1024 * 1024) progress.Report(last = output.Position);
-                }
-            }
-            if (!string.Equals(Convert.ToHexString(hash.GetHashAndReset()), expectedHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("模型校验失败，请重新下载。");
+                digest = await HashAsync(source, output, expectedSize, progress, cancellationToken);
+            if (!digest.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("模型校验失败，请检查所选模型或重新下载。");
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(partial, destination, true);
         }
         finally { File.Delete(partial); }
+    }
+
+    private static async Task<string> HashAsync(Stream source, Stream? output, long? expectedSize,
+        IProgress<long>? progress, CancellationToken token)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        long total = 0, last = 0;
+        int count;
+        while ((count = await source.ReadAsync(buffer, token)) > 0)
+        {
+            total += count;
+            if (total > expectedSize) throw new InvalidDataException("文件超出模型大小，请检查来源。");
+            hash.AppendData(buffer, 0, count);
+            if (output != null) await output.WriteAsync(buffer.AsMemory(0, count), token);
+            if (total - last >= 1024 * 1024) progress?.Report(last = total);
+        }
+        if (expectedSize.HasValue && total != expectedSize) throw new InvalidDataException("模型文件不完整，请重新下载或导入。");
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 }

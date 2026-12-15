@@ -198,10 +198,11 @@ internal sealed class TranscriptionWindow
             : "转写提示词（可选） · 可填写人名、术语或背景";
     }
 
-    internal void SetModelStatus(bool installed, bool invalid)
+    internal void SetModelStatus(WhisperModel selected, bool installed, bool invalid)
     {
-        model.Text = "Whisper Base  ·  " + (invalid ? "校验失败" : installed ? "已安装" : "未下载，约 141 MiB");
-        manage.Content = invalid ? "重新下载" : installed ? "校验模型" : "下载模型";
+        string state = !installed ? "未下载" : invalid ? "校验失败" : "已安装";
+        model.Text = $"Whisper {selected.Name}  ·  {selected.Size}  ·  {state}";
+        manage.Content = installed ? "管理模型" : "下载模型";
     }
 
     internal void SetBusy(bool value)

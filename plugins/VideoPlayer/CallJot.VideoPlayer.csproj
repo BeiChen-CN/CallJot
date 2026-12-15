@@ -7,9 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <WindowsPackageType>None</WindowsPackageType>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/CallJot/CallJot.csproj" />
+    <EmbeddedResource Include="VideoPlayer.xaml" LogicalName="CallJot.Plugins.VideoPlayer.xaml" />
+    <InternalsVisibleTo Include="CallJot.Tests" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" ExcludeAssets="build;buildTransitive" PrivateAssets="all" />
   </ItemGroup>
 </Project>

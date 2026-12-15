@@ -1,0 +1,119 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Visibility="Collapsed"
+      Background="Black" TabFocusNavigation="Cycle">
+    <Grid.Resources>
+        <Style x:Key="VideoIcon" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="18" />
+        </Style>
+        <Style x:Key="VideoHint" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </Grid.Resources>
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <Grid x:Name="Stage" Grid.Row="1" Background="Black">
+        <MediaPlayerElement x:Name="Video" AutoPlay="False" Stretch="Uniform" AreTransportControlsEnabled="False"
+                            IsTabStop="True" AutomationProperties.Name="视频回放" AutomationProperties.HelpText="空格播放或暂停，双击切换全屏" />
+        <ProgressRing x:Name="Loading" IsActive="False" Width="42" Height="42" IsHitTestVisible="False" AutomationProperties.Name="正在打开视频" />
+        <Border x:Name="Failure" MaxWidth="480" Margin="24" Visibility="Collapsed" Padding="22" CornerRadius="12"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" VerticalAlignment="Center">
+            <StackPanel Spacing="12">
+                <TextBlock Text="无法播放视频" FontSize="20" FontWeight="SemiBold" />
+                <ScrollViewer MaxHeight="110"><TextBlock x:Name="Reason" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Assertive" /></ScrollViewer>
+                <Button x:Name="Retry" Content="重新打开" Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+        </Border>
+    </Grid>
+    <Grid x:Name="Header" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="14,8" ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Button x:Name="Back" Style="{StaticResource QuietButton}" AutomationProperties.Name="返回录制库" ToolTipService.ToolTip="关闭视频并返回录制库 (Esc)">
+            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE72B;" FontSize="14" /><TextBlock Text="返回录制库" /></StackPanel>
+        </Button>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock x:Name="Title" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="Metadata" FontSize="12" Style="{StaticResource VideoHint}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Spacing="8" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="Add" Content="添加书签" ToolTipService.ToolTip="在当前位置添加书签 (K)" />
+            <DropDownButton x:Name="Bookmarks" Content="书签" AutomationProperties.Name="视频书签" />
+            <Button x:Name="Help" Content="快捷键" Style="{StaticResource QuietButton}" ToolTipService.ToolTip="键盘快捷键 (F1)">
+                <Button.Flyout>
+                    <Flyout>
+                        <StackPanel Spacing="8" Width="310">
+                            <TextBlock Text="键盘快捷键" FontSize="17" FontWeight="SemiBold" />
+                            <Grid ColumnSpacing="20">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock LineHeight="26" Text="空格&#10;← / →&#10;Shift + ← / →&#10;↑ / ↓ · M&#10;G · K&#10;A / B · C&#10;F / F11&#10;Esc" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="1" LineHeight="26" Text="播放或暂停&#10;后退或前进 10 秒&#10;微调 0.1 秒&#10;调整音量 · 静音或恢复&#10;定位到时间 · 添加书签&#10;设置循环起止点 · 清除&#10;切换全屏，也可双击画面&#10;退出全屏或返回录制库" />
+                            </Grid>
+                            <TextBlock Style="{StaticResource VideoHint}" TextWrapping="Wrap" Text="焦点在滑块或下拉框时，方向键调整该控件。定位到循环外会清除循环。" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </StackPanel>
+    </Grid>
+    <Grid x:Name="Footer" Grid.Row="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="18,2,18,12" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <Button x:Name="GoTo" Style="{StaticResource QuietButton}" Padding="5,6" AutomationProperties.Name="定位到时间" ToolTipService.ToolTip="输入时间进行精确定位 (G)">
+                <TextBlock x:Name="Elapsed" FontFamily="Consolas" />
+            </Button>
+            <Grid x:Name="Track" Grid.Column="1" Height="40">
+                <Slider x:Name="SeekBar" Minimum="0" Maximum="1" SmallChange="0.1" LargeChange="10" StepFrequency="0.1" IsThumbToolTipEnabled="False" AutomationProperties.Name="视频进度（秒）" />
+                <Canvas x:Name="Pins" IsHitTestVisible="False" Margin="10,0" />
+                <Border x:Name="ScrubArea" Background="Transparent" ManipulationMode="None" />
+                <Canvas IsHitTestVisible="False">
+                    <Border x:Name="Bubble" Canvas.Top="-34" Width="118" Height="34" CornerRadius="6" Background="#EA172126" Visibility="Collapsed">
+                        <TextBlock x:Name="PreviewTime" FontFamily="Consolas" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Border>
+                </Canvas>
+            </Grid>
+            <TextBlock x:Name="Duration" Grid.Column="2" FontFamily="Consolas" Style="{StaticResource VideoHint}" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button x:Name="Previous" Style="{StaticResource VideoIcon}" AutomationProperties.Name="后退 10 秒" ToolTipService.ToolTip="后退 10 秒 (←)"><FontIcon Glyph="&#xED3C;" FontSize="20" /></Button>
+                <Button x:Name="Play" Style="{StaticResource AccentButtonStyle}" Width="44" Height="44" Padding="0" CornerRadius="22" AutomationProperties.Name="播放或暂停" ToolTipService.ToolTip="播放或暂停 (空格)"><FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="18" /></Button>
+                <Button x:Name="Next" Style="{StaticResource VideoIcon}" AutomationProperties.Name="前进 10 秒" ToolTipService.ToolTip="前进 10 秒 (→)">
+                    <Grid><FontIcon Glyph="&#xE72C;" FontSize="20" /><TextBlock Text="10" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid>
+                </Button>
+                <Button x:Name="Mute" Style="{StaticResource VideoIcon}" AutomationProperties.Name="静音" ToolTipService.ToolTip="静音或恢复音量 (M)"><FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="17" /></Button>
+                <Slider x:Name="Volume" Minimum="0" Maximum="100" Value="80" Width="98" SmallChange="5" StepFrequency="1" AutomationProperties.Name="视频音量" />
+                <TextBlock x:Name="VolumeText" Width="42" Style="{StaticResource VideoHint}" />
+            </StackPanel>
+            <TextBlock x:Name="State" Grid.Column="1" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" Style="{StaticResource VideoHint}" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <ComboBox x:Name="Rate" MinWidth="90" AutomationProperties.Name="播放速度" ToolTipService.ToolTip="播放速度" />
+                <ComboBox x:Name="Scale" MinWidth="104" AutomationProperties.Name="画面比例" ToolTipService.ToolTip="完整显示或等比裁剪填满窗口">
+                    <ComboBoxItem Content="适应窗口" /><ComboBoxItem Content="裁剪填满" />
+                </ComboBox>
+                <Button x:Name="FullScreen" Style="{StaticResource VideoIcon}" AutomationProperties.Name="全屏" ToolTipService.ToolTip="切换全屏 (F11)"><FontIcon x:Name="FullIcon" Glyph="&#xE740;" FontSize="18" /></Button>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2" ColumnSpacing="14" Margin="0,4,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <StackPanel Spacing="6" Orientation="Horizontal">
+                <Button x:Name="Start" Content="设置 A 点" ToolTipService.ToolTip="设置循环起点 (A)" />
+                <Button x:Name="End" Content="设置 B 点" ToolTipService.ToolTip="设置循环终点 (B)" />
+                <Button x:Name="Clear" Content="清除循环" ToolTipService.ToolTip="清除循环 (C)" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" x:Name="Loop" Style="{StaticResource VideoHint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+    </Grid>
+    <Border x:Name="Notice" Grid.Row="1" IsHitTestVisible="False" Visibility="Collapsed" VerticalAlignment="Top" HorizontalAlignment="Center" Background="#EA172126" CornerRadius="8" Padding="16,10" Margin="18">
+        <TextBlock x:Name="Message" Foreground="White" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+    </Border>
+</Grid>

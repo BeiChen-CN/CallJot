@@ -60,7 +60,6 @@ public sealed partial class MainWindow : Window
         Motion.TraceBorder(AllRecordings, Outline);
         Motion.Press(AllRecordings);
         Look.Owner = this;
-        VersionLabel.Text = $"版本 {Updates.Current} · Windows x64";
         Studio.SizeChanged += (_, e) => SessionList.MaxHeight = Math.Clamp(e.NewSize.Height - 145, 150, 324);
         Root.AddHandler(UIElement.PreviewKeyDownEvent, (Microsoft.UI.Xaml.Input.KeyEventHandler)((sender, e) => activePlayer?.HandleKey(sender, e)), false);
         activePage = Studio;
@@ -339,7 +338,7 @@ public sealed partial class MainWindow : Window
         if (item == SettingsItem) RefreshStartup();
         if (item == PluginsItem) RefreshPlugins();
         if (item == AiItem) LoadAi();
-        if (item == AboutItem) Motion.Reveal(VersionLabel, 90, 5);
+        if (item == AboutItem) RefreshAbout();
         if (item == LibraryItem)
         {
             Motion.RevealStats(Stats);
@@ -590,7 +589,8 @@ public sealed partial class MainWindow : Window
     {
         exiting = true;
         activePlayer?.Shutdown();
-        Transcription = ai?.ShutdownAsync() ?? Task.CompletedTask;
+        foreach (var cancellation in installationTokens.Values.ToArray()) cancellation.Cancel();
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

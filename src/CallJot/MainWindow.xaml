@@ -275,10 +275,7 @@
                     </Grid>
                     <ScrollViewer x:Name="PluginsPage" Grid.Row="1" Visibility="Collapsed">
                         <StackPanel Spacing="12" Padding="0,0,8,10">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <TextBlock Text="点击安装，选择配套的插件 ZIP。也可提前放在程序旁，无需解压。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
-                                <Button Grid.Column="1" Content="获取插件" Click="GetPlugins" />
-                            </Grid>
+                            <TextBlock Text="从 GitHub 下载当前版本的插件，安装前自动校验。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                             <StackPanel x:Name="PluginRows" Spacing="10" />
                         </StackPanel>
                     </ScrollViewer>
@@ -294,18 +291,64 @@
                                     <Button x:Name="CheckUpdates" Grid.Column="2" Click="CheckRelease" Content="检查更新" Style="{StaticResource AccentButtonStyle}" />
                                 </Grid>
                             </Border>
-                            <TextBlock x:Name="UpdateResult" TextWrapping="Wrap" />
-                            <Border Style="{StaticResource Card}">
-                                <StackPanel Spacing="10">
-                                    <TextBlock Text="项目与支持" Style="{StaticResource SectionHeading}" />
-                                    <StackPanel Orientation="Horizontal" Spacing="14">
-                                        <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/BeiChen-CN/CallJot" />
-                                        <HyperlinkButton Content="下载新版" NavigateUri="https://github.com/BeiChen-CN/CallJot/releases/latest" />
-                                        <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/BeiChen-CN/CallJot/issues" />
+                            <InfoBar x:Name="UpdateBanner" IsOpen="False" IsClosable="True" Severity="Informational">
+                                <InfoBar.ActionButton>
+                                    <HyperlinkButton Content="查看发布页" NavigateUri="https://github.com/BeiChen-CN/CallJot/releases/latest" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                <Border Style="{StaticResource Card}" Padding="18,16">
+                                    <StackPanel Spacing="9">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE770;" FontSize="18" Foreground="{StaticResource Accent}" />
+                                            <TextBlock Text="运行环境" Style="{StaticResource SectionHeading}" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="SystemInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                        <Button x:Name="CopyEnvironment" Content="复制环境信息" Click="CopySystemInfo" />
                                     </StackPanel>
-                                    <TextBlock Text="© 2026 BeiChen-CN  ·  MIT License" Style="{StaticResource Hint}" />
+                                </Border>
+                                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="18,16">
+                                    <StackPanel Spacing="9">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE74C;" FontSize="18" Foreground="{StaticResource Accent}" />
+                                            <TextBlock Text="已安装组件" Style="{StaticResource SectionHeading}" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="ComponentInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                        <Button Content="管理插件" Click="ShowPlugins" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="数据与隐私" Style="{StaticResource SectionHeading}" />
+                                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="录制前需确认。音视频保存在本机，文件本身未加密。本地转写无需上传，远程转写和 AI 整理会在发送前询问。" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button Content="打开录制目录" Click="OpenDirectory" />
+                                        <Button Content="通话识别诊断" Click="Diagnose" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="项目与支持" Style="{StaticResource SectionHeading}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/BeiChen-CN/CallJot" />
+                                        <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/BeiChen-CN/CallJot/releases" />
+                                        <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/BeiChen-CN/CallJot/issues/new/choose" />
+                                        <HyperlinkButton Content="MIT 许可" NavigateUri="https://github.com/BeiChen-CN/CallJot/blob/main/LICENSE" />
+                                    </StackPanel>
+                                    <TextBlock Text="© 2026 BeiChen-CN  ·  独立项目，与微信或腾讯无隶属关系。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <Expander Header="开源致谢" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <StackPanel Spacing="6">
+                                    <HyperlinkButton Content="Windows App SDK · 桌面界面" NavigateUri="https://github.com/microsoft/WindowsAppSDK" />
+                                    <HyperlinkButton Content="NAudio · 音频采集与处理" NavigateUri="https://github.com/naudio/NAudio" />
+                                    <HyperlinkButton Content="Whisper.net · 本地语音识别" NavigateUri="https://github.com/sandrohanea/whisper.net" />
+                                    <HyperlinkButton Content="OpenAI Whisper · 多语言语音模型" NavigateUri="https://github.com/openai/whisper" />
+                                    <HyperlinkButton Content="Motion Prompt · 界面动效参考" NavigateUri="https://github.com/showheyohtaki/motion-prompt" />
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="LookPage" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">

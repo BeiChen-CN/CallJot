@@ -7,7 +7,7 @@
 
 ## 安装与升级
 
-从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 选择同一版本的主程序与插件。以下说明适用于 1.1.0 及以上版本。
+从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 下载主程序。以下说明适用于 1.2.0 及以上版本。
 
 | 主程序 | 安装包 | 便携包 | 运行环境 |
 | --- | --- | --- | --- |
@@ -18,12 +18,14 @@
 
 ### 按需安装插件
 
-在「插件」页点击对应的「安装插件」，选择下载的 ZIP，无需解压。也可提前把 ZIP 放在 `CallJot.exe` 旁。程序会按随附清单校验 SHA-256，来自其他版本或不同构建的插件可能不兼容。插件在本机进程中运行，请仅使用可信发布包。
+在「插件」页点击 **下载安装**，应用会从 GitHub 获取与当前版本对应的插件，校验 SHA-256 后安装。支持取消和重试。下载完成后即可使用，无需重启。
+
+如网络受限，可点击「离线安装」选择配套的 ZIP，或提前把 ZIP 放在 `CallJot.exe` 旁再点「离线安装」。不同构建的插件可能不兼容。自行编译时请使用同一次打包生成的 ZIP。插件在本机进程中运行，请仅使用可信发布包。
 
 | 插件 | 功能 |
 | --- | --- |
 | `CallJot.AudioPlayer.zip` | 波形定位、0.5× 至 2× 倍速、A/B 循环、书签、续播 |
-| `CallJot.VideoPlayer.zip` | MP4 和 WMV 视频回放、倍速和书签 |
+| `CallJot.VideoPlayer.zip` | MP4 和 WMV 回放、画面缩放、精确定位、A/B 循环、倍速与书签 |
 | `CallJot.AI.zip` | 本地语音识别、远程音频转写、流式摘要和自定义模板 |
 
 ## 录制与回听
@@ -41,7 +43,7 @@
 
 ## AI 与隐私
 
-- **本地转写**使用 Whisper Base 多语言模型。可选择 [Hugging Face 官方](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin)、第三方镜像或本地导入 `ggml-base.bin`。镜像的可用性随网络环境变化。约 141 MiB，校验 SHA-256 后安装。已存在的程序目录 `Models/ggml-base.bin` 也可复用。
+- **本地转写**支持 Tiny、Base、Small、Medium、Large v3 Turbo、Large v3 六种多语言 Whisper 模型及各自的 Q5 量化版。在「AI 转写 → 下载模型 / 管理模型」选择 [Hugging Face 官方源](https://huggingface.co/ggerganov/whisper.cpp/tree/main)、第三方镜像或本地文件。下载或导入后会校验文件大小与 SHA-256，切换不会删除其他模型。旧版 Base 模型仍可使用。轻量设备可先尝试 Tiny Q5，较大的模型对内存和处理速度要求更高。
 - **远程语音转写**使用 OpenAI 兼容的 `/audio/transcriptions`。确认后先本地提取音轨，转换为 16 kHz 单声道 PCM16 WAV，只发送处理后的音频和填写的提示词。视频画面不会上传。较长录音仍可能超出服务商限制。
 - **本地转写 + AI 整理文字**使用 `/chat/completions`，发送完整转写、模板及选择的提示信息。灵动岛和播放书签会标出最接近的转写片段。支持流式响应、普通 JSON 和取消操作，整理失败时保留原文。可在 AI 设置中编辑并保存五套模板。
 
@@ -54,8 +56,10 @@
 | 默认录制目录 | Windows「文档」下的 `CallJot\Recordings` |
 | 用户设置 | `%LOCALAPPDATA%\CallJot\settings.json` |
 | 播放历史和书签 | `%LOCALAPPDATA%\CallJot\Playback` |
-| 本地模型 | `%LOCALAPPDATA%\CallJot\Models` |
 | 可选插件 | `%LOCALAPPDATA%\CallJot\Plugins` 下按版本隔离 |
+| 本地语音模型 | `%LOCALAPPDATA%\CallJot\Models`，选择记录为 `%LOCALAPPDATA%\CallJot\whisper-model.txt` |
+
+「关于」页展示版本、运行环境和已安装插件。复制环境信息只包含应用版本、系统与 .NET 版本、架构和插件名称，不含文件路径、联系人、API Key 或录制内容。
 
 首次运行会迁移旧 `WeChatCallRecorder` 目录的设置、默认录制目录、模型和播放记录。旧配置保留，已有新目录不覆盖。建议先退出旧版，做好备份。自定义保存位置不变，若新旧目录同时有录音，可在设置中切换。
 

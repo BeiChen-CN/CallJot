@@ -19,7 +19,7 @@ internal sealed class AIPlugin : IAiPlugin
     private CancellationTokenSource? current;
     private Task completion = Task.CompletedTask;
     private bool shuttingDown;
-    private bool invalidModel;
+    private readonly ModelLibrary models = ModelLibrary.Local;
     private int stage;
 
     public FrameworkElement View => workspace.View;
@@ -49,57 +49,45 @@ internal sealed class AIPlugin : IAiPlugin
         notify("AI 设置已保存");
     }, showProgress: false);
 
-    private void RefreshModel() => workspace.SetModelStatus(WhisperModel.Find() != null, invalidModel);
-
-    private Task ManageModelAsync() => RunAsync("模型操作失败", async token =>
+    private void RefreshModel()
     {
-        if (WhisperModel.Find() == null || invalidModel)
-        {
-            await EnsureModelAsync(token);
-            return;
-        }
-        workspace.Status("正在校验 Whisper Base…");
-        invalidModel = !await WhisperModel.VerifyAsync(token);
-        workspace.Status(invalidModel ? "模型校验失败，请重新下载" : "模型校验通过", error: invalidModel);
-    });
+        var model = models.Selected;
+        workspace.SetModelStatus(model, models.Find(model) != null, models.IsInvalid(model));
+    }
 
-    private async Task<bool> EnsureModelAsync(CancellationToken token)
+    private Task ManageModelAsync() => RunAsync("模型操作失败", token => ChooseModelAsync(token));
+
+    private async Task<bool> ChooseModelAsync(CancellationToken token)
     {
-        if (WhisperModel.Find() != null && !invalidModel) return true;
-        var source = new ComboBox { Header = "模型来源", HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = new[] { "Hugging Face 官方", "国内镜像 · hf-mirror.com（第三方）" }, SelectedIndex = 0 };
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(new TextBlock { Text = "Whisper Base · 141 MiB · SHA-256 校验", TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(source);
-        var confirm = new ContentDialog
-        {
-            Title = "安装本地转写模型", Content = panel,
-            PrimaryButtonText = "下载", SecondaryButtonText = "导入本地文件", CloseButtonText = "取消"
-        };
-        var decision = await ShowAsync(confirm, token);
+        var chooser = new ModelLibraryDialog(models);
+        var decision = await ShowAsync(chooser, token);
         if (decision == ContentDialogResult.None) return false;
+        var model = chooser.Model;
+        bool mirror = chooser.Mirror;
+        bool download = decision == ContentDialogResult.Primary && chooser.Download;
         string? local = null;
-        bool mirror = source.SelectedIndex == 1;
         if (decision == ContentDialogResult.Secondary)
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             picker.FileTypeFilter.Add(".bin");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
-            local = (await picker.PickSingleFileAsync())?.Path;
+            local = (await picker.PickSingleFileAsync().AsTask(token))?.Path;
             if (local == null) return false;
         }
-        workspace.Status(local != null ? "正在导入…" : mirror ? "正在连接国内镜像…" : "正在连接 Hugging Face…");
+        string action = local != null ? "正在导入" : download ? "正在下载" : "正在校验";
+        string label = $"Whisper {model.Name}";
+        string start = download ? (mirror ? "正在连接国内镜像" : "正在连接 Hugging Face") : action;
+        workspace.Status($"{label} · {start}…");
         var progress = ProgressFor<long>(token, bytes =>
         {
-            long mib = bytes / (1024 * 1024);
-            workspace.Status($"{(local == null ? "正在下载" : "正在导入")} · {mib} / 141 MiB", (int)Math.Min(99, mib * 100 / 141));
+            int percent = (int)Math.Min(99, bytes * 100 / model.Bytes);
+            workspace.Status($"{action} {model.Name} · {WhisperModel.FormatSize(bytes)} / {model.Size} · {percent}%", percent);
         });
-        await Task.Run(() => local != null ? WhisperModel.ImportAsync(local, progress, token) : WhisperModel.DownloadAsync(progress, token, mirror), token);
+        await Task.Run(() => models.UseAsync(model, download, mirror, local, progress, token), token);
         stage++;
         token.ThrowIfCancellationRequested();
-        invalidModel = false;
         RefreshModel();
-        workspace.Status("本地模型已就绪");
+        workspace.Status($"{label} 校验通过，已设为本地转写模型");
         return true;
     }
 
@@ -161,11 +149,13 @@ internal sealed class AIPlugin : IAiPlugin
         }
         else
         {
-            if (!await EnsureModelAsync(token)) return;
-            workspace.Status("本地转写中…");
+            var model = models.Selected;
+            if ((models.Find(model) == null || models.IsInvalid(model)) && !await ChooseModelAsync(token)) return;
+            string label = $"Whisper {models.Selected.Name}";
+            workspace.Status($"{label} · 本地转写中…");
             var progress = ProgressFor<int>(token, value =>
             {
-                if (value > 0) workspace.Status($"本地转写 · {value}%", value);
+                if (value > 0) workspace.Status($"{label} · 本地转写 · {value}%", value);
             });
             string? hint = selected.Mode == ModelMode.Local ? prompt : null;
             text = await Task.Run(() => new LocalTranscriber().TranscribeAsync(file.Path, progress, token, hint), token);

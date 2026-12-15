@@ -1,157 +1,212 @@
 using System.Runtime.InteropServices;
 using CallJot.Playback;
 using CallJot.Storage;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
-using Windows.System;
+using static CallJot.Plugins.VideoReview;
 
 namespace CallJot.Plugins;
 
-internal sealed class VideoPlayerPlugin : IPlayerPlugin
+internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
 {
-    private readonly MediaPlayerElement video = new()
-    {
-        AutoPlay = false,
-        Stretch = Stretch.Uniform,
-        Background = new SolidColorBrush(Colors.Black),
-        AreTransportControlsEnabled = true,
-        TransportControls = new MediaTransportControls
-        {
-            IsSkipBackwardButtonVisible = true, IsSkipBackwardEnabled = true,
-            IsSkipForwardButtonVisible = true, IsSkipForwardEnabled = true,
-            IsPlaybackRateButtonVisible = false
-        }
-    };
-    private readonly Button back = new() { Content = "返回录制库" };
-    private readonly TextBlock title = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly ProgressRing loading = new() { Width = 36, Height = 36, IsHitTestVisible = false };
-    private readonly ComboBox rate = new() { MinWidth = 90 };
-    private readonly Button add = new() { Content = "添加书签" };
-    private readonly DropDownButton bookmarks = new() { Content = "书签" };
-    private readonly StackPanel marks = new() { Spacing = 4 };
-    private readonly Flyout markList = new();
+    private readonly MediaPlayerElement video;
+    private readonly Button back, play, goTo, mute, add, start, end, clear, fullScreen;
+    private readonly DropDownButton bookmarks;
+    private readonly ProgressRing loading;
+    private readonly TextBlock state, loop, elapsed, previewTime;
+    private readonly Slider seekBar, volume;
+    private readonly ComboBox rate, scale;
+    private readonly Border scrubArea, bubble, notice, failure;
+    private readonly Grid header, footer, stage;
+    private readonly Canvas pins;
+    private readonly Flyout help;
+    private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(4) };
     private MediaPlayer? player;
+    private RecordingFile? file;
     private PlaybackHistory? history;
-    private bool captureActive, pausedWhileLoading;
+    private VideoReview review = new(TimeSpan.Zero);
+    private TimeSpan position;
+    private double audibleVolume = 80;
+    private TimeSpan? pendingSeek;
+    private bool captureActive, pausedByUser, playing, ended, updating;
 
     public event Action<bool>? VisibilityChanged;
     public event Action<string>? Notify;
     public FrameworkElement View { get; }
 
+    private T Find<T>(string name) where T : FrameworkElement => View.FindName(name) as T
+        ?? throw new InvalidOperationException($"找不到视频播放器控件 {name}。");
+
     public VideoPlayerPlugin()
     {
-        ToolTipService.SetToolTip(back, "关闭视频并返回录制库 (Esc)");
+        using var stream = typeof(VideoPlayerPlugin).Assembly.GetManifestResourceStream("CallJot.Plugins.VideoPlayer.xaml")
+            ?? throw new InvalidOperationException("视频播放器界面资源缺失。");
+        using var reader = new StreamReader(stream);
+        View = (FrameworkElement)XamlReader.Load(reader.ReadToEnd());
+        video = Find<MediaPlayerElement>("Video");
+        stage = Find<Grid>("Stage");
+        header = Find<Grid>("Header");
+        footer = Find<Grid>("Footer");
+        loading = Find<ProgressRing>("Loading");
+        failure = Find<Border>("Failure");
+        notice = Find<Border>("Notice");
+        state = Find<TextBlock>("State");
+        elapsed = Find<TextBlock>("Elapsed");
+        previewTime = Find<TextBlock>("PreviewTime");
+        loop = Find<TextBlock>("Loop");
+        back = Find<Button>("Back");
+        play = Find<Button>("Play");
+        goTo = Find<Button>("GoTo");
+        mute = Find<Button>("Mute");
+        add = Find<Button>("Add");
+        bookmarks = Find<DropDownButton>("Bookmarks");
+        start = Find<Button>("Start");
+        end = Find<Button>("End");
+        clear = Find<Button>("Clear");
+        fullScreen = Find<Button>("FullScreen");
+        scale = Find<ComboBox>("Scale");
+        rate = Find<ComboBox>("Rate");
+        volume = Find<Slider>("Volume");
+        seekBar = Find<Slider>("SeekBar");
+        scrubArea = Find<Border>("ScrubArea");
+        bubble = Find<Border>("Bubble");
+        pins = Find<Canvas>("Pins");
+        help = (Flyout)Find<Button>("Help").Flyout;
+
         back.Click += (_, _) => Shutdown();
-        AutomationProperties.SetName(video, "视频回放");
-        AutomationProperties.SetName(loading, "正在打开视频");
-        AutomationProperties.SetName(rate, "播放速度");
-        ToolTipService.SetToolTip(rate, "播放速度");
-        foreach (string label in new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×" })
-            rate.Items.Add(label);
+        Find<Button>("Retry").Click += (_, _) => { if (file != null) Open(file); };
+        play.Click += (_, _) => Toggle();
+        Find<Button>("Previous").Click += (_, _) => Skip(-10);
+        Find<Button>("Next").Click += (_, _) => Skip(10);
+        rate.ItemsSource = new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×" };
         rate.SelectedIndex = 2;
         rate.SelectionChanged += (_, _) => SetRate();
+        scale.SelectionChanged += (_, _) => video.Stretch = scale.SelectedIndex == 1 ? Stretch.UniformToFill : Stretch.Uniform;
+        mute.Click += (_, _) => ToggleMute();
+        volume.ValueChanged += (_, _) => UpdateVolume();
+        UpdateVolume();
+        start.Click += (_, _) => SetStart();
+        end.Click += (_, _) => SetEnd();
+        clear.Click += (_, _) => { review.Clear(); UpdateLoop(); };
         add.Click += (_, _) => AddBookmark();
-        markList.Content = new ScrollViewer { Content = marks, MaxHeight = 300, Padding = new Thickness(0, 0, 12, 0) };
-        markList.Opening += (_, _) => ShowBookmarks();
-        bookmarks.Flyout = markList;
-
-        var header = new Grid
-        {
-            Padding = new Thickness(16, 12, 16, 12), ColumnSpacing = 12,
-            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 28, 30, 34)),
-            ColumnDefinitions = { new() { Width = GridLength.Auto }, new(), new() { Width = GridLength.Auto } }
-        };
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { rate, add, bookmarks } };
-        Grid.SetColumn(title, 1);
-        Grid.SetColumn(tools, 2);
-        header.Children.Add(back);
-        header.Children.Add(title);
-        header.Children.Add(tools);
-        Grid.SetRow(video, 1);
-        Grid.SetRow(loading, 1);
-        View = new Grid
-        {
-            Visibility = Visibility.Collapsed, RequestedTheme = ElementTheme.Dark,
-            TabFocusNavigation = KeyboardNavigationMode.Cycle,
-            RowDefinitions = { new() { Height = GridLength.Auto }, new() },
-            Children = { header, video, loading }
-        };
+        ConfigureReview();
+        ConfigureDisplay();
+        clock.Tick += (_, _) => Tick();
+        dismiss.Tick += (_, _) => { dismiss.Stop(); notice.Visibility = Visibility.Collapsed; };
     }
 
-    public async void Open(RecordingFile file)
+    public async void Open(RecordingFile recording)
     {
         if (captureActive) { Notify?.Invoke("录制期间无法播放视频。"); return; }
-        if (player != null) Shutdown();
-        pausedWhileLoading = false;
-        title.Text = file.Name;
-        ToolTipService.SetToolTip(title, file.Path);
-        video.IsEnabled = rate.IsEnabled = add.IsEnabled = bookmarks.IsEnabled = false;
-        bookmarks.Content = "书签";
+        if (file != null) Shutdown();
+        file = recording;
+        pausedByUser = false;
+        Find<TextBlock>("Title").Text = recording.Name;
+        ToolTipService.SetToolTip(Find<TextBlock>("Title"), recording.Path);
+        Find<TextBlock>("Metadata").Text = recording.Format;
+        failure.Visibility = Visibility.Collapsed;
+        scale.SelectedIndex = 0;
         loading.IsActive = true;
+        SetReady(false);
+        state.Text = "正在打开";
+        View.Visibility = Visibility.Visible;
+        VisibilityChanged?.Invoke(true);
+        back.Focus(FocusState.Programmatic);
         MediaPlayer? current = null;
         try
         {
-            current = player = new MediaPlayer { AutoPlay = false, Volume = .8 };
+            current = player = new MediaPlayer { AutoPlay = false, Volume = volume.Value / 100 };
             var queue = video.DispatcherQueue;
             current.MediaOpened += (_, _) => queue.TryEnqueue(() =>
             {
                 if (player != current) return;
-                try { OnOpened(current, file); }
-                catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
-                {
-                    Fail(ex.Message);
-                }
+                try { OnOpened(current, recording); }
+                catch (Exception ex) when (MediaError(ex)) { Fail(ex.Message); }
             });
             current.MediaFailed += (_, args) =>
             {
                 string reason = string.IsNullOrWhiteSpace(args.ErrorMessage) ? "文件损坏或格式不受支持" : args.ErrorMessage;
                 queue.TryEnqueue(() => { if (player == current) Fail(reason); });
             };
+            current.MediaEnded += (_, _) => queue.TryEnqueue(() => { if (player == current) OnEnded(); });
+            current.PlaybackSession.SeekCompleted += (_, _) => queue.TryEnqueue(() =>
+            {
+                if (player != current || pendingSeek is not { } requested) return;
+                pendingSeek = null;
+                if (requested != position) RequestSeek(current.PlaybackSession, position);
+            });
+            current.PlaybackSession.PlaybackStateChanged += (_, _) => queue.TryEnqueue(() =>
+            {
+                if (player != current || loading.IsActive || dragging != null) return;
+                switch (current.PlaybackSession.PlaybackState)
+                {
+                    case MediaPlaybackState.Playing:
+                        ended = pausedByUser = false;
+                        SetPlaying(true);
+                        break;
+                    case MediaPlaybackState.Paused: SetPlaying(false); break;
+                    case MediaPlaybackState.Buffering: state.Text = "正在缓冲"; break;
+                }
+            });
             video.SetMediaPlayer(current);
-            View.Visibility = Visibility.Visible;
-            VisibilityChanged?.Invoke(true);
-            back.Focus(FocusState.Programmatic);
-            var storage = await StorageFile.GetFileFromPathAsync(file.Path);
-            // Closing the overlay or starting a recording invalidates the pending open.
+            var storage = await StorageFile.GetFileFromPathAsync(recording.Path);
+            // Closing or starting a recording invalidates the outstanding file request.
             if (player == current) video.Source = MediaSource.CreateFromStorageFile(storage);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or COMException or NotSupportedException)
+        catch (Exception ex) when (MediaError(ex))
         {
             if (player == current) Fail(ex.Message);
         }
     }
 
-    private void OnOpened(MediaPlayer current, RecordingFile file)
+    private static bool MediaError(Exception ex) => ex is IOException or UnauthorizedAccessException or ArgumentException
+        or InvalidOperationException or COMException or NotSupportedException;
+
+    private void OnOpened(MediaPlayer current, RecordingFile recording)
     {
         var session = current.PlaybackSession;
-        if (session.CanSeek)
+        review = new(session.NaturalDuration > TimeSpan.Zero ? session.NaturalDuration : recording.Length.GetValueOrDefault());
+        string size = session.NaturalVideoWidth > 0 ? $"  ·  {session.NaturalVideoWidth} × {session.NaturalVideoHeight}" : "";
+        Find<TextBlock>("Metadata").Text = $"{recording.Format}{size}  ·  {recording.Size}";
+        if (session.CanSeek && review.Duration > TimeSpan.Zero)
         {
-            var duration = session.NaturalDuration > TimeSpan.Zero ? session.NaturalDuration : file.Length.GetValueOrDefault();
-            try
-            {
-                if (duration > TimeSpan.Zero) history = PlaybackHistory.Load(file.Path, duration);
-            }
+            try { history = PlaybackHistory.Load(recording.Path, review.Duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Notify?.Invoke("无法读取视频书签 · " + ex.Message);
+                ShowNotice("无法读取视频书签 · " + ex.Message);
             }
-            if (history != null && history.Resume > TimeSpan.Zero) session.Position = history.Resume;
         }
         loading.IsActive = false;
-        video.IsEnabled = rate.IsEnabled = true;
-        add.IsEnabled = history != null;
-        UpdateBookmarkCount();
+        SetReady(true);
         SetRate();
-        if (!pausedWhileLoading) current.Play();
-        video.Focus(FocusState.Programmatic);
+        if (history != null && history.Resume > TimeSpan.Zero) Seek(history.Resume);
+        if (!pausedByUser) Start(); else SetPlaying(false);
+        if (!pausedByUser && !Choosing) video.Focus(FocusState.Programmatic);
+    }
+
+    private void SetReady(bool ready)
+    {
+        bool available = ready && player!.PlaybackSession.CanSeek && review.Duration > TimeSpan.Zero;
+        video.IsEnabled = play.IsEnabled = rate.IsEnabled = scale.IsEnabled = fullScreen.IsEnabled = ready;
+        add.IsEnabled = history != null;
+        goTo.IsEnabled = seekBar.IsEnabled = scrubArea.IsHitTestVisible = start.IsEnabled = available;
+        Find<Button>("Previous").IsEnabled = Find<Button>("Next").IsEnabled = available;
+        updating = true;
+        seekBar.Maximum = available ? review.Duration.TotalSeconds : 1;
+        seekBar.Value = 0;
+        updating = false;
+        if (!ready) Find<FontIcon>("PlayIcon").Glyph = "\uE768";
+        Find<TextBlock>("Duration").Text = Timestamp(review.Duration);
+        Display(TimeSpan.Zero);
+        UpdateBookmarks();
+        UpdateLoop();
     }
 
     private void SetRate()
@@ -159,140 +214,163 @@ internal sealed class VideoPlayerPlugin : IPlayerPlugin
         if (player == null || loading.IsActive || rate.SelectedIndex < 0) return;
         double speed = .5 + rate.SelectedIndex * .25;
         var session = player.PlaybackSession;
-        if (speed != 1 && !session.IsSupportedPlaybackRateRange(speed, speed))
+        try
         {
-            rate.SelectedIndex = 2;
-            Notify?.Invoke("此视频不支持该倍速，已恢复正常速度。");
-            return;
+            if (speed == 1 || session.IsSupportedPlaybackRateRange(speed, speed))
+            {
+                session.PlaybackRate = speed;
+                return;
+            }
         }
-        session.PlaybackRate = speed;
+        catch (Exception ex) when (MediaError(ex))
+        {
+            if (speed == 1) { ShowNotice("无法恢复正常速度 · " + ex.Message); return; }
+        }
+        ShowNotice("此视频不支持该倍速，已切换至正常速度。");
+        rate.SelectedIndex = 2;
+    }
+
+    private void ToggleMute() => volume.Value = volume.Value > 0 ? 0 : audibleVolume;
+
+    private void UpdateVolume()
+    {
+        double level = volume.Value;
+        if (level > 0) audibleVolume = level;
+        if (player != null) player.Volume = level / 100;
+        Find<FontIcon>("VolumeIcon").Glyph = level == 0 ? "\uE74F" : "\uE767";
+        Find<TextBlock>("VolumeText").Text = $"{level:0}%";
+        AutomationProperties.SetName(mute, level == 0 ? "恢复音量" : "静音");
+    }
+
+    private void Toggle()
+    {
+        if (playing) Pause(); else Start();
+    }
+
+    private void Start()
+    {
+        if (player == null || captureActive || loading.IsActive) return;
+        if (ended && seekBar.IsEnabled) Seek(TimeSpan.Zero);
+        ended = pausedByUser = false;
+        try { player.Play(); }
+        catch (Exception ex) when (MediaError(ex)) { Fail(ex.Message); return; }
+        SetPlaying(true);
+    }
+
+    private void SetPlaying(bool value)
+    {
+        playing = value;
+        state.Text = ended ? "播放完毕" : playing ? "正在播放" : "已暂停";
+        Find<FontIcon>("PlayIcon").Glyph = playing ? "\uE769" : "\uE768";
+        AutomationProperties.SetItemStatus(play, state.Text);
+        if (value) clock.Start();
+        else { clock.Stop(); RevealControls(); }
     }
 
     public void Pause()
     {
-        pausedWhileLoading = true;
+        pausedByUser = true;
         if (player == null || loading.IsActive) return;
-        player.Pause();
+        CancelDrag(false);
+        try { player.Pause(); }
+        catch (Exception ex) when (MediaError(ex)) { Fail(ex.Message); return; }
+        SetPlaying(false);
+        SaveHistory();
+    }
+
+    private void Tick()
+    {
+        if (player == null || !playing || dragging != null) return;
+        HideIdleControls();
+        if (pendingSeek != null) return;
+        var now = player.PlaybackSession.Position;
+        if (review.B is { } stop && stop < review.Duration && now >= stop) Seek(review.A!.Value);
+        else Display(now);
+    }
+
+    private void OnEnded()
+    {
+        if (dragging != null || pausedByUser || pendingSeek != null && position < review.Duration) return;
+        pendingSeek = null;
+        if (review.B.HasValue)
+        {
+            Seek(review.A!.Value);
+            Start();
+            return;
+        }
+        ended = true;
+        Display(review.Duration);
+        SetPlaying(false);
         SaveHistory();
     }
 
     public void SetCaptureActive(bool busy)
     {
         captureActive = busy;
-        // Disconnect native transport controls too, including system media keys.
-        if (busy && player != null) Shutdown();
+        if (busy && file != null) Shutdown();
     }
 
-    public void Shutdown()
+    private void Release()
     {
-        if (player is not { } current) return;
-        if (current.PlaybackSession.CanPause) current.Pause();
+        clock.Stop();
+        dismiss.Stop();
+        notice.Visibility = bubble.Visibility = Visibility.Collapsed;
+        CancelDrag(false);
+        CloseFlyouts();
+        ExitFullScreen();
         SaveHistory();
-        player = null;
         history = null;
-        if (markList.IsOpen) markList.Hide();
         marks.Children.Clear();
-        if (video.IsFullWindow) video.IsFullWindow = false;
+        pins.Children.Clear();
+        review = new(TimeSpan.Zero);
+        pendingSeek = null;
+        loading.IsActive = playing = ended = false;
+        if (player is not { } current) return;
+        player = null;
         var source = video.Source as MediaSource;
         video.Source = null;
         video.SetMediaPlayer(null);
         source?.Dispose();
         current.Dispose();
-        loading.IsActive = false;
+    }
+
+    public void Shutdown()
+    {
+        if (file == null) return;
+        Release();
+        file = null;
         View.Visibility = Visibility.Collapsed;
         VisibilityChanged?.Invoke(false);
     }
 
     private void Fail(string reason)
     {
-        Shutdown();
-        Notify?.Invoke("无法播放视频 · " + reason);
+        Release();
+        SetReady(false);
+        state.Text = "播放失败";
+        Find<TextBlock>("Reason").Text = reason + "\n请确认文件仍在原位置，并检查文件是否完整或系统是否支持其编码。";
+        failure.Visibility = Visibility.Visible;
+        Find<Button>("Retry").Focus(FocusState.Programmatic);
+    }
+
+    private void ShowNotice(string message)
+    {
+        Find<TextBlock>("Message").Text = message;
+        notice.Visibility = Visibility.Visible;
+        dismiss.Stop();
+        dismiss.Start();
     }
 
     private void SaveHistory()
     {
-        if (history == null || player == null) return;
-        history.Resume = player.PlaybackSession.Position;
+        if (history == null) return;
+        history.Resume = ended ? TimeSpan.Zero : position;
         try { history.Save(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Notify?.Invoke("无法保存视频位置和书签 · " + ex.Message);
+            string warning = "无法保存视频位置和书签 · " + ex.Message;
+            ShowNotice(warning);
+            Notify?.Invoke(warning);
         }
-    }
-
-    private void AddBookmark()
-    {
-        if (history == null || player == null) return;
-        if (!history.Add(player.PlaybackSession.Position))
-        {
-            Notify?.Invoke("此处已有书签或已到视频结尾。");
-            return;
-        }
-        SaveHistory();
-        marks.Children.Clear();
-        UpdateBookmarkCount();
-    }
-
-    private void UpdateBookmarkCount()
-    {
-        int count = history?.Bookmarks.Count ?? 0;
-        bookmarks.IsEnabled = count > 0;
-        bookmarks.Content = $"书签 ({count})";
-    }
-
-    private void ShowBookmarks()
-    {
-        if (history == null || marks.Children.Count != 0) return;
-        foreach (var mark in history.Bookmarks)
-        {
-            string label = RecordingFile.FormatDuration(mark) + $".{mark.Milliseconds / 100}";
-            var seek = new Button { Content = label };
-            seek.Click += (_, _) =>
-            {
-                markList.Hide();
-                if (player != null) player.PlaybackSession.Position = mark;
-                video.Focus(FocusState.Programmatic);
-            };
-            var remove = new Button { Content = new FontIcon { Glyph = "\uE74D", FontSize = 14 } };
-            AutomationProperties.SetName(remove, "删除书签 " + label);
-            ToolTipService.SetToolTip(remove, "删除书签");
-            remove.Click += RemoveBookmark;
-            marks.Children.Add(new StackPanel { Tag = mark, Orientation = Orientation.Horizontal, Spacing = 4, Children = { seek, remove } });
-        }
-    }
-
-    private void RemoveBookmark(object sender, RoutedEventArgs args)
-    {
-        var row = (StackPanel)((Button)sender).Parent;
-        history?.Remove((TimeSpan)row.Tag);
-        marks.Children.Remove(row);
-        SaveHistory();
-        UpdateBookmarkCount();
-        if (!bookmarks.IsEnabled) markList.Hide();
-    }
-
-    public void HandleKey(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Handled || player == null || rate.IsDropDownOpen || markList.IsOpen) return;
-        if (args.Key == VirtualKey.Escape)
-        {
-            if (video.IsFullWindow) video.IsFullWindow = false; else Shutdown();
-            args.Handled = true;
-            return;
-        }
-        if (loading.IsActive || args.Key is not (VirtualKey.Space or VirtualKey.Left or VirtualKey.Right)) return;
-        for (var node = args.OriginalSource as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
-            if (node is Slider or ComboBox or TextBox or ButtonBase) return;
-        var session = player.PlaybackSession;
-        if (args.Key == VirtualKey.Space)
-        {
-            if (session.PlaybackState == MediaPlaybackState.Playing) Pause(); else player.Play();
-        }
-        else if (session.CanSeek)
-        {
-            double seconds = session.Position.TotalSeconds + (args.Key == VirtualKey.Left ? -10 : 10);
-            session.Position = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, session.NaturalDuration.TotalSeconds));
-        }
-        args.Handled = true;
     }
 }

@@ -1,0 +1,146 @@
+using System.Security.Cryptography;
+using CallJot.Transcription;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public class ModelLibraryTests
+{
+    [TestMethod]
+    public void CatalogueUsesMultilingualFilesAndMatchingOfficialAndMirrorUrls()
+    {
+        var expected = new[] { "tiny", "base", "small", "medium", "large-v3-turbo", "large-v3", "tiny-q5_1" };
+        foreach (var id in expected)
+        {
+            var model = WhisperModel.All.Single(item => item.Id == id);
+            Assert.AreEqual($"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin", model.Url(false));
+            Assert.AreEqual($"https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin", model.Url(true));
+        }
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var digests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in WhisperModel.All)
+        {
+            Assert.DoesNotContain(".en", model.FileName);
+            Assert.IsTrue(files.Add(model.FileName));
+            Assert.HasCount(32, Convert.FromHexString(model.Sha256));
+            Assert.IsTrue(digests.Add(model.Sha256));
+        }
+        Assert.AreEqual(3095033483L, WhisperModel.All.Single(model => model.Id == "large-v3").Bytes);
+    }
+
+    [TestMethod]
+    public async Task ImportPersistsChoiceWithoutReplacingBaseAndMissingSelectionRecovers()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string data = Path.Combine(root.FullName, "data");
+            string bundled = Directory.CreateDirectory(Path.Combine(root.FullName, "Models")).FullName;
+            string basePath = Path.Combine(bundled, WhisperModel.Base.FileName);
+            File.WriteAllBytes(basePath, [7]);
+            var models = new ModelLibrary(data, root.FullName);
+            Assert.AreEqual(basePath, models.Find(models.Selected));
+
+            byte[] bytes = [1, 3, 5, 7];
+            var tiny = WithContent("tiny", bytes);
+            var source = Path.Combine(root.FullName, "renamed.bin");
+            File.WriteAllBytes(source, bytes);
+            await models.UseAsync(tiny, false, false, source, new Progress<long>(), default);
+            var reopened = new ModelLibrary(data, root.FullName);
+            Assert.AreEqual("tiny", reopened.Selected.Id);
+            string cached = Path.Combine(data, "Models", tiny.FileName);
+            Assert.AreEqual(cached, reopened.Find(reopened.Selected));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(cached));
+            File.Delete(cached);
+            Assert.AreEqual(basePath, reopened.Find(reopened.Selected));
+            Assert.AreEqual(WhisperModel.Base, new ModelLibrary(data, root.FullName).Selected);
+            File.Delete(basePath);
+            Assert.IsNull(reopened.Find(reopened.Selected));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task FailedVerificationOrImportCannotSwitchOrDamageWorkingModel()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string data = Path.Combine(root.FullName, "data");
+            string bundled = Directory.CreateDirectory(Path.Combine(root.FullName, "Models")).FullName;
+            var models = new ModelLibrary(data, root.FullName);
+            var tiny = WithContent("tiny", [1, 2]);
+            var small = WithContent("small", [3, 4]);
+            File.WriteAllBytes(Path.Combine(bundled, tiny.FileName), [1, 2]);
+            string wrong = Path.Combine(bundled, small.FileName);
+            File.WriteAllBytes(wrong, [3, 5]);
+            var progress = new Progress<long>();
+            await models.UseAsync(tiny, false, false, null, progress, default);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => models.UseAsync(small, false, false, null, progress, default));
+            Assert.IsTrue(models.IsInvalid(small));
+            Assert.IsFalse(models.IsInvalid(tiny));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => models.UseAsync(tiny, false, false, wrong, progress, default));
+            File.WriteAllBytes(wrong, [3, 4, 5]);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => models.UseAsync(tiny, false, false, wrong, progress, default));
+            Assert.IsFalse(models.IsInvalid(tiny));
+            Assert.AreEqual("tiny", new ModelLibrary(data, root.FullName).Selected.Id);
+            File.WriteAllBytes(wrong, [3, 4]);
+            await models.UseAsync(small, false, false, null, progress, default);
+            Assert.IsFalse(models.IsInvalid(small));
+            Assert.AreEqual("small", new ModelLibrary(data, root.FullName).Selected.Id);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task ModifiedModelIsRecheckedBeforeTranscriptionAndCancellationPreservesSelection()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string data = Path.Combine(root.FullName, "data");
+            var models = new ModelLibrary(data, root.FullName);
+            var tiny = WithContent("tiny", [1, 2]);
+            string source = Path.Combine(root.FullName, "source.bin");
+            File.WriteAllBytes(source, [1, 2]);
+            await models.UseAsync(tiny, false, false, source, new Progress<long>(), default);
+            var small = WithContent("small", [1, 2]);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => models.UseAsync(small, false, false, source,
+                new Progress<long>(), new CancellationToken(true)));
+            Assert.IsNull(models.Find(small));
+            Assert.AreEqual("tiny", new ModelLibrary(data, root.FullName).Selected.Id);
+            string path = await models.VerifiedPathAsync(models.Selected, default);
+            var original = File.GetLastWriteTimeUtc(path);
+            File.WriteAllBytes(path, [1, 3]);
+            File.SetLastWriteTimeUtc(path, original.AddMinutes(1));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => models.VerifiedPathAsync(models.Selected, default));
+            Assert.IsTrue(models.IsInvalid(tiny));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task StreamingRejectsOversizeAndShortContentEvenWithMatchingDigest()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string target = Path.Combine(root.FullName, "model.bin");
+            byte[] bytes = [1, 2, 3];
+            string digest = Convert.ToHexString(SHA256.HashData(bytes));
+            foreach (var expected in new[] { 2L, 4L })
+            {
+                using var source = new MemoryStream(bytes);
+                await Assert.ThrowsExactlyAsync<InvalidDataException>(() => WhisperModel.InstallAsync(source, target,
+                    digest, new Progress<long>(), default, expected));
+                Assert.IsEmpty(root.GetFiles());
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    private static WhisperModel WithContent(string id, byte[] bytes) => WhisperModel.All.Single(model => model.Id == id) with
+    {
+        Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
+    };
+}

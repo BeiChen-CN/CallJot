@@ -51,7 +51,8 @@ internal sealed class LocalTranscriber
                 var end = Math.Min(length, last + 1 + SampleRate / 4);
                 var audio = samples.AsMemory(start, end - start);
                 var origin = TimeSpan.FromTicks((offset + start) * (TimeSpan.TicksPerSecond / SampleRate));
-                await foreach (var segment in factory.Processor.ProcessAsync(audio, cancellationToken))
+                var processor = await factory.GetProcessorAsync(cancellationToken);
+                await foreach (var segment in processor.ProcessAsync(audio, cancellationToken))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var text = segment.Text.AsSpan().Trim();
@@ -96,18 +97,18 @@ internal sealed class LocalTranscriber
     {
         private WhisperFactory? factory;
         private WhisperProcessor? processor;
-        internal WhisperProcessor Processor
+        internal async ValueTask<WhisperProcessor> GetProcessorAsync(CancellationToken token)
         {
-            get
-            {
-                if (processor != null) return processor;
-                // Prefer the native runtime extracted from the same verified plugin archive.
-                RuntimeOptions.LibraryPath ??= typeof(WhisperFactory).Assembly.Location;
-                factory = WhisperFactory.FromPath(WhisperModel.Find() ?? throw new FileNotFoundException("请在 AI 转写页下载本地模型。"));
-                var builder = factory.CreateBuilder().WithLanguageDetection();
-                if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
-                return processor = builder.Build();
-            }
+            if (processor != null) return processor;
+            var library = ModelLibrary.Local;
+            var path = await library.VerifiedPathAsync(library.Selected, token);
+            token.ThrowIfCancellationRequested();
+            // Prefer the native runtime extracted from the same verified plugin archive.
+            RuntimeOptions.LibraryPath ??= typeof(WhisperFactory).Assembly.Location;
+            factory = WhisperFactory.FromPath(path);
+            var builder = factory.CreateBuilder().WithLanguageDetection();
+            if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
+            return processor = builder.Build();
         }
         public async ValueTask DisposeAsync()
         {
