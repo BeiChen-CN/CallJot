@@ -6,7 +6,22 @@ namespace CallJot.Storage;
 
 internal record RecordingFile(string Path, TimeSpan? Length, long Bytes, string Status)
 {
-    public bool Playable => Length.HasValue;
+    public Guid RecordingId { get; init; } = Guid.NewGuid();
+    public Guid MediaId { get; init; } = Guid.NewGuid();
+    public DateTimeOffset Created { get; init; }
+    public long ModifiedTicks { get; init; }
+    public string? Contact { get; init; }
+    public string Source { get; init; } = "本地";
+    public bool? SplitChannels { get; init; }
+    public bool Missing { get; init; }
+    public string? OriginalPath { get; init; }
+    public string? Text { get; init; }
+    public string? Summary { get; init; }
+    public TimeSpan Resume { get; init; }
+    public TimeSpan[] Bookmarks { get; init; } = [];
+    internal LibraryDatabase? Database { get; init; }
+    internal string? StoredStatus { get; init; }
+    public bool Playable => !Missing && Length.HasValue && OriginalPath == null;
     public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
     public bool IsVideo => Format is "MP4" or "WMV";
     public string PlayGlyph => IsVideo ? "\uE714" : "\uE768";
@@ -22,8 +37,15 @@ internal record RecordingFile(string Path, TimeSpan? Length, long Bytes, string 
     };
 }
 
-internal sealed class RecordingStore
+internal sealed class RecordingStore(LibraryDatabase? library = null)
 {
+    internal LibraryDatabase? Library { get; private set; } = library;
+    internal string? LibraryWarning { get; private set; }
+    internal void Fallback(string warning)
+    {
+        LibraryWarning = warning;
+        Library = null;
+    }
     internal string Reserve(string directory, RecordingOptions options, string? contact, bool video, int attempt = 1)
     {
         Directory.CreateDirectory(directory);
@@ -60,12 +82,15 @@ internal sealed class RecordingStore
 
     internal RecordingFile[] List(string directory, IEnumerable<string> active)
     {
+        if (Library != null) return Library.Scan(directory, active);
         Directory.CreateDirectory(directory);
         var excluded = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
         return new DirectoryInfo(directory).EnumerateFiles().Where(f => !excluded.Contains(f.FullName) &&
-                f.Extension.ToLowerInvariant() is ".wav" or ".mp3" or ".m4a" or ".mp4" or ".wmv")
+                Supports(f.Extension))
             .OrderByDescending(f => f.LastWriteTimeUtc).Select(Read).ToArray();
     }
+
+    internal static bool Supports(string extension) => extension.ToLowerInvariant() is ".wav" or ".mp3" or ".m4a" or ".mp4" or ".wmv";
 
     internal static RecordingFile Read(FileInfo file)
     {
@@ -87,8 +112,12 @@ internal sealed class RecordingStore
                 duration = reader.TotalTime;
                 if (duration <= TimeSpan.Zero) throw new InvalidDataException();
             }
-            return new(path, duration, bytes, File.Exists(path + ".interrupted") ? "中断" : "已保存");
+            return new(path, duration, bytes, File.Exists(path + ".interrupted") ? "中断" : "已保存")
+                { Created = file.LastWriteTime, ModifiedTicks = file.LastWriteTimeUtc.Ticks };
         }
-        catch (Exception e) when (Unreadable(e)) { return new(path, null, bytes, "不可读取"); }
+        catch (Exception e) when (Unreadable(e))
+        {
+            return new(path, null, bytes, "不可读取") { Created = file.LastWriteTime, ModifiedTicks = file.LastWriteTimeUtc.Ticks };
+        }
     }
 }

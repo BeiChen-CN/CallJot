@@ -29,6 +29,9 @@
                         <Button Click="ShowFile" Style="{StaticResource QuietButton}" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
                             <FontIcon Glyph="&#xE8B7;" FontSize="16" />
                         </Button>
+                        <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
+                            <FontIcon Glyph="&#xE712;" FontSize="16" />
+                        </Button>
                     </StackPanel>
                 </Grid>
             </DataTemplate>
@@ -42,9 +45,14 @@
                             </Button>
                             <TextBlock Text="{Binding Duration}" FontFamily="Consolas" VerticalAlignment="Center" FontSize="18" />
                         </StackPanel>
-                        <Button Grid.Column="1" Click="ShowFile" Style="{StaticResource QuietButton}" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="16" />
-                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                            <Button Click="ShowFile" Style="{StaticResource QuietButton}" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="16" />
+                            </Button>
+                            <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
+                                <FontIcon Glyph="&#xE712;" FontSize="16" />
+                            </Button>
+                        </StackPanel>
                         <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Name}" ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="SemiBold" />
                         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="{Binding Size}" Style="{StaticResource Hint}" />
@@ -53,6 +61,16 @@
                         <Button Grid.Row="2" Grid.Column="1" Click="Transcribe" IsEnabled="{Binding Playable}" Content="AI 转文字" Padding="10,5" />
                     </Grid>
                 </Border>
+            </DataTemplate>
+            <DataTemplate x:Key="RecycledTemplate">
+                <StackPanel Spacing="3" Padding="0,6">
+                    <TextBlock Text="{Binding OriginalPath}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="{Binding Duration}" Style="{StaticResource Hint}" />
+                        <TextBlock Text="{Binding Size}" Style="{StaticResource Hint}" />
+                        <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" />
+                    </StackPanel>
+                </StackPanel>
             </DataTemplate>
             <Style x:Key="Recordings" TargetType="ListView">
                 <Setter Property="SelectionMode" Value="None" />
@@ -224,13 +242,13 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                             <Grid>
                                 <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制" AutomationProperties.Name="搜索录制文件名" TextChanged="FilterChanged" />
                                 <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
                             </Grid>
                             <ComboBox Grid.Column="1" x:Name="Filter" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制状态">
-                                <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String>
+                                <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String><x:String>文件缺失</x:String>
                             </ComboBox>
                             <ComboBox Grid.Column="2" x:Name="SortOrder" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制排序">
                                 <x:String>最新优先</x:String><x:String>最早优先</x:String><x:String>时长最长</x:String><x:String>文件最大</x:String>
@@ -238,6 +256,9 @@
                             <Button Grid.Column="3" Click="RefreshFiles" AutomationProperties.Name="刷新录制库" ToolTipService.ToolTip="刷新录制库"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="16" /></Button>
                             <Button Grid.Column="4" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="16" /></Button>
                             <Button Grid.Column="5" x:Name="SwitchView" Click="SwitchLibraryView"><FontIcon x:Name="ViewIcon" FontSize="16" /></Button>
+                            <Button Grid.Column="6" Click="ShowLibraryMenu" AutomationProperties.Name="资料库管理" ToolTipService.ToolTip="资料库管理">
+                                <FontIcon Glyph="&#xE712;" FontSize="16" />
+                            </Button>
                         </Grid>
                         <Grid Grid.Row="2">
                             <Border x:Name="ListPanel" Style="{StaticResource Card}" Padding="0">

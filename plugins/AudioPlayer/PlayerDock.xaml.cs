@@ -152,7 +152,7 @@ internal sealed partial class PlayerDock
         {
             var storage = await StorageFile.GetFileFromPathAsync(file.Path);
             if (token.IsCancellationRequested) return;
-            try { history = PlaybackHistory.Load(file.Path, duration); }
+            try { history = PlaybackHistory.Load(file, duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Notify?.Invoke("无法读取回听记录 · " + ex.Message);

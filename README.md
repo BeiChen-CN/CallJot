@@ -41,6 +41,15 @@
 
 ![录制确认预览](docs/images/recording.png)
 
+## 本地资料库（1.3 开发版）
+
+首次打开录制库会将当前目录的媒体及可匹配的旧版播放记录录入本机 SQLite。旧文件和 JSON 仍保留。每次通话有独立编号，同一通话重试产生的多份文件各有媒体编号。旧文件没有可靠分轨信息时不会猜测声道来源。
+
+- 在文件右侧的「更多文件操作」中重命名、移动、重新指定缺失文件或移至回收站。移动后的录制仍会显示在资料库中。系统外部移动的文件请重新关联，同名冲突时不会覆盖现有文件。
+- 「资料库管理」提供回收站、备份、恢复和迁移诊断。恢复会校验清单和媒体，在所选位置新建目录并合并记录。再次恢复已有项目会产生独立副本。只恢复可信来源的备份。
+- 备份含媒体、回收站内容、已入库的转写与摘要、播放进度、书签及可移植设置。缺失媒体仅保存索引。**备份 ZIP 未加密**，不含 API Key、麦克风标识、显示器标识、背景图片、本地模型和插件。新设备需重新授权。
+- 「迁移诊断与回退」可查看未匹配的旧记录，或切换至文件夹模式，退出托盘并重启后生效。文件夹模式只读取当前目录及旧版历史，保留数据库与回收站。切换前请备份。
+
 ## AI 与隐私
 
 - **本地转写**支持 Tiny、Base、Small、Medium、Large v3 Turbo、Large v3 六种多语言 Whisper 模型及各自的 Q5 量化版。在「AI 转写 → 下载模型 / 管理模型」选择 [Hugging Face 官方源](https://huggingface.co/ggerganov/whisper.cpp/tree/main)、第三方镜像或本地文件。下载或导入后会校验文件大小与 SHA-256，切换不会删除其他模型。旧版 Base 模型仍可使用。轻量设备可先尝试 Tiny Q5，较大的模型对内存和处理速度要求更高。
@@ -55,7 +64,9 @@
 | --- | --- |
 | 默认录制目录 | Windows「文档」下的 `CallJot\Recordings` |
 | 用户设置 | `%LOCALAPPDATA%\CallJot\settings.json` |
-| 播放历史和书签 | `%LOCALAPPDATA%\CallJot\Playback` |
+| 本地资料库 | `%LOCALAPPDATA%\CallJot\library.db`，含播放进度、书签、转写与摘要 |
+| 旧版播放记录 | `%LOCALAPPDATA%\CallJot\Playback` |
+| 回收站 | `%LOCALAPPDATA%\CallJot\Trash`，恢复自备份的项目保存在恢复目录的 `Trash` 中 |
 | 可选插件 | `%LOCALAPPDATA%\CallJot\Plugins` 下按版本隔离 |
 | 本地语音模型 | `%LOCALAPPDATA%\CallJot\Models`，选择记录为 `%LOCALAPPDATA%\CallJot\whisper-model.txt` |
 

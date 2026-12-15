@@ -1,0 +1,291 @@
+using System.Globalization;
+using CallJot.Playback;
+using CallJot.Settings;
+using Microsoft.Data.Sqlite;
+
+namespace CallJot.Storage;
+
+internal sealed partial class LibraryDatabase(string dataDirectory)
+{
+    internal string Root { get; } = Path.GetFullPath(dataDirectory);
+    internal object Gate { get; } = new();
+    internal string MigrationReport { get; private set; } = "尚未扫描";
+    private bool legacyChecked;
+    private string legacyReport = "";
+    private bool initialized;
+    private readonly HashSet<string> writing = new(StringComparer.OrdinalIgnoreCase);
+    private const string Schema = """
+        CREATE TABLE IF NOT EXISTS recordings(
+            id TEXT PRIMARY KEY, contact TEXT, source TEXT NOT NULL, split INTEGER,
+            created TEXT NOT NULL, transcript TEXT, summary TEXT);
+        CREATE TABLE IF NOT EXISTS media(
+            id TEXT PRIMARY KEY, recording_id TEXT NOT NULL REFERENCES recordings(id),
+            path TEXT NOT NULL COLLATE NOCASE, original_path TEXT,
+            bytes INTEGER NOT NULL, modified_ticks INTEGER NOT NULL, duration_ticks INTEGER,
+            status TEXT NOT NULL, resume_ticks INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0);
+        CREATE UNIQUE INDEX IF NOT EXISTS media_present ON media(path) WHERE missing=0;
+        CREATE INDEX IF NOT EXISTS media_recording ON media(recording_id);
+        CREATE TABLE IF NOT EXISTS bookmarks(
+            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL,
+            PRIMARY KEY(media_id,ticks));
+        CREATE TABLE IF NOT EXISTS segments(
+            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
+            start_ms INTEGER NOT NULL, end_ms INTEGER, PRIMARY KEY(media_id,ordinal));
+        CREATE TABLE IF NOT EXISTS legacy_imports(history_name TEXT PRIMARY KEY, outcome TEXT NOT NULL);
+        PRAGMA user_version=1;
+        """;
+
+    internal SqliteConnection Open()
+    {
+        Directory.CreateDirectory(Root);
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(Root, "library.db"), ForeignKeys = true, Pooling = false, DefaultTimeout = 5
+        }.ToString());
+        try
+        {
+            db.Open();
+            if (!initialized)
+            {
+                using var version = Sql(db, null, "PRAGMA user_version");
+                if ((long)version.ExecuteScalar()! > 1) throw new InvalidDataException("资料库版本较新，请升级声笺。");
+                using var transaction = db.BeginTransaction();
+                Execute(db, transaction, Schema);
+                transaction.Commit();
+                initialized = true;
+            }
+            return db;
+        }
+        catch { db.Dispose(); throw; }
+    }
+
+    private static SqliteCommand Sql(SqliteConnection db, SqliteTransaction? tx, string text, params object?[] values)
+    {
+        var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = text;
+        for (int i = 0; i < values.Length; i++) cmd.Parameters.AddWithValue("@p" + i, values[i] ?? DBNull.Value);
+        return cmd;
+    }
+
+    private static int Execute(SqliteConnection db, SqliteTransaction tx, string text, params object?[] values)
+    {
+        using var command = Sql(db, tx, text, values);
+        return command.ExecuteNonQuery();
+    }
+
+    internal void Import(RecordingFile file) => ImportMany(new[] { file });
+
+    internal void ImportMany(ICollection<RecordingFile> files)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            foreach (var file in files) Insert(db, tx, file);
+            tx.Commit();
+        }
+    }
+
+    private static void Insert(SqliteConnection db, SqliteTransaction tx, RecordingFile file)
+    {
+        string recording = file.RecordingId.ToString("N"), media = file.MediaId.ToString("N");
+        Execute(db, tx, """
+            INSERT INTO recordings(id,contact,source,split,created,transcript,summary) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)
+            ON CONFLICT(id) DO NOTHING
+            """, recording, file.Contact, file.Source, file.SplitChannels, file.Created.ToString("O"), file.Text, file.Summary);
+        Execute(db, tx, """
+            INSERT INTO media(id,recording_id,path,original_path,bytes,modified_ticks,duration_ticks,status,resume_ticks,missing)
+            VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)
+            """, media, recording, Path.GetFullPath(file.Path), file.OriginalPath, file.Bytes, file.ModifiedTicks,
+            file.Length?.Ticks, file.Status, file.Resume.Ticks, file.Missing);
+        Execute(db, tx, "INSERT INTO segments VALUES(@p0,0,0,@p1)", media, file.Length?.Ticks / TimeSpan.TicksPerMillisecond);
+        foreach (var bookmark in file.Bookmarks)
+            Execute(db, tx, "INSERT INTO bookmarks VALUES(@p0,@p1)", media, bookmark.Ticks);
+    }
+
+    internal RecordingFile[] Query(bool trash = false)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            return Rows(db, null, trash);
+        }
+    }
+
+    private RecordingFile[] Rows(SqliteConnection db, SqliteTransaction? tx, bool trash)
+    {
+        using var command = Sql(db, tx, """
+            SELECT m.id,r.id,m.path,m.duration_ticks,m.bytes,m.status,m.original_path,m.missing,m.modified_ticks,
+                   r.contact,r.source,r.split,r.created,r.transcript,r.summary,m.resume_ticks,
+                   (SELECT group_concat(ticks) FROM bookmarks WHERE media_id=m.id ORDER BY ticks)
+            FROM media m JOIN recordings r ON r.id=m.recording_id
+            WHERE (m.original_path IS NOT NULL)=@p0 ORDER BY m.modified_ticks DESC, m.path
+            """, trash);
+        using var reader = command.ExecuteReader();
+        var rows = new List<RecordingFile>();
+        string? Optional(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+        while (reader.Read())
+        {
+            bool missing = reader.GetBoolean(7);
+            rows.Add(new(reader.GetString(2), reader.IsDBNull(3) ? null : TimeSpan.FromTicks(reader.GetInt64(3)),
+                reader.GetInt64(4), missing ? "文件缺失" : reader.GetString(5))
+            {
+                Database = this, StoredStatus = reader.GetString(5), MediaId = Guid.Parse(reader.GetString(0)), RecordingId = Guid.Parse(reader.GetString(1)),
+                OriginalPath = Optional(6), Missing = missing, ModifiedTicks = reader.GetInt64(8),
+                Contact = Optional(9), Source = reader.GetString(10), SplitChannels = reader.IsDBNull(11) ? null : reader.GetBoolean(11),
+                Created = DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture), Text = Optional(13), Summary = Optional(14),
+                Resume = TimeSpan.FromTicks(reader.GetInt64(15)),
+                Bookmarks = Optional(16)?.Split(',').Select(s => TimeSpan.FromTicks(long.Parse(s, CultureInfo.InvariantCulture))).Order().ToArray() ?? []
+            });
+        }
+        return rows.ToArray();
+    }
+
+    internal void BeginCapture(string path) { lock (Gate) writing.Add(path); }
+
+    internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created, IReadOnlyList<TimeSpan>? marks)
+    {
+        lock (Gate)
+        {
+            writing.Remove(path);
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0) return;
+            var file = RecordingStore.Read(info);
+            var history = PlaybackHistory.Empty(file.Length ?? TimeSpan.Zero);
+            if (marks != null && file.Length is { } length)
+                foreach (var mark in marks) history.Add(mark < length ? mark : length - TimeSpan.FromTicks(1));
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
+            Insert(db, tx, file with { RecordingId = recordingId, Source = "微信", Contact = contact,
+                SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() });
+            tx.Commit();
+        }
+    }
+
+    internal RecordingFile[] Scan(string directory, IEnumerable<string> active)
+    {
+        lock (Gate)
+        {
+            Directory.CreateDirectory(directory);
+            var skip = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
+            skip.UnionWith(writing);
+            string legacy = Path.Combine(Root, "Playback");
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            var existing = Rows(db, tx, false);
+            var old = existing.Where(f => !f.Missing).ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+            bool changed = false;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int imported = 0;
+            foreach (var info in new DirectoryInfo(directory).EnumerateFiles())
+            {
+                if (!RecordingStore.Supports(info.Extension) || skip.Contains(info.FullName)) continue;
+                seen.Add(info.FullName);
+                if (old.TryGetValue(info.FullName, out var current))
+                {
+                    if (current.Bytes == info.Length && current.ModifiedTicks == info.LastWriteTimeUtc.Ticks && current.Length.HasValue) continue;
+                    if (current.Bytes == info.Length && current.ModifiedTicks == info.LastWriteTimeUtc.Ticks)
+                    {
+                        var retry = RecordingStore.Read(info);
+                        if (retry.Length.HasValue)
+                        {
+                            changed = true;
+                            Execute(db, tx, "UPDATE media SET duration_ticks=@p1,status=@p2 WHERE id=@p0",
+                                current.MediaId.ToString("N"), retry.Length.Value.Ticks, retry.Status);
+                            Execute(db, tx, "UPDATE segments SET end_ms=@p1 WHERE media_id=@p0 AND ordinal=0",
+                                current.MediaId.ToString("N"), retry.Length.Value.Ticks / TimeSpan.TicksPerMillisecond);
+                        }
+                        continue;
+                    }
+                    Execute(db, tx, "UPDATE media SET missing=1 WHERE id=@p0", current.MediaId.ToString("N"));
+                }
+                changed = true;
+                if (Execute(db, tx, """
+                    UPDATE media SET missing=0 WHERE id=(SELECT id FROM media WHERE missing=1 AND original_path IS NULL
+                        AND path=@p0 AND bytes=@p1 AND modified_ticks=@p2 LIMIT 1)
+                    """, info.FullName, info.Length, info.LastWriteTimeUtc.Ticks) != 0) continue;
+                var file = RecordingStore.Read(info);
+                var history = PlaybackHistory.ReadLegacy(file.Path, file.Length ?? TimeSpan.MaxValue, legacy, out var match, out bool corrupt);
+                if (match != null) Execute(db, tx, "INSERT OR REPLACE INTO legacy_imports VALUES(@p0,@p1)",
+                    Path.GetFileName(match), corrupt ? "损坏" : "已迁移");
+                Insert(db, tx, file with { Resume = history.Resume, Bookmarks = history.Bookmarks.ToArray() });
+                imported++;
+            }
+            foreach (var file in old.Values)
+            {
+                if (seen.Contains(file.Path) || skip.Contains(file.Path) || File.Exists(file.Path)) continue;
+                changed = true;
+                Execute(db, tx, "UPDATE media SET missing=1 WHERE id=@p0", file.MediaId.ToString("N"));
+            }
+            var result = changed ? Rows(db, tx, false) : existing;
+            if (skip.Count > 0) result = Array.FindAll(result, f => !skip.Contains(f.Path));
+            var notes = new List<string>();
+            if ((!legacyChecked || imported > 0) && Directory.Exists(legacy))
+            {
+                using var cmd = Sql(db, tx, "SELECT history_name,outcome FROM legacy_imports");
+                using var reader = cmd.ExecuteReader();
+                var mapped = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                while (reader.Read()) mapped[reader.GetString(0)] = reader.GetString(1);
+                foreach (var path in Directory.EnumerateFiles(legacy, "*.json"))
+                {
+                    var name = Path.GetFileName(path);
+                    var state = mapped.GetValueOrDefault(name, "未匹配");
+                    if (state != "已迁移") notes.Add($"{name} · {state}");
+                }
+            }
+            tx.Commit();
+            if (!legacyChecked || imported > 0) legacyReport = string.Join('\n', notes);
+            legacyChecked = true;
+            MigrationReport = $"资料库 {result.Length} 项 · 本次导入 {imported} · 缺失 {result.Count(f => f.Missing)} · 书签 {result.Sum(f => f.Bookmarks.Length)}\n旧版媒体和播放记录保留原位，完整备份请使用“备份”。\n" + legacyReport;
+            return result;
+        }
+    }
+
+    internal (TimeSpan Resume, TimeSpan[] Bookmarks) LoadHistory(Guid id)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            using var cmd = Sql(db, null, "SELECT resume_ticks FROM media WHERE id=@p0", id.ToString("N"));
+            var ticks = (long?)cmd.ExecuteScalar() ?? throw new IOException("找不到对应的录制记录");
+            using var marks = Sql(db, null, "SELECT ticks FROM bookmarks WHERE media_id=@p0 ORDER BY ticks", id.ToString("N"));
+            using var reader = marks.ExecuteReader();
+            var values = new List<TimeSpan>();
+            while (reader.Read()) values.Add(TimeSpan.FromTicks(reader.GetInt64(0)));
+            return (TimeSpan.FromTicks(ticks), values.ToArray());
+        }
+    }
+
+    internal void SaveHistory(Guid id, TimeSpan resume, IReadOnlyList<TimeSpan> bookmarks)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            string key = id.ToString("N");
+            if (Execute(db, tx, "UPDATE media SET resume_ticks=@p1 WHERE id=@p0", key, resume.Ticks) == 0)
+                throw new IOException("文件记录已移除");
+            Execute(db, tx, "DELETE FROM bookmarks WHERE media_id=@p0", key);
+            foreach (var mark in bookmarks) Execute(db, tx, "INSERT INTO bookmarks VALUES(@p0,@p1)", key, mark.Ticks);
+            tx.Commit();
+        }
+    }
+
+    internal void SaveText(Guid recordingId, string transcript, string? summary)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                using var db = Open();
+                using var tx = db.BeginTransaction();
+                if (Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=COALESCE(@p2,summary) WHERE id=@p0",
+                    recordingId.ToString("N"), transcript, summary) != 1) throw new IOException("原记录已移除，请另存转写结果。");
+                tx.Commit();
+            }
+        }
+        catch (SqliteException ex) { throw new IOException("写入资料库失败，请另存转写结果。", ex); }
+    }
+}

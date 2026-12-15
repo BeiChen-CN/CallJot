@@ -109,7 +109,7 @@ internal sealed class AIPlugin : IAiPlugin
                 details = $"音频留在本机。将发送完整转写和「{selected.ActivePreset}」模板。";
                 try
                 {
-                    bookmarks = PlaybackHistory.Load(file.Path, file.Length!.Value).Bookmarks;
+                    bookmarks = PlaybackHistory.Load(file, file.Length!.Value).Bookmarks;
                     if (bookmarks.Count > 0) details += $"将附上 {bookmarks.Count} 个重点标记的时间，标出最接近的转写片段。";
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -163,6 +163,8 @@ internal sealed class AIPlugin : IAiPlugin
         stage++;
         token.ThrowIfCancellationRequested();
         workspace.ShowResult(file, text);
+        if (text.Length > 0 && file.Database != null)
+            await Task.Run(() => file.Database.SaveText(file.RecordingId, text, null));
         if (text.Length > 0 && selected.Mode == ModelMode.Chat)
         {
             workspace.Status($"{selected.Model} · 正在整理文字…");
@@ -172,6 +174,7 @@ internal sealed class AIPlugin : IAiPlugin
                 var summary = await new ModelClient(selected).SummarizeAsync(text, token, prompt, updates, bookmarks);
                 token.ThrowIfCancellationRequested();
                 workspace.ShowResult(file, $"{selected.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}");
+                await Task.Run(() => file.Database?.SaveText(file.RecordingId, text, summary));
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {

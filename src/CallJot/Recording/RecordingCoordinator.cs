@@ -22,6 +22,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal IRecordingSession? Session;
         internal List<TimeSpan>? Marks;
         internal int Attempt;
+        internal readonly Guid RecordingId = Guid.NewGuid();
+        internal DateTimeOffset Created;
+        internal string? Contact;
+        internal LibraryDatabase? Database;
     }
 
     private readonly SemaphoreSlim gate = new(1);
@@ -181,6 +185,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                 throw new InvalidOperationException("通话窗口不可用，请恢复窗口后重试");
             string path = store.Reserve(settings.OutputDirectory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
             entry.Attempt++;
+            entry.Created = DateTimeOffset.Now;
+            entry.Contact = contact ?? details?.Contact;
+            entry.Database = store.Library;
+            entry.Database?.BeginCapture(path);
             entry.Status = entry.Status with { Path = path };
             IRecordingSession Audio() => sessionFactory?.Invoke() ?? new CallAudioSession(options.SplitChannels);
             var session = entry.Session = video
@@ -218,6 +226,20 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += " · " + e.Message; }
         }
         result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录制中断";
+        if (entry.Database != null && entry.Status.Path is { } finalized)
+        {
+            try
+            {
+                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, settings.Recording.SplitChannels, entry.Created, entry.Marks);
+                entry.Marks = null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidDataException)
+            {
+                store.Fallback("资料库写入失败，已使用文件夹模式 · " + e.Message);
+                result = store.LibraryWarning;
+            }
+            finally { entry.Database = null; }
+        }
         if (entry.Marks is { Count: > 0 } marks)
         {
             entry.Marks = null;

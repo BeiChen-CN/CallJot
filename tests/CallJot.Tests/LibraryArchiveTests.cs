@@ -1,0 +1,242 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CallJot.Settings;
+using CallJot.Storage;
+using Microsoft.Data.Sqlite;
+using NAudio.Wave;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public class LibraryArchiveTests
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
+    private string Archive => Path.Combine(root.FullName, "library.zip");
+    private string Destination => Path.Combine(root.FullName, "restored");
+    private LibraryDatabase Database(string name) => new(Path.Combine(root.FullName, name));
+
+    [TestCleanup]
+    public void Cleanup() => root.Delete(true);
+
+    private RecordingFile Audio(string directory, byte marker)
+    {
+        string path = Path.Combine(root.CreateSubdirectory(directory).FullName, "同名.wav");
+        using (var writer = new WaveFileWriter(path, new WaveFormat(8000, 16, 1)))
+        {
+            var samples = new byte[160000];
+            samples[^1] = marker;
+            writer.Write(samples, 0, samples.Length);
+        }
+        return RecordingStore.Read(new FileInfo(path)) with
+        {
+            Contact = "合成样本", Source = "微信", SplitChannels = true,
+            Created = new DateTimeOffset(2025, 2, 1, 16, 30, 0, TimeSpan.FromHours(8)),
+            Text = "测试文字", Summary = "测试摘要", Resume = TimeSpan.FromTicks(1234567),
+            Bookmarks = [TimeSpan.Zero, TimeSpan.FromTicks(4567890)]
+        };
+    }
+
+    [TestMethod]
+    public void EmptyLibraryCreatesFreshFolderAndRemovesCredentialsFromModelUrl()
+    {
+        var source = Database("source");
+        source.Backup(Archive, new AppSettings
+        {
+            Ai = new() { Url = "https://example.invalid/?key=private", EncryptedKey = "private" }
+        });
+        var target = Database("target");
+        var settings = target.Restore(Archive, Destination);
+        Assert.AreEqual(Destination, Path.GetDirectoryName(settings.OutputDirectory));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(settings.OutputDirectory));
+        Assert.AreEqual("", settings.Ai.Url);
+        Assert.IsNull(settings.Ai.EncryptedKey);
+        Assert.IsEmpty(target.Query());
+    }
+
+    [TestMethod]
+    public void CleanAccountRestoresPortablePreferencesMediaHistoryAndTrashAcrossDirectories()
+    {
+        var active = Audio("old-a", 1);
+        var other = Audio("old-b", 2) with { Status = "中断" };
+        var trashed = Audio("old-trash", 3) with { RecordingId = active.RecordingId, OriginalPath = active.Path };
+        var missing = Audio("old-missing", 4) with { Missing = true };
+        File.Delete(missing.Path);
+        var source = Database("source");
+        source.ImportMany([active, other, trashed, missing]);
+        var settings = new AppSettings
+        {
+            AutoRecordEnabled = false, OutputDirectory = Path.GetDirectoryName(active.Path)!, MicrophoneDeviceId = "old-device",
+            Ai = new() { Mode = ModelMode.Chat, Url = "https://example.invalid/v1", Model = "test", EncryptedKey = "secret-key" },
+            Recording = new() { SplitChannels = true, SampleRate = 44100 },
+            Appearance = new() { Mode = ThemeMode.Dark, BackgroundPath = Path.Combine(root.FullName, "private-image.png") },
+            Island = new() { Monitor = "old-monitor", Scale = 110 }
+        };
+        source.Backup(Archive, settings);
+        using (var zip = ZipFile.OpenRead(Archive))
+        using (var stream = new StreamReader(zip.GetEntry("manifest.json")!.Open()))
+        {
+            string json = stream.ReadToEnd();
+            foreach (var value in new[] { "secret-key", "old-device", "private-image", "old-monitor", "old-a" })
+                Assert.IsFalse(json.Contains(value, StringComparison.Ordinal));
+        }
+        var target = Database("clean");
+        var restored = target.Restore(Archive, Destination);
+        Assert.AreEqual(Destination, Path.GetDirectoryName(restored.OutputDirectory));
+        Assert.IsFalse(restored.AutoRecordEnabled);
+        Assert.AreEqual(settings.Recording, restored.Recording);
+        Assert.AreEqual(settings.Ai with { EncryptedKey = null }, restored.Ai);
+        Assert.AreEqual(settings.Appearance with { BackgroundPath = null }, restored.Appearance);
+        Assert.AreEqual(settings.Island with { Monitor = null }, restored.Island);
+        Assert.IsNull(restored.MicrophoneDeviceId);
+        var files = Database("clean").Scan(restored.OutputDirectory, []).ToDictionary(f => f.MediaId);
+        Assert.HasCount(3, files);
+        foreach (var original in new[] { active, other })
+        {
+            var copy = files[original.MediaId];
+            Assert.AreEqual(restored.OutputDirectory, Path.GetDirectoryName(copy.Path));
+            CollectionAssert.AreEqual(File.ReadAllBytes(original.Path), File.ReadAllBytes(copy.Path));
+            Assert.AreEqual(original.RecordingId, copy.RecordingId);
+            Assert.AreEqual(original.Contact, copy.Contact);
+            Assert.AreEqual(original.Source, copy.Source);
+            Assert.AreEqual(original.Created.Offset, copy.Created.Offset);
+            Assert.AreEqual(original.Created, copy.Created);
+            Assert.AreEqual(original.SplitChannels, copy.SplitChannels);
+            Assert.AreEqual(original.Status, copy.Status);
+            Assert.AreEqual(original.Length, copy.Length);
+            Assert.AreEqual(original.Text, copy.Text);
+            Assert.AreEqual(original.Summary, copy.Summary);
+            Assert.AreEqual(original.Resume, copy.Resume);
+            CollectionAssert.AreEqual(original.Bookmarks, copy.Bookmarks);
+        }
+        Assert.IsTrue(File.Exists(files[other.MediaId].Path + ".interrupted"));
+        var absent = files[missing.MediaId];
+        Assert.IsTrue(absent.Missing);
+        Assert.IsFalse(File.Exists(absent.Path));
+        Assert.AreEqual(missing.Status, absent.StoredStatus);
+        CollectionAssert.AreEqual(missing.Bookmarks, absent.Bookmarks);
+        var recycled = target.Query(true).Single();
+        Assert.AreEqual(active.RecordingId, recycled.RecordingId);
+        Assert.AreEqual(trashed.MediaId, recycled.MediaId);
+        Assert.AreEqual(Path.Combine(restored.OutputDirectory, active.Name), recycled.OriginalPath);
+        CollectionAssert.AreEqual(File.ReadAllBytes(trashed.Path), File.ReadAllBytes(recycled.Path));
+    }
+
+    [TestMethod]
+    public void RestoreIntoSourceKeepsOriginalsAndRemapsTheWholeCallTogether()
+    {
+        var first = Audio("first", 1);
+        var second = Audio("second", 2) with { RecordingId = first.RecordingId, OriginalPath = first.Path };
+        var db = Database("existing");
+        db.ImportMany([first, second]);
+        db.Backup(Archive, new());
+        db.SaveText(first.RecordingId, "后续编辑", null);
+        var restored = db.Restore(Archive, Path.GetDirectoryName(first.Path)!);
+        var originals = db.Query();
+        var original = originals.Single(f => f.MediaId == first.MediaId);
+        Assert.AreEqual(first.Path, original.Path);
+        Assert.AreEqual("后续编辑", original.Text);
+        var copy = originals.Single(f => f.MediaId != first.MediaId);
+        Assert.AreEqual(restored.OutputDirectory, Path.GetDirectoryName(copy.Path));
+        Assert.AreNotEqual(first.RecordingId, copy.RecordingId);
+        Assert.AreEqual(first.Text, copy.Text);
+        CollectionAssert.AreEqual(File.ReadAllBytes(first.Path), File.ReadAllBytes(copy.Path));
+        var trashCopy = db.Query(true).Single(f => f.MediaId != second.MediaId);
+        Assert.AreEqual(copy.RecordingId, trashCopy.RecordingId);
+        Assert.AreEqual(copy.Path, trashCopy.OriginalPath);
+        CollectionAssert.AreEqual(second.Bookmarks, trashCopy.Bookmarks);
+    }
+
+    [TestMethod]
+    [DataRow("media")]
+    [DataRow("manifest")]
+    [DataRow("path")]
+    [DataRow("extra")]
+    [DataRow("duplicate")]
+    public void CorruptionOrUntrustedNamesLeaveNoActivatedRecordsOrFiles(string damage)
+    {
+        var source = Database("source");
+        source.ImportMany([Audio("a", 1), Audio("b", 2)]);
+        source.Backup(Archive, new());
+        using (var zip = ZipFile.Open(Archive, ZipArchiveMode.Update))
+        {
+            var last = zip.Entries.Last(e => e.FullName.StartsWith("media/", StringComparison.Ordinal));
+            if (damage == "media")
+            {
+                using var file = last.Open();
+                file.Seek(-1, SeekOrigin.End);
+                file.WriteByte(99);
+            }
+            else if (damage is "extra" or "duplicate")
+                zip.CreateEntry(damage == "extra" ? "../escape.wav" : last.FullName, CompressionLevel.NoCompression);
+            else
+            {
+                JsonNode manifest;
+                using (var file = zip.GetEntry("manifest.json")!.Open()) manifest = JsonNode.Parse(file)!;
+                var call = manifest["Calls"]![0]!;
+                if (damage == "path") call["Media"]![0]!["Name"] = "..\\escape.wav";
+                else call["Text"] = "修改后的文字";
+                byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
+                ReplaceEntry(zip, "manifest.json", bytes);
+                if (damage == "path")
+                    ReplaceEntry(zip, "manifest.sha256", Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes))));
+            }
+        }
+        var existing = Audio("existing", 3);
+        var target = Database("target");
+        target.Import(existing);
+        Directory.CreateDirectory(Destination);
+        Assert.Throws<InvalidDataException>(() => target.Restore(Archive, Destination));
+        Assert.AreEqual(existing.MediaId, target.Query().Single().MediaId);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
+        Assert.IsFalse(File.Exists(Path.Combine(root.FullName, "escape.wav")));
+    }
+
+    private static void ReplaceEntry(ZipArchive zip, string name, byte[] bytes)
+    {
+        zip.GetEntry(name)!.Delete();
+        using var output = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+        output.Write(bytes);
+    }
+
+    [TestMethod]
+    public void DatabaseFailureRollsBackExtractedMediaAndEarlierRows()
+    {
+        var source = Database("source");
+        var first = Audio("a", 1);
+        source.ImportMany([first, Audio("b", 2) with { RecordingId = first.RecordingId, OriginalPath = first.Path }]);
+        source.Backup(Archive, new());
+        var target = Database("target");
+        using (var connection = target.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                CREATE TRIGGER reject_trash BEFORE INSERT ON media WHEN NEW.original_path IS NOT NULL
+                BEGIN SELECT RAISE(ABORT, 'rejected'); END;
+                """;
+            command.ExecuteNonQuery();
+        }
+        Assert.Throws<SqliteException>(() => target.Restore(Archive, Destination));
+        Assert.IsEmpty(target.Query());
+        Assert.IsEmpty(target.Query(true));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
+    }
+
+    [TestMethod]
+    public void BackupFailureLeavesNoPartialFileAndCannotReplaceAnotherBackup()
+    {
+        var source = Database("source");
+        var file = Audio("a", 1);
+        source.Import(file);
+        using (File.Open(file.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Throws<IOException>(() => source.Backup(Archive, new()));
+        Assert.IsFalse(File.Exists(Archive));
+        Assert.IsEmpty(root.GetFiles("*.tmp"));
+        source.Backup(Archive, new());
+        byte[] expected = File.ReadAllBytes(Archive);
+        Assert.Throws<IOException>(() => source.Backup(Archive, new()));
+        CollectionAssert.AreEqual(expected, File.ReadAllBytes(Archive));
+    }
+}

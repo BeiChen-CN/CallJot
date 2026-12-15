@@ -47,7 +47,8 @@ public partial class App : Application
         var migration = UserPaths.Migrate();
         var settings = AppSettings.Load(AppSettings.DefaultPath, out var warning);
         Appearance.Apply(settings.Appearance);
-        var store = new RecordingStore();
+        bool legacy = File.Exists(Path.Combine(UserPaths.Data, "legacy-mode"));
+        var store = new RecordingStore(legacy ? null : new LibraryDatabase(UserPaths.Data));
         coordinator = new(null, store, settings);
         window = new(coordinator, store, detector);
         tray = new(window.ToggleTrayPanel, window.OpenFromTray, window.SetAutomatic, ExitRecorder);

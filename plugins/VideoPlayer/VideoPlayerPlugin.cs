@@ -177,7 +177,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         Find<TextBlock>("Metadata").Text = $"{recording.Format}{size}  ·  {recording.Size}";
         if (session.CanSeek && review.Duration > TimeSpan.Zero)
         {
-            try { history = PlaybackHistory.Load(recording.Path, review.Duration); }
+            try { history = PlaybackHistory.Load(recording, review.Duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 ShowNotice("无法读取视频书签 · " + ex.Message);

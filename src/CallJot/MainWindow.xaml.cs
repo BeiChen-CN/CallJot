@@ -23,6 +23,14 @@ public sealed partial class MainWindow : Window
     }
     private readonly RecordingCoordinator coordinator;
     private readonly RecordingStore store;
+    private LibraryDatabase? Database => store.Library;
+    private static void SetLegacyMode(bool enabled)
+    {
+        Directory.CreateDirectory(UserPaths.Data);
+        string marker = Path.Combine(UserPaths.Data, "legacy-mode");
+        if (enabled) File.WriteAllText(marker, "");
+        else File.Delete(marker);
+    }
     private RecorderSnapshot current;
     private readonly Dictionary<CallIdentity, CallView> views = [];
     private readonly RecordingIsland island = new();
@@ -221,6 +229,13 @@ public sealed partial class MainWindow : Window
                 snapshot.Sessions.Where(s => s.State is RecordingState.Recording or RecordingState.Stopping or RecordingState.Starting).Select(s => s.Path).OfType<string>()));
             if (version != listVersion || exiting) return;
             SetRecordings(files, false);
+        }
+        catch (Exception ex) when (store.Library != null && ex is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            if (version != listVersion || exiting) return;
+            store.Fallback("迁移未完成，已回退到文件夹模式 · " + ex.Message);
+            ShowError(store.LibraryWarning!);
+            ReloadList();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -424,8 +439,8 @@ public sealed partial class MainWindow : Window
             _ => matches
         };
         FileCount.Text = directoryFailed ? "—" : $"{matches.Length:N0} 条";
-        TotalTime.Text = directoryFailed ? "—" : RecordingFile.FormatDuration(TimeSpan.FromTicks(matches.Sum(f => f.Length?.Ticks ?? 0)));
-        TotalSize.Text = directoryFailed ? "—" : RecordingFile.FormatSize(matches.Sum(f => f.Bytes));
+        TotalTime.Text = directoryFailed ? "—" : RecordingFile.FormatDuration(TimeSpan.FromTicks(matches.Sum(f => f.Playable ? f.Length!.Value.Ticks : 0)));
+        TotalSize.Text = directoryFailed ? "—" : RecordingFile.FormatSize(matches.Sum(f => f.Missing ? 0 : f.Bytes));
         Empty.Visibility = matches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = directoryFailed ? "无法打开录制目录" : recordings.Length == 0 ? "暂无录制" : "没有符合条件的录制";
     }
@@ -437,12 +452,13 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(Footer, message);
     }
 
-    private async Task Configure(AppSettings settings)
+    private async Task<bool> Configure(AppSettings settings)
     {
         try
         {
             await Task.Run(() => coordinator.ConfigureAsync(settings));
             settings.Save(AppSettings.DefaultPath);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -451,6 +467,7 @@ public sealed partial class MainWindow : Window
             SettingsReminder.IsOn = Automatic.IsOn = current.Settings.AutoRecordEnabled;
             Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == current.Settings.MicrophoneDeviceId);
             updating = false;
+            return false;
         }
     }
     private void RefreshStartup()
@@ -590,7 +607,7 @@ public sealed partial class MainWindow : Window
         exiting = true;
         activePlayer?.Shutdown();
         foreach (var cancellation in installationTokens.Values.ToArray()) cancellation.Cancel();
-        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask));
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

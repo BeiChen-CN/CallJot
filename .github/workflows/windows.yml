@@ -38,6 +38,9 @@ jobs:
           ./packaging/Build-Installer.ps1 -SharedRuntime
           ./packaging/Build-Installer.ps1
           ./packaging/Test-Packages.ps1
+      - name: Verify fresh install, upgrade and uninstall
+        shell: pwsh
+        run: ./packaging/Test-Installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: windows-packages

@@ -1,0 +1,295 @@
+using System.Runtime.InteropServices;
+using CallJot.Settings;
+using CallJot.Shell;
+using CallJot.Storage;
+using Microsoft.Data.Sqlite;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+
+namespace CallJot;
+
+public sealed partial class MainWindow
+{
+    private Task libraryWork = Task.CompletedTask;
+
+    private void FileMenuChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
+        ((Button)sender).IsEnabled = Database != null;
+
+    private void ShowFileMenu(object sender, RoutedEventArgs args)
+    {
+        var button = (Button)sender;
+        if (button.DataContext is not RecordingFile file || Database is not { } db) return;
+        var menu = new MenuFlyout();
+        if (file.Missing)
+            AddAction(menu, "重新指定文件…", "\uE71B", async () =>
+            {
+                var path = await PickFile(Path.GetExtension(file.Path));
+                if (path != null && await ConfirmLibrary("重新指定文件？", $"原路径\n{file.Path}\n\n新路径\n{path}\n\n请确认是同一份录制。书签和播放进度将关联到新路径。", "关联"))
+                    await ChangeFile(() => db.Relink(file, path), "已重新关联录制");
+            });
+        else
+        {
+            AddAction(menu, "重命名…", "\uE8AC", async () =>
+            {
+                if (await EditFileName(file.Path, false) is { } name)
+                    await ChangeFile(() => db.Rename(file, name), "已重命名 · " + name);
+            });
+            AddAction(menu, "移动到…", "\uE8DE", async () =>
+            {
+                if (await PickFolder("移到此文件夹") is { } folder)
+                    await ChangeFile(() => db.Move(file, folder), "已移到 · " + folder);
+            });
+            menu.Items.Add(new MenuFlyoutSeparator());
+            AddAction(menu, "移至回收站…", "\uE74D", async () =>
+            {
+                if (await ConfirmLibrary("移至回收站？", $"{file.Path}\n\n可从录制库的“资料库管理”中还原。", "移至回收站"))
+                    await ChangeFile(() => db.Recycle(file), "已移至回收站 · " + file.Name);
+            });
+        }
+        menu.ShowAt(button);
+    }
+
+    private void ShowLibraryMenu(object sender, RoutedEventArgs args)
+    {
+        var menu = new MenuFlyout();
+        var db = Database;
+        AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        AddAction(menu, "备份资料库…", "\uE74E", db == null ? null : () => BackupLibrary(db));
+        AddAction(menu, "从备份恢复…", "\uE777", db == null ? null : () => RestoreLibrary(db));
+        AddAction(menu, "迁移诊断与回退", "\uE9D9", MigrationDiagnostics);
+        menu.ShowAt((Button)sender);
+    }
+
+    private static bool LibraryError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException
+        or ArgumentException or InvalidOperationException or NotSupportedException or SqliteException or COMException;
+
+    private void AddAction(MenuFlyout menu, string text, string glyph, Func<Task>? action)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = action != null };
+        menu.Items.Add(item);
+        if (action == null) return;
+        item.Click += async (_, _) =>
+        {
+            if (exiting || !Nav.IsEnabled) return;
+            Nav.IsEnabled = false;
+            try { await action(); }
+            catch (Exception error) when (LibraryError(error))
+            {
+                if (!exiting) ShowError("资料库操作失败 · " + error.Message);
+            }
+            finally { if (!exiting) Nav.IsEnabled = true; }
+        };
+    }
+
+    // Exit waits for writes, never for a user to dismiss a picker or dialog.
+    private async Task WriteLibrary(Func<Task> write)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        libraryWork = done.Task;
+        try { await write(); }
+        finally { done.SetResult(); }
+    }
+
+    private async Task ChangeFile(Action change, string message)
+    {
+        if (exiting) return;
+        DetachPlayer();
+        await WriteLibrary(() => Task.Run(change));
+        if (exiting) return;
+        ReloadList();
+        ShowError(message);
+    }
+
+    private async Task<string?> PickFolder(string action)
+    {
+        var picker = new FolderPicker { CommitButtonText = action };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFolderAsync())?.Path;
+    }
+
+    private async Task<string?> PickFile(string extension)
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add(extension);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
+    private static TextBlock LibraryText(string text) => new()
+    {
+        Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+    };
+
+    private async Task<bool> ConfirmLibrary(string title, string message, string accept) =>
+        !exiting && await ShowDialogAsync(new ContentDialog
+        {
+            Title = title, Content = new ScrollViewer { Content = LibraryText(message) },
+            PrimaryButtonText = accept, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+        }) == ContentDialogResult.Primary && !exiting;
+
+    private async Task<string?> EditFileName(string path, bool restore)
+    {
+        bool conflict = restore && await Task.Run(() => Path.Exists(path) || Path.Exists(path + ".interrupted"));
+        if (exiting) return null;
+        string extension = Path.GetExtension(path);
+        string original = Path.GetFileName(path);
+        var field = new TextBox { Header = $"文件名（保留 {extension} 扩展名）", Text = original, MinWidth = 320 };
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(LibraryText(path));
+        if (conflict) body.Children.Add(LibraryText("原位置已有同名文件，请输入新名称。现有文件将保留。"));
+        body.Children.Add(field);
+        var dialog = new ContentDialog
+        {
+            Title = restore ? "还原到原文件夹" : "重命名", Content = new ScrollViewer { Content = body },
+            PrimaryButtonText = restore ? "还原" : "重命名", CloseButtonText = "取消",
+            IsPrimaryButtonEnabled = restore && !conflict
+        };
+        field.TextChanged += (_, _) =>
+        {
+            var name = field.Text.Trim();
+            dialog.IsPrimaryButtonEnabled = name.Length > extension.Length && name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+                && (restore || name != original) && (!conflict || !name.Equals(original, StringComparison.OrdinalIgnoreCase));
+        };
+        dialog.Opened += (_, _) => { field.Focus(FocusState.Programmatic); field.Select(0, original.Length - extension.Length); };
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary ? field.Text.Trim() : null;
+    }
+
+    private async Task OpenRecycleBin(LibraryDatabase db)
+    {
+        string? error = null;
+        while (!exiting)
+        {
+            var files = await Task.Run(() => db.Query(trash: true));
+            if (exiting) return;
+            var body = new StackPanel { Spacing = 12, MinWidth = 340 };
+            if (error != null) body.Children.Add(new ScrollViewer { MaxHeight = 80, Content = LibraryText(error) });
+            if (files.Length == 0) body.Children.Add(LibraryText("回收站为空"));
+            var list = new ListView
+            {
+                ItemsSource = files, SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260,
+                ItemTemplate = (DataTemplate)Root.Resources["RecycledTemplate"]
+            };
+            AutomationProperties.SetName(list, "回收站文件和原路径");
+            var empty = new Button { Content = "清空回收站…", IsEnabled = files.Length > 0 };
+            body.Children.Add(list);
+            body.Children.Add(empty);
+            var dialog = new ContentDialog
+            {
+                Title = $"回收站 · {files.Length:N0} 条", Content = body, CloseButtonText = "关闭",
+                PrimaryButtonText = "还原…", SecondaryButtonText = "永久删除…",
+                IsPrimaryButtonEnabled = false, IsSecondaryButtonEnabled = false
+            };
+            list.SelectionChanged += (_, _) =>
+            {
+                dialog.IsPrimaryButtonEnabled = list.SelectedItem is RecordingFile { Missing: false };
+                dialog.IsSecondaryButtonEnabled = list.SelectedItem != null;
+            };
+            bool clear = false;
+            empty.Click += (_, _) => { clear = true; dialog.Hide(); };
+            var result = await ShowDialogAsync(dialog);
+            if (exiting || (!clear && result == ContentDialogResult.None)) return;
+            error = null;
+            try
+            {
+                if (clear)
+                {
+                    if (await ConfirmLibrary("清空回收站？", $"将永久删除全部 {files.Length:N0} 份录制及其书签，无法撤销。", "永久删除全部"))
+                        await WriteLibrary(() => Task.Run(() => { foreach (var file in files) db.Purge(file); }));
+                }
+                else if (list.SelectedItem is RecordingFile selected)
+                {
+                    if (result == ContentDialogResult.Primary)
+                    {
+                        if (await EditFileName(selected.OriginalPath!, true) is { } name)
+                            await ChangeFile(() => db.RestoreFile(selected, name), "已还原 · " + name);
+                    }
+                    else if (await ConfirmLibrary("永久删除此录制？", $"{selected.OriginalPath}\n\n录制和书签将永久删除，无法撤销。", "永久删除"))
+                        await WriteLibrary(() => Task.Run(() => db.Purge(selected)));
+                }
+            }
+            catch (Exception ex) when (LibraryError(ex)) { error = "操作未完成，请重试 · " + ex.Message; }
+        }
+    }
+
+    private bool CanArchive()
+    {
+        if (exiting) return false;
+        if (!captureBusy) return true;
+        ShowError("请在录制结束后再备份或恢复资料库");
+        return false;
+    }
+
+    private async Task BackupLibrary(LibraryDatabase db)
+    {
+        if (!CanArchive() || await PickFolder("在此处创建备份") is not { } folder) return;
+        string path = Path.Combine(folder, $"CallJot-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
+        if (!await ConfirmLibrary("备份资料库？", $"{path}\n\n包含录制、回收站、书签、文字和设置。缺失文件只备份索引。备份未加密，不含 API Key，请妥善保管。", "创建备份") || !CanArchive()) return;
+        DetachPlayer();
+        var settings = current.Settings;
+        ShowError("正在备份资料库…");
+        await WriteLibrary(() => Task.Run(() => db.Backup(path, settings)));
+        if (!exiting) ShowError("备份已保存 · " + path);
+    }
+
+    private async Task RestoreLibrary(LibraryDatabase db)
+    {
+        if (!CanArchive() || await PickFile(".zip") is not { } path) return;
+        if (exiting || await PickFolder("在此处恢复到新文件夹") is not { } folder) return;
+        string message = $"请只恢复可信的备份。\n{path}\n\n" +
+            $"将校验文件并在以下目录新建子文件夹，合并到当前资料库。重复恢复会产生副本。\n{folder}\n\n" +
+            "将关闭播放器和 AI 工作区，应用备份设置并切换保存目录。保留本机已有密钥和对应服务。新设备需重新授权。";
+        if (!await ConfirmLibrary("从备份恢复？", message, "恢复并应用设置") || !CanArchive()) return;
+        DetachPlayer();
+        ShowError("正在校验并恢复资料库…");
+        await WriteLibrary(async () =>
+        {
+            var settings = await Task.Run(() => db.Restore(path, folder));
+            if (exiting) return;
+            var local = current.Settings.Ai;
+            if (local.EncryptedKey != null)
+                settings = settings with { Ai = settings.Ai with { Mode = local.Mode, Url = local.Url, Model = local.Model, EncryptedKey = local.EncryptedKey } };
+            if (!await Configure(settings))
+            {
+                if (!exiting)
+                {
+                    ReloadList();
+                    ShowError($"录制已合并到资料库，请勿重复恢复。{Footer.Text}");
+                }
+                return;
+            }
+            if (exiting) return;
+            if (ai != null)
+            {
+                await ai.ShutdownAsync();
+                if (exiting) return;
+                AiHost.Children.Clear();
+                ai = null;
+            }
+            Appearance.Apply(settings.Appearance);
+            island.Configure(settings.Island);
+            updating = true;
+            Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == settings.MicrophoneDeviceId);
+            updating = false;
+            ReloadList();
+            ShowError("资料库已恢复 · " + settings.OutputDirectory);
+        });
+    }
+
+    private async Task MigrationDiagnostics()
+    {
+        var db = Database;
+        var (legacy, report) = await Task.Run(() => (File.Exists(Path.Combine(UserPaths.Data, "legacy-mode")), db?.MigrationReport));
+        if (exiting) return;
+        string status = report ?? "当前使用旧目录模式，资料库备份与恢复不可用。";
+        if (store.LibraryWarning is { } warning) status = warning + "\n\n" + status;
+        string next = legacy ? "旧目录模式" : "本地资料库";
+        string change = legacy ? "启用资料库" : "回退旧模式";
+        if (!await ConfirmLibrary("迁移诊断与回退", $"{status}\n\n下次启动将使用{next}。旧模式仅读取当前目录，保留资料库和回收站。切换后需从托盘退出并重新启动。", change)) return;
+        await WriteLibrary(() => Task.Run(() => SetLegacyMode(!legacy)));
+        if (!exiting) ShowError($"已选择{(legacy ? "本地资料库" : "旧目录模式")}，请从托盘退出并重新启动");
+    }
+}
