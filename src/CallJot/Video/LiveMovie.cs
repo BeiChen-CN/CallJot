@@ -7,7 +7,8 @@ using Windows.Storage;
 namespace CallJot.Video;
 
 // Consume the mixed WAV as it is written. Both streams use the same 48 kHz sample count as their clock.
-internal sealed class LiveMovie(WindowFrames frames, int width, int height, int fps, Action<Exception> fail)
+internal sealed class LiveMovie(WindowFrames frames, int width, int height, int fps, Action<Exception> fail,
+    long startFrame = 0, long limit = long.MaxValue)
 {
     private const int Rate = 48000, Block = 4, Packet = Rate / 50;
     private readonly SemaphoreSlim audioGate = new(1), videoGate = new(1);
@@ -16,6 +17,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
     private volatile bool ended, aborted;
 
     internal void EndAudio() => ended = true;
+    internal long WrittenFrames => audioPosition;
 
     internal static MediaEncodingProfile Profile(string path, int width, int height, int fps)
     {
@@ -54,7 +56,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
                 long length = header.ReadUInt32();
                 pcm.Seek(length + (length & 1), SeekOrigin.Current);
             }
-            start = pcm.Position += 4;
+            start = pcm.Position += 4 + startFrame * Block;
         }
         var video = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)width, (uint)height);
         video.FrameRate.Numerator = (uint)fps;
@@ -77,7 +79,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
             var writing = result.TranscodeAsync();
             ready.TrySetResult();
             await writing;
-            if (!ended || audioPosition == 0 || videoIndex == 0 || stream.Size == 0)
+            if ((!ended && audioPosition < limit) || audioPosition == 0 || videoIndex == 0 || stream.Size == 0)
                 throw new IOException("视频编码意外中断");
         }
         finally
@@ -124,8 +126,8 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
         while (!aborted)
         {
             bool done = ended;
-            long count = (pcm.Length - start) / Block;
-            if (done || count >= minimum) return count;
+            long count = Math.Min(limit, (pcm.Length - start) / Block);
+            if (done || count >= minimum || count >= limit) return count;
             await Task.Delay(5);
         }
         return 0;

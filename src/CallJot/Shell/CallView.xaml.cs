@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -9,6 +8,8 @@ namespace CallJot.Shell;
 
 public sealed partial class CallView : UserControl
 {
+    private bool recording;
+
     public CallView()
     {
         InitializeComponent();
@@ -46,24 +47,43 @@ public sealed partial class CallView : UserControl
         RecordingState.AwaitingConfirmation => "等待确认",
         RecordingState.Starting => "正在启动录制",
         RecordingState.Recording => s.Video ? "正在录制视频" : "正在录音",
+        RecordingState.Pausing => "正在暂停",
+        RecordingState.Paused => "已暂停",
+        RecordingState.Resuming => "正在继续",
         RecordingState.Stopping => "正在保存",
         RecordingState.Failed => "录制中断",
         RecordingState.Suppressed => "未录制",
         _ => "保存成功"
     };
 
-    internal void Bind(RecordingStatus? s, bool multiple, RecordingCoordinator coordinator, string idle)
+    internal static bool ShowPause(RecordingState? state) => state is RecordingState.Recording or RecordingState.Pausing
+        or RecordingState.Paused or RecordingState.Resuming;
+
+    internal static bool CanTogglePause(RecordingStatus? s) => s is { Active: true, State: RecordingState.Recording }
+        or { Active: true, State: RecordingState.Paused, CanResume: true };
+
+    internal static string PauseLabel(RecordingState? state) => state is RecordingState.Paused or RecordingState.Resuming
+        ? "继续录制" : "暂停录制";
+
+    internal static string? ResumeHint(RecordingStatus? s) => s is { State: RecordingState.Paused, CanResume: false }
+        ? "请恢复原通话窗口后继续" : null;
+
+    internal static string TimeText(RecordingStatus? s) => s != null && (ShowPause(s.State) || s.State == RecordingState.Stopping)
+        ? Storage.RecordingFile.FormatDuration(s.Elapsed) : "00:00:00";
+
+    internal void Bind(RecordingStatus? s, bool multiple, MainWindow owner, string idle)
     {
         Summary.Text = s == null ? idle : Label(s);
-        if (s?.State == RecordingState.Recording) Motion.Reveal(Summary, offset: 6);
+        recording = s?.State == RecordingState.Recording;
+        if (recording) Motion.Reveal(Summary, offset: 6);
         Error.Visibility = Visibility.Collapsed;
         Detail.Visibility = Visibility.Collapsed;
         if (s == null) return;
         Signal.Fill = DesktopWindow.Brush(s.State is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");
-        if (multiple || s.Stale)
+        var hint = ResumeHint(s) ?? (s.Stale ? "通话状态暂不可读" : null);
+        if (multiple || hint != null)
         {
-            Detail.Text = string.Join(" · ", new[] { multiple ? $"微信进程 {s.Id.RootProcessId}" : null,
-                s.Stale ? "通话状态暂不可读" : null }.OfType<string>());
+            Detail.Text = multiple ? $"微信进程 {s.Id.RootProcessId}" + (hint == null ? "" : $" · {hint}") : hint!;
             Detail.Visibility = Visibility.Visible;
         }
         if (s.Error != null)
@@ -72,20 +92,35 @@ public sealed partial class CallView : UserControl
             Error.Text = s.Error;
             Error.Visibility = Visibility.Visible;
         }
-        var retry = s.State is RecordingState.Suppressed or RecordingState.Failed;
-        if (retry) ActionButton.Content = s.State == RecordingState.Failed ? "重试" : "开始录制";
-        if (!s.Active || (!retry && s.State != RecordingState.Recording)) return;
+        Tick(s);
+        if (!s.Active) return;
+        if (ShowPause(s.State))
+        {
+            PauseButton.Content = PauseLabel(s.State);
+            PauseButton.IsEnabled = CanTogglePause(s);
+            PauseButton.Visibility = Visibility.Visible;
+            PauseButton.Click += (_, _) => owner.TogglePause(s);
+            ActionButton.IsEnabled = s.State is RecordingState.Recording or RecordingState.Paused;
+        }
+        else if (s.State is RecordingState.Suppressed or RecordingState.Failed)
+            ActionButton.Content = s.State == RecordingState.Failed ? "重试" : "开始录制";
+        else return;
         ActionButton.Visibility = Visibility.Visible;
         ActionButton.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-        ActionButton.Click += async (_, _) => await Task.Run(() => retry ? coordinator.RetryAsync(s.Id) : coordinator.StopAsync(s.Id, s.Started));
-        Tick(s);
+        ActionButton.Click += (_, _) => owner.ControlCall(s);
     }
 
     internal string Tick(RecordingStatus s)
     {
-        if (s.Started != 0 && s.State is RecordingState.Recording or RecordingState.Stopping)
-            Timer.Text = Stopwatch.GetElapsedTime(s.Started).ToString(@"hh\:mm\:ss");
-        return Timer.Text;
+        var elapsed = TimeText(s);
+        if (Timer.Text != elapsed) Timer.Text = elapsed;
+        return elapsed;
     }
-    internal void Levels(float voice, float mic) { Voice.Value = voice; Mic.Value = mic; }
+
+    internal void Levels(float voice, float mic)
+    {
+        if (!recording) return;
+        Voice.Value = voice;
+        Mic.Value = mic;
+    }
 }

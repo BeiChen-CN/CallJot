@@ -14,6 +14,9 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private Task? writing, stopping;
     private string? wav;
     private Exception? failure;
+    private volatile bool ending;
+    internal Func<string>? NextSegment { get; set; }
+    internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromMinutes(2);
 
     public event Action<Exception>? Failed;
     public event Action<float, float>? Levels;
@@ -44,9 +47,8 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
                 audio.Levels += (remote, local) => Levels?.Invoke(remote, local);
                 audio.Failed += Fail;
                 await audio.StartAsync(rootProcessId, microphoneDeviceId, wav, cancellationToken);
-                movie = new LiveMovie(frames, width, height, fps, Fail);
                 var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                writing = movie.EncodeAsync(wav, outputPath, profile, ready, cancellationToken);
+                writing = WriteSegmentsAsync(outputPath, profile, ready, cancellationToken);
                 await Task.WhenAny(ready.Task, writing);
                 if (writing.IsCompleted) await writing;
                 if (frames.Closed) throw new IOException("微信通话窗口已关闭");
@@ -60,6 +62,27 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
                 throw;
             }
         }, cancellationToken);
+
+    private async Task WriteSegmentsAsync(string path, Windows.Media.MediaProperties.MediaEncodingProfile profile,
+        TaskCompletionSource ready, CancellationToken token)
+    {
+        long offset = 0;
+        long limit = NextSegment == null ? long.MaxValue : (long)(CheckpointInterval.TotalSeconds * 48000);
+        while (true)
+        {
+            var current = new LiveMovie(frames, width, height, fps, Fail, offset, limit);
+            lock (gate)
+            {
+                movie = current;
+                if (ending) current.EndAudio();
+            }
+            await current.EncodeAsync(wav!, path, profile, ready, token);
+            if (current.WrittenFrames < limit || NextSegment == null) break;
+            offset += current.WrittenFrames;
+            if (ending && new FileInfo(wav!).Length < offset * 4 + 3840) break;
+            path = NextSegment();
+        }
+    }
 
     private async Task ObserveEncoderAsync(Task task)
     {
@@ -81,12 +104,17 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
 
     private async Task FinishAsync()
     {
+        try { frames.StopAcquisition(); } catch (Exception ex) { Fail(ex); }
         if (audio != null)
         {
             try { await audio.StopAsync(); } catch (Exception ex) { Fail(ex); }
             try { await audio.DisposeAsync(); } catch (Exception ex) { Fail(ex); }
         }
-        movie?.EndAudio();
+        lock (gate)
+        {
+            ending = true;
+            movie?.EndAudio();
+        }
         if (writing != null)
         {
             try { await writing; } catch (Exception ex) { Fail(ex); }

@@ -121,7 +121,7 @@ public sealed partial class MainWindow
         await hostWork;
     }
 
-    private bool HostBusy() => captureBusy || trialStopping || !libraryWork.IsCompleted || !bulkWork.IsCompleted ||
+    private bool HostBusy() => captureBusy || trialStopping || recoveryWindow?.Busy == true || !libraryWork.IsCompleted || !bulkWork.IsCompleted ||
         current.Sessions.Any(s => s.State == Recording.RecordingState.AwaitingConfirmation) ||
         installationTasks.Values.Any(task => !task.IsCompleted);
 

@@ -31,8 +31,7 @@ internal static class DiskGuard
     // Hold back room to finalize the encoder, including any outstanding conversion of PCM.
     internal static long Reserve(RecordingOptions profile, bool video, TimeSpan elapsed)
     {
-        long extra = !video && (profile.Audio != AudioFormat.Wav || profile.SampleRate != 48000)
-            ? (long)(elapsed.TotalSeconds * (BytesPerSecond(profile, false) - 192000)) : 0;
+        long extra = (long)(elapsed.TotalSeconds * BytesPerSecond(profile, video));
         return 64 * MiB + BytesPerSecond(profile, video) * 10 + extra;
     }
     internal static bool Low(RecordingOptions profile, bool video, TimeSpan elapsed, long free) =>

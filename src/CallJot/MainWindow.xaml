@@ -402,6 +402,26 @@
                             <TextBlock Text="录制与存储" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xE765;" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="全局快捷键" />
+                                        <TextBlock x:Name="ShortcutStatus" Style="{StaticResource Hint}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Content="配置快捷键" Click="EditShortcuts" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xE777;" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="录制恢复" />
+                                        <TextBlock x:Name="RecoveryStatus" Style="{StaticResource Hint}" Text="检查中断的录制段" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Content="检查录制" Click="ShowRecovery" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE72E;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
                                         <TextBlock Text="完全离线模式" />
@@ -493,7 +513,12 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
-                    <TextBlock Grid.Row="2" x:Name="Footer" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" />
+                    <StackPanel Grid.Row="2" Spacing="6">
+                        <InfoBar x:Name="RecoveryNotice" IsOpen="False" IsClosable="True" Severity="Warning">
+                            <InfoBar.ActionButton><Button Click="ShowRecovery" Content="查看恢复项" /></InfoBar.ActionButton>
+                        </InfoBar>
+                        <TextBlock x:Name="Footer" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" />
+                    </StackPanel>
                 </Grid>
             </Grid>
         </NavigationView>

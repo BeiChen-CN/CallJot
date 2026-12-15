@@ -60,7 +60,7 @@ internal sealed class RecordingStore(LibraryDatabase? library = null)
         if (Library != null) return Library.Scan(directory, active);
         Directory.CreateDirectory(directory);
         var excluded = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
-        return new DirectoryInfo(directory).EnumerateFiles().Where(f => !excluded.Contains(f.FullName) &&
+        return new DirectoryInfo(directory).EnumerateFiles().Where(f => f.Length > 0 && !excluded.Contains(f.FullName) &&
                 Supports(f.Extension))
             .OrderByDescending(f => f.LastWriteTimeUtc).Select(Read).ToArray();
     }

@@ -1,4 +1,5 @@
 using CallJot.Recording;
+using CallJot.Settings;
 using CallJot.Video;
 using NAudio.Wave;
 using Windows.Media.MediaProperties;
@@ -40,14 +41,9 @@ public class VideoDesktopTests
         public ValueTask DisposeAsync() { cancel.Dispose(); return ValueTask.CompletedTask; }
     }
 
-    [TestMethod]
-    [DataRow("mp4", 15)]
-    [DataRow("wmv", 24)]
-    public async Task WindowAndToneProduceDecodableMovie(string format, int fps)
+    internal static async Task CaptureAsync(string path, int fps)
     {
-        var dir = Directory.CreateTempSubdirectory();
         var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string path = Path.Combine(dir.FullName, "test." + format);
         File.Create(path).Dispose();
         var thread = new Thread(() =>
         {
@@ -72,9 +68,65 @@ public class VideoDesktopTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+        await result.Task.WaitAsync(TimeSpan.FromSeconds(25));
+        Assert.IsTrue(thread.Join(3000));
+    }
+
+    [TestMethod]
+    public async Task ContinuousVideoCreatesPlayableCheckpointsAndPreservesAudioAfterPause()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        string path = Path.Combine(folder.FullName, "movie.mp4");
+        File.Create(path).Dispose();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            using var form = new Form { Text = "CallJot · 录屏分段测试", BackColor = Color.RoyalBlue };
+            form.Shown += async (_, _) =>
+            {
+                try
+                {
+                    var options = new RecordingOptions { Height = 360, FrameRate = 15 };
+                    var hwnd = form.Handle;
+                    await using var capture = new SegmentedSession(() => new VideoSession(hwnd, Environment.ProcessId, 640, 360, 15, new Tone())
+                    { CheckpointInterval = TimeSpan.FromSeconds(1) }, options, true);
+                    await capture.StartAsync(Environment.ProcessId, null, path, default);
+                    await Task.Delay(1600);
+                    await capture.PauseAsync();
+                    if (capture.Durations.Count < 2) throw new InvalidDataException("没有生成中间分段");
+                    await Task.Delay(250);
+                    await capture.ResumeAsync();
+                    await Task.Delay(750);
+                    await capture.StopAsync();
+                    completion.SetResult();
+                }
+                catch (Exception ex) { completion.TrySetException(ex); }
+                finally { form.Close(); }
+            };
+            Application.Run(form);
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
         try
         {
-            await result.Task.WaitAsync(TimeSpan.FromSeconds(25));
+            await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var length = await MovieTools.ValidateAsync(path);
+            Assert.IsGreaterThan(1.5, length.TotalSeconds);
+            Assert.IsEmpty(CallJot.Recovery.RecoveryService.Scan(folder.FullName));
+        }
+        finally { if (thread.Join(2000)) folder.Delete(true); }
+    }
+
+    [TestMethod]
+    [DataRow("mp4", 15)]
+    [DataRow("wmv", 24)]
+    public async Task WindowAndToneProduceDecodableMovie(string format, int fps)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        string path = Path.Combine(dir.FullName, "test." + format);
+        try
+        {
+            await CaptureAsync(path, fps);
             var profile = await MediaEncodingProfile.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(path));
             Assert.IsNotNull(profile.Video);
             Assert.IsNotNull(profile.Audio);
@@ -87,6 +139,43 @@ public class VideoDesktopTests
             audio.ReadExactly(data);
             Assert.IsTrue(data.Any(b => b != 0));
         }
-        finally { if (thread.Join(1000)) dir.Delete(true); }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
+    [DataRow((int)VideoFormat.Mp4, 15)]
+    [DataRow((int)VideoFormat.Wmv, 24)]
+    public async Task JoinedMovieKeepsBothCapturedSegmentsAndExcludesPause(int format, int fps)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var options = new RecordingOptions { Video = (VideoFormat)format, Height = 360, FrameRate = fps };
+            string PathFor(string stem) => Path.Combine(dir.FullName, stem + options.Extension(true));
+            var first = PathFor("first");
+            var second = PathFor("second");
+            var output = PathFor("joined");
+            await CaptureAsync(first, fps);
+            var firstDuration = await MovieTools.ValidateAsync(first);
+            await CaptureAsync(second, fps);
+            var secondDuration = await MovieTools.ValidateAsync(second);
+            File.Create(output).Dispose();
+            await MovieTools.JoinAsync(new[] { first, second }, output, options, default);
+            var duration = await MovieTools.ValidateAsync(output);
+            Assert.AreEqual((firstDuration + secondDuration).TotalSeconds, duration.TotalSeconds, .25);
+            var profile = await MediaEncodingProfile.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(output));
+            Assert.AreEqual(640u, profile.Video.Width);
+            Assert.AreEqual(360u, profile.Video.Height);
+            Assert.AreEqual((double)fps, (double)profile.Video.FrameRate.Numerator / profile.Video.FrameRate.Denominator, .1);
+            using var audio = new MediaFoundationReader(output);
+            var data = new byte[16384];
+            foreach (var at in new[] { firstDuration / 2, firstDuration + secondDuration / 2 })
+            {
+                audio.CurrentTime = at;
+                audio.ReadExactly(data);
+                Assert.IsTrue(data.Any(b => b != 0));
+            }
+        }
+        finally { dir.Delete(true); }
     }
 }

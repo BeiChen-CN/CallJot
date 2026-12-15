@@ -49,9 +49,10 @@ internal sealed class RecordingIsland : IDisposable
     private double visibility, initialVisibility;
     private bool hiding;
     private bool reversing;
-    private readonly Forms.Timer preview = new() { Interval = 6000 };
+    private readonly Forms.Timer preview = new() { Interval = 1000 };
+    private int previewSeconds, previewRemaining;
     private readonly Forms.Timer feedback = new() { Interval = 1400 };
-    private bool canControl;
+    private bool canControl, paused, canResume;
     private string? notice;
     private float voice, mic;
     private float shownVoice, shownMic, feedbackProgress;
@@ -69,13 +70,20 @@ internal sealed class RecordingIsland : IDisposable
     internal event Action<IslandSettings>? Moved;
     internal event Action? ShowPanel;
     internal event Action? StopRequested;
+    internal event Action? PauseRequested;
     internal event Action? MarkRequested;
 
     internal RecordingIsland()
     {
         window = new IslandWindow(this);
         timer.Tick += (_, _) => Render();
-        preview.Tick += (_, _) => EndPreview();
+        preview.Tick += (_, _) =>
+        {
+            if (!designing && !pressed.HasValue && --previewRemaining <= 0) { EndPreview(); return; }
+            if (paused) return;
+            previewSeconds++;
+            DrawPreview(false);
+        };
         feedback.Tick += (_, _) => { feedback.Stop(); notice = null; Render(); };
     }
 
@@ -116,16 +124,19 @@ internal sealed class RecordingIsland : IDisposable
     private void ShowPreview()
     {
         preview.Stop();
-        showingPreview = false;
-        Update("预览", "00:00:00");
         showingPreview = true;
-        if (!designing) preview.Start();
-        Render();
+        previewSeconds = 0;
+        previewRemaining = 6;
+        DrawPreview(false);
+        preview.Start();
     }
+
+    private void DrawPreview(bool paused) => SetContent(paused ? "预览暂停" : "预览",
+        Storage.RecordingFile.FormatDuration(TimeSpan.FromSeconds(previewSeconds)), false, paused, true);
 
     internal void Levels(float remote, float local)
     {
-        if (!canControl || hiding) return;
+        if (!canControl || paused || hiding) return;
         if (voice == remote && mic == local) return;
         voice = remote;
         mic = local;
@@ -141,7 +152,7 @@ internal sealed class RecordingIsland : IDisposable
         Render();
     }
 
-    internal void Update(string? status, string elapsed, bool active = false)
+    internal void Update(string? status, string elapsed, bool active = false, bool paused = false, bool canResume = true)
     {
         if (status == null)
         {
@@ -170,14 +181,28 @@ internal sealed class RecordingIsland : IDisposable
             expanded = false;
             started = null;
         }
-        if (!hiding && this.status == status && this.elapsed == elapsed && canControl == active) return;
-        if (!active || hiding || !canControl)
+        SetContent(status, elapsed, active, paused, canResume);
+    }
+
+    private void SetContent(string status, string elapsed, bool active, bool paused, bool canResume)
+    {
+        bool controlsChanged = this.paused != paused || this.canResume != canResume || canControl != active;
+        if (!hiding && this.status == status && this.elapsed == elapsed && !controlsChanged) return;
+        if (controlsChanged || hiding)
         {
+            // A press that began under a different action must not invoke its replacement.
+            if (!dragging && pressed.HasValue)
+            {
+                pressed = null;
+                if (GetCapture() == window.Handle) ReleaseCapture();
+            }
             voice = mic = shownVoice = shownMic = 0;
             notice = null;
             feedback.Stop();
         }
         canControl = active;
+        this.paused = paused;
+        this.canResume = canResume;
         bool show = this.status == null;
         this.status = status;
         this.elapsed = elapsed;
@@ -250,11 +275,8 @@ internal sealed class RecordingIsland : IDisposable
         pressed = null;
         dragging = false;
         ReleaseCapture();
-        if (moved)
-        {
-            if (preview.Enabled) { preview.Stop(); preview.Start(); }
-            Moved?.Invoke(options);
-        }
+        if (showingPreview) previewRemaining = 6;
+        if (moved) Moved?.Invoke(options);
         else if (surface != null && surface.Contains(Point.Add(client, (Size)surface.Origin))) Click(client);
     }
 
@@ -266,8 +288,8 @@ internal sealed class RecordingIsland : IDisposable
             var action = surface.ActionAt(point);
             if (action != IslandAction.None)
             {
-                if (started.HasValue) return;
-                if (Appearance.Animations && (canControl || showingPreview || action == IslandAction.Panel))
+                if (started.HasValue || !CanInvoke(action)) return;
+                if (Appearance.Animations)
                 {
                     ripple = action;
                     ripplePoint = surface.LogicalPoint(point);
@@ -278,20 +300,28 @@ internal sealed class RecordingIsland : IDisposable
                 else if (showingPreview)
                 {
                     if (action == IslandAction.Stop) { if (designing) Toggle(); else EndPreview(); }
+                    else if (action == IslandAction.Pause) DrawPreview(!paused);
                     else Feedback("标记预览");
                 }
-                else if (canControl)
-                {
-                    if (action == IslandAction.Stop) StopRequested?.Invoke();
-                    else MarkRequested?.Invoke();
-                }
+                else if (action == IslandAction.Stop) StopRequested?.Invoke();
+                else if (action == IslandAction.Pause) PauseRequested?.Invoke();
+                else MarkRequested?.Invoke();
                 return;
             }
         }
         Toggle();
     }
 
-    private enum IslandAction { None, Panel, Bookmark, Stop }
+    private enum IslandAction { None, Panel, Bookmark, Pause, Stop }
+
+    private bool CanInvoke(IslandAction action) => action switch
+    {
+        IslandAction.Panel => true,
+        IslandAction.Bookmark => (canControl || showingPreview) && !paused,
+        IslandAction.Pause => (canControl || showingPreview) && (!paused || canResume),
+        IslandAction.Stop => canControl || showingPreview,
+        _ => false
+    };
 
     private void Toggle()
     {
@@ -497,9 +527,10 @@ internal sealed class RecordingIsland : IDisposable
         private float Width, Height;
         // Keep the top fixed while the lower edge follows the expansion spring.
         private float CenterY => 8 + Height / 2;
-        private static readonly RectangleF PanelArea = new(-152, 4, 94, 36);
-        private static readonly RectangleF MarkArea = new(-47, 4, 94, 36);
-        private static readonly RectangleF StopArea = new(58, 4, 94, 36);
+        private static readonly RectangleF PanelArea = new(-152, 4, 72, 36);
+        private static readonly RectangleF MarkArea = new(-72, 4, 64, 36);
+        private static readonly RectangleF PauseArea = new(0, 4, 64, 36);
+        private static readonly RectangleF StopArea = new(72, 4, 80, 36);
 
         internal PointF LogicalPoint(Point point) => new((point.X - size.Width / 2f) / scale, point.Y / scale - CenterY);
         internal IslandAction ActionAt(Point client)
@@ -508,6 +539,7 @@ internal sealed class RecordingIsland : IDisposable
             float x = point.X, y = point.Y;
             if (PanelArea.Contains(x, y)) return IslandAction.Panel;
             if (MarkArea.Contains(x, y)) return IslandAction.Bookmark;
+            if (PauseArea.Contains(x, y)) return IslandAction.Pause;
             if (StopArea.Contains(x, y)) return IslandAction.Stop;
             return IslandAction.None;
         }
@@ -645,12 +677,24 @@ internal sealed class RecordingIsland : IDisposable
                 GraphicsUnit.Pixel, attributes);
         }
 
+        private void Indicator(Graphics g, RecordingIsland model, float x, float y)
+        {
+            if (model.paused)
+            {
+                g.FillRectangle(Ink, x - 5, y - 5, 3, 10);
+                g.FillRectangle(Ink, x + 2, y - 5, 3, 10);
+                return;
+            }
+            if (model.canControl) g.FillEllipse(halo, x - 7, y - 7, 14, 14);
+            g.FillEllipse(model.canControl ? signal : remote, x - 4, y - 4, 8, 8);
+        }
+
         private void Paint(Graphics g, bool open, float tap, RecordingIsland model)
         {
             g.ScaleTransform(tap, tap);
             if (!open && Style == IslandStyle.Compact)
             {
-                g.FillEllipse(model.canControl ? signal : remote, -54, -4, 8, 8);
+                Indicator(g, model, -50, 0);
                 g.DrawString(model.notice ?? model.elapsed, small, Ink, PointF.Empty, align);
                 float h = 4 + 13 * MathF.Sqrt(Math.Clamp(Math.Max(model.shownVoice, model.shownMic), 0, 1));
                 g.FillRoundedRectangle(remote, new RectangleF(48, -h / 2, 4, h), new SizeF(2, 2));
@@ -658,8 +702,7 @@ internal sealed class RecordingIsland : IDisposable
             }
             float y = open ? -24 : 0;
             float dot = open ? -146 : -80;
-            if (model.canControl) g.FillEllipse(halo, dot - 7, y - 7, 14, 14);
-            g.FillEllipse(model.canControl ? signal : remote, dot - 4, y - 4, 8, 8);
+            Indicator(g, model, dot, y);
             float rise = (1 - model.feedbackProgress) * (1 - model.feedbackProgress) * 8;
             g.DrawString(model.notice ?? model.status, label, model.notice == null ? secondary : remote, new PointF(open ? -105 : -45, y + rise), align);
             g.DrawString(model.elapsed, open ? large : small, Ink, new PointF(open ? 3 : 19, y), align);
@@ -675,19 +718,23 @@ internal sealed class RecordingIsland : IDisposable
             }
             Meter(g, "微信", remote, model.shownVoice, -33);
             Meter(g, "麦克风", local, model.shownMic, -15);
-            bool active = model.canControl || model.showingPreview;
             float lift = (1 - (float)model.opacity) * 12;
             g.TranslateTransform(0, lift);
-            Button(g, PanelArea, model.hovered == IslandAction.Panel ? hover : control, "快捷面板", Ink, model, IslandAction.Panel);
-            g.TranslateTransform(0, lift * .5f);
-            Button(g, MarkArea, model.hovered == IslandAction.Bookmark && active ? hover : control, "加书签", active ? Ink : Brushes.Gray, model, IslandAction.Bookmark);
-            g.TranslateTransform(0, lift * .5f);
-            Button(g, StopArea, !active ? control : model.hovered == IslandAction.Stop ? hotStop : stop,
-                model.showingPreview ? model.designing ? "收起" : "结束预览" : "停止并保存", active ? Brushes.White : Brushes.Gray, model, IslandAction.Stop);
+            Button(g, PanelArea, "快捷面板", model, IslandAction.Panel);
+            g.TranslateTransform(0, lift / 3);
+            Button(g, MarkArea, "加书签", model, IslandAction.Bookmark);
+            g.TranslateTransform(0, lift / 3);
+            Button(g, PauseArea, model.paused ? "继续录制" : "暂停录制", model, IslandAction.Pause);
+            g.TranslateTransform(0, lift / 3);
+            Button(g, StopArea, model.showingPreview ? model.designing ? "收起" : "结束预览" : "停止并保存", model, IslandAction.Stop);
         }
 
-        private void Button(Graphics g, RectangleF rect, Brush background, string text, Brush foreground, RecordingIsland model, IslandAction action)
+        private void Button(Graphics g, RectangleF rect, string text, RecordingIsland model, IslandAction action)
         {
+            bool enabled = model.CanInvoke(action), hot = enabled && model.hovered == action;
+            bool danger = enabled && action == IslandAction.Stop;
+            var background = danger ? (hot ? hotStop : stop) : (hot ? hover : control);
+            var foreground = !enabled ? Brushes.Gray : danger ? Brushes.White : Ink;
             g.FillRoundedRectangle(background, rect, new SizeF(14, 14));
             // Motion Prompt #1-104 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#085
             if (model.ripple == action)

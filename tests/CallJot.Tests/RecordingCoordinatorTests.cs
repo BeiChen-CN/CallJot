@@ -67,10 +67,66 @@ public class RecordingCoordinatorTests
         await c.ObserveAsync([Connected(id) with { Details = details }]);
         Assert.IsEmpty(folder.GetFiles());
         await c.AnswerAsync(id, c.Snapshot.Sessions.Single().Request, true, true, "小王");
-        Assert.EndsWith("_小王.mp4", video.Path);
+        Assert.EndsWith("_小王.mp4", c.Snapshot.Sessions.Single().Path!);
         Assert.IsTrue(c.Snapshot.Sessions.Single().Video);
         await c.ShutdownAsync();
         Assert.AreEqual(1, video.Stops);
+    }
+
+    [TestMethod]
+    public async Task DuplicatePauseAndResumeKeepOneFileAndOneMediaTimeline()
+    {
+        var db = new LibraryDatabase(Path.Combine(folder.FullName, "data"));
+        var c = new RecordingCoordinator(() =>
+        {
+            var session = new Session();
+            sessions.Add(session);
+            return session;
+        }, new RecordingStore(db), Settings);
+        await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        var first = c.Snapshot.Sessions.Single();
+        using (var wav = new PcmOutput(File.Create(sessions.Single().Path))) wav.Write(new float[96000], 96000);
+        await Task.WhenAll(c.TogglePauseAsync(first), c.TogglePauseAsync(first));
+        var paused = c.Snapshot.Sessions.Single();
+        Assert.AreEqual(TimeSpan.FromSeconds(1), paused.Elapsed);
+        Assert.IsTrue(sessions.Single().Disposed);
+        Assert.AreEqual(RecordingState.Paused, paused.State);
+        Assert.IsFalse(await c.MarkAsync(id, paused.Started, paused.Elapsed));
+        Assert.IsEmpty(CallJot.Recovery.RecoveryService.Scan(folder.FullName));
+        await c.ObserveAsync([Connected(id) with { CanConfirm = false }]);
+        await c.TogglePauseAsync(paused);
+        Assert.HasCount(1, sessions);
+        await c.ObserveAsync([Connected(id)]);
+        await Task.WhenAll(c.TogglePauseAsync(paused), c.TogglePauseAsync(paused));
+        Assert.HasCount(2, sessions);
+        var next = c.Snapshot.Sessions.Single();
+        Assert.AreEqual(first.Path, next.Path);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), next.Offset);
+        Assert.IsTrue(await c.MarkAsync(id, next.Started, TimeSpan.FromSeconds(1.2)));
+        using (var wav = new PcmOutput(File.Create(sessions[1].Path))) wav.Write(new float[48000], 48000);
+        await c.TogglePauseAsync(next);
+        await c.ObserveAsync([new(default, CallPhase.Idle, null)]);
+        var media = db.Query().Single();
+        Assert.AreEqual(TimeSpan.FromSeconds(1.5), media.Length);
+        Assert.AreEqual(TimeSpan.FromSeconds(1.2), media.Bookmarks.Single());
+        Assert.IsTrue(sessions.All(s => s.Disposed && s.Stops == 1));
+        using var conn = db.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT end_ms FROM segments WHERE ordinal=1";
+        Assert.AreEqual(1500L, cmd.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public async Task InvalidFinalMediaIsNotReportedAsSaved()
+    {
+        var c = Create();
+        await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        File.WriteAllText(sessions[0].Path, "invalid");
+        await c.StopAsync(id);
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        Assert.AreEqual("录制中断", c.Snapshot.Result);
     }
 
     [TestMethod]
@@ -95,7 +151,7 @@ public class RecordingCoordinatorTests
         var mark = TimeSpan.FromMilliseconds(320);
         Assert.IsTrue(await c.MarkAsync(id, first.Started, mark));
         Assert.IsFalse(await c.MarkAsync(id, first.Started, mark + TimeSpan.FromMilliseconds(10)));
-        using (var output = new PcmOutput(File.Create(first.Path!))) output.Write(new float[96000], 96000);
+        using (var output = new PcmOutput(File.Create(sessions.Single().Path))) output.Write(new float[96000], 96000);
         await c.StopAsync(id, first.Started);
         var history = PlaybackHistory.Load(first.Path!, TimeSpan.FromSeconds(1), folder.FullName);
         Assert.AreEqual(mark, history.Bookmarks.Single());

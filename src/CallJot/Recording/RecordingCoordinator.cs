@@ -8,9 +8,15 @@ using CallJot.Storage;
 
 namespace CallJot.Recording;
 
-internal enum RecordingState { Idle, AwaitingConfirmation, Starting, Recording, Stopping, Failed, Suppressed }
+internal enum RecordingState { Idle, AwaitingConfirmation, Starting, Recording, Pausing, Paused, Resuming, Stopping, Failed, Suppressed }
 internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Active, bool Stale,
-    long Started, string? Path, string? Error, long Request = 0, CallDetails? Details = null, bool Video = false);
+    long Started, string? Path, string? Error, long Request = 0, CallDetails? Details = null, bool Video = false,
+    TimeSpan Offset = default, bool CanResume = false)
+{
+    internal bool Busy => State is RecordingState.Starting or RecordingState.Recording or RecordingState.Pausing or
+        RecordingState.Paused or RecordingState.Resuming or RecordingState.Stopping;
+    internal TimeSpan Elapsed => Offset + (State == RecordingState.Recording && Started != 0 ? Stopwatch.GetElapsedTime(Started) : TimeSpan.Zero);
+}
 internal record RecorderSnapshot(AppSettings Settings, CallPhase Phase, RecordingStatus[] Sessions, string? Result);
 
 internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFactory, RecordingStore store, AppSettings initial,
@@ -20,7 +26,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private sealed class Entry(CallIdentity id)
     {
         internal RecordingStatus Status = new(id, RecordingState.Idle, true, false, 0, null, null);
-        internal IRecordingSession? Session;
+        internal SegmentedSession? Session;
         internal List<TimeSpan>? Marks;
         internal int Attempt;
         internal readonly Guid RecordingId = Guid.NewGuid();
@@ -69,7 +75,15 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     entry.Status = entry.Status with { State = RecordingState.Suppressed };
                     changed = true;
                 }
-                if (entry.Session != null && Environment.TickCount64 - entry.LastCheck >= 2000)
+                bool canResume = entry.CanConfirm && (!entry.Status.Video ||
+                    observation.Details != null && observation.Details.Window == entry.Status.Details?.Window &&
+                    observation.Details.WindowPid == entry.Status.Details.WindowPid);
+                if (entry.Status.CanResume != canResume)
+                {
+                    entry.Status = entry.Status with { CanResume = canResume };
+                    changed = true;
+                }
+                if (entry.Session != null && entry.Status.State == RecordingState.Recording && Environment.TickCount64 - entry.LastCheck >= 2000)
                 {
                     entry.LastCheck = Environment.TickCount64;
                     changed |= await CheckSpace(entry);
@@ -116,7 +130,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
 
     private async Task<bool> CheckSpace(Entry entry)
     {
-        var elapsed = Stopwatch.GetElapsedTime(entry.Status.Started);
+        var elapsed = entry.Status.Elapsed;
         long free;
         try { free = available(settings.OutputDirectory); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -137,6 +151,41 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         return true;
     }
 
+    internal Task TogglePauseAsync(RecordingStatus expected) => Serialize(async () =>
+    {
+        if (!entries.TryGetValue(expected.Id, out var entry) || entry.Session is not { } session ||
+            entry.Status.State != expected.State || entry.Status.Started != expected.Started || !entry.Status.Active) return;
+        try
+        {
+            if (entry.Status.State == RecordingState.Recording)
+            {
+                entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Pausing };
+                Publish();
+                await session.PauseAsync();
+                entry.Status = entry.Status with { State = RecordingState.Paused, Offset = session.Recorded };
+                result = null;
+                Publish();
+            }
+            else if (entry.Status.State == RecordingState.Paused)
+            {
+                if (!entry.Status.CanResume || !entry.CanConfirm)
+                {
+                    result = "通话窗口不可用，无法继续，请恢复原窗口或停止保存。";
+                    Publish();
+                    return;
+                }
+                if (await CheckSpace(entry) && entry.Session == null) return;
+                entry.Status = entry.Status with { State = RecordingState.Resuming };
+                Publish();
+                await session.ResumeAsync();
+                entry.Status = entry.Status with { State = RecordingState.Recording, Started = Stopwatch.GetTimestamp() };
+                result = entry.LowSpace ? "磁盘空间不足，请尽快释放空间" : null;
+                Publish();
+            }
+        }
+        catch (Exception ex) { await Stop(entry, RecordingState.Failed, ex); }
+    });
+
     internal Task StopAsync(CallIdentity id, long? started = null) => Serialize(async () =>
     {
         if (entries.TryGetValue(id, out var entry) && entry.Session != null &&
@@ -153,6 +202,12 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             var marks = entry.Marks ??= [];
             if (marks.Count > 0 && elapsed - marks[^1] < PlaybackHistory.MinimumGap) return false;
             marks.Add(elapsed);
+            try { entry.Session!.Mark(marks); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result = "临时书签写入失败，结束时将重试";
+                Publish();
+            }
             return true;
         }
         finally { gate.Release(); }
@@ -160,7 +215,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
 
     private void RequestConfirmation(Entry entry)
     {
-        entry.Status = entry.Status with { State = RecordingState.AwaitingConfirmation, Request = ++nextRequest, Started = 0 };
+        entry.Status = entry.Status with { State = RecordingState.AwaitingConfirmation, Request = ++nextRequest, Started = 0, Offset = default };
     }
 
     internal Task AnswerAsync(CallIdentity id, long request, bool accepted, bool video = false, string? contact = null) => Serialize(async () =>
@@ -222,7 +277,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private async Task Start(Entry entry, bool video, string? contact)
     {
         result = null;
-        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0, Video = video };
+        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0, Video = video, CanResume = entry.CanConfirm };
         Publish();
         try
         {
@@ -242,10 +297,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.Database = store.Library;
             entry.Database?.BeginCapture(path);
             entry.Status = entry.Status with { Path = path };
-            IRecordingSession Audio() => sessionFactory?.Invoke() ?? new CallAudioSession(options.SplitChannels);
-            var session = entry.Session = video
+            IRecordingSession CreateSegment() => video
                 ? videoFactory?.Invoke(details!, options) ?? new VideoSession(details!.Window, details.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
-                : options.Audio == AudioFormat.Wav && options.SampleRate == 48000 ? Audio() : new AudioExportSession(Audio(), options);
+                : sessionFactory?.Invoke() ?? new CallAudioSession(options.SplitChannels);
+            var session = entry.Session = new SegmentedSession(CreateSegment, options, video);
             var id = entry.Status.Id;
             session.Levels += (remote, mic) => Levels?.Invoke(id, remote, mic);
             session.Failed += error => _ = Task.Run(() => Serialize(async () =>
@@ -261,12 +316,14 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
 
     private async Task Stop(Entry entry, RecordingState target, Exception? error = null)
     {
+        IReadOnlyList<TimeSpan>? durations = null;
         if (entry.Session is { } session)
         {
-            entry.Status = entry.Status with { State = RecordingState.Stopping };
+            entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Stopping };
             Publish();
             try { await session.StopAsync(); } catch (Exception e) { error ??= e; }
             try { await session.DisposeAsync(); } catch (Exception e) { error ??= e; }
+            durations = session.Durations;
             entry.Session = null;
         }
         else if (error == null) return;
@@ -282,7 +339,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             try
             {
-                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks);
+                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks, durations);
                 entry.Marks = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidDataException)

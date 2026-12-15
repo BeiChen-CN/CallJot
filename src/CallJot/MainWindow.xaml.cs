@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window
         this.store = store;
         current = coordinator.Snapshot;
         InitializeComponent();
+        shortcuts = new(HandleShortcut);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitle);
         DesktopWindow.Center(this, 1080, 780);
@@ -114,6 +115,7 @@ public sealed partial class MainWindow : Window
         island.ShowPanel += () => ShowPanel(true);
         island.StopRequested += () => { if (islandCall != null) ControlCall(islandCall); };
         island.MarkRequested += () => { if (islandCall != null) MarkCall(islandCall); };
+        island.PauseRequested += () => { if (islandCall != null) TogglePause(islandCall); };
         clock.Tick += (_, _) => UpdateTime();
     }
 
@@ -121,6 +123,7 @@ public sealed partial class MainWindow : Window
     {
         Render(current);
         InitializeHostUpdate();
+        CheckRecovery();
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
         if (warning != null) ShowError(warning);
@@ -146,8 +149,12 @@ public sealed partial class MainWindow : Window
     {
         bool reload = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.Offline != snapshot.Settings.Offline ||
             current.Sessions.Any(s => s.State == RecordingState.Stopping) || current.Result != snapshot.Result;
+        bool checkRecovery = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.Offline != snapshot.Settings.Offline ||
+            snapshot.Sessions.Any(s => s.State == RecordingState.Failed) && current.Sessions.Any(s => s.Busy);
         current = snapshot;
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
+        if (checkRecovery) CheckRecovery();
+        ApplyShortcuts(snapshot.Settings.Shortcuts);
         UpdateModelStatus();
         updating = true;
         ApplyNetworkMode(snapshot.Settings.Offline);
@@ -156,7 +163,8 @@ public sealed partial class MainWindow : Window
         Folder.Text = snapshot.Settings.OutputDirectory;
         ToolTipService.SetToolTip(Folder, Folder.Text);
         var sessions = snapshot.Sessions;
-        bool busy = sessions.Any(s => s.State is RecordingState.Starting or RecordingState.Recording or RecordingState.Stopping);
+        bool busy = sessions.Any(s => s.Busy);
+        if (recoveryWindow != null) recoveryWindow.PreviewEnabled = !busy;
         Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
         var preset = snapshot.Settings.Recording;
         RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
@@ -198,6 +206,7 @@ public sealed partial class MainWindow : Window
             try
             {
                 if (accepted && deviceWindow != null) await deviceWindow.StopTrialAsync();
+                if (accepted && recoveryWindow != null) await recoveryWindow.StopPreviewAsync();
                 if (!exiting) await Task.Run(() => coordinator.AnswerAsync(pending.Id, pending.Request, accepted, video, name));
             }
             finally { trialStopping = false; }
@@ -208,7 +217,7 @@ public sealed partial class MainWindow : Window
     private void AddCall(RecordingStatus? s, string idle)
     {
         var view = new CallView();
-        view.Bind(s, current.Sessions.Length > 1, coordinator, idle);
+        view.Bind(s, current.Sessions.Length > 1, this, idle);
         Calls.Children.Add(view);
         if (s != null) views.Add(s.Id, view);
     }
@@ -220,18 +229,19 @@ public sealed partial class MainWindow : Window
         string elapsed = "00:00:00";
         foreach (var s in current.Sessions)
         {
-            if (s.State is not (RecordingState.Starting or RecordingState.Recording or RecordingState.Stopping)) continue;
+            if (!s.Busy) continue;
             var time = views[s.Id].Tick(s);
             panel?.Tick(s.Id, time);
-            if (s.State == RecordingState.Recording) count++;
+            if (s.State is RecordingState.Recording or RecordingState.Paused) count++;
             if (visible == null || (visible.State != RecordingState.Recording && s.State == RecordingState.Recording))
             {
                 visible = s;
                 elapsed = time;
             }
         }
-        islandCall = count == 1 ? visible : null;
-        island.Update(visible == null ? null : count > 1 ? $"{count} 路录音" : CallView.Label(visible), elapsed, islandCall != null);
+        islandCall = count == 1 && visible?.State is RecordingState.Recording or RecordingState.Paused ? visible : null;
+        island.Update(visible == null ? null : count > 1 ? $"{count} 路通话" : CallView.Label(visible), elapsed, islandCall != null,
+            islandCall?.State == RecordingState.Paused, islandCall?.CanResume == true);
     }
 
     private async void ReloadList()
@@ -241,7 +251,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var files = await Task.Run(() => store.List(snapshot.Settings.OutputDirectory,
-                snapshot.Sessions.Where(s => s.State is RecordingState.Recording or RecordingState.Stopping or RecordingState.Starting).Select(s => s.Path).OfType<string>()));
+                snapshot.Sessions.Where(s => s.Busy).Select(s => s.Path).OfType<string>()));
             if (version != listVersion || exiting) return;
             SetRecordings(files, false);
         }
@@ -647,14 +657,14 @@ public sealed partial class MainWindow : Window
     {
         if (exiting || !current.Sessions.Contains(call)) return;
         if (call.State == RecordingState.AwaitingConfirmation) prompt?.Activate();
-        else if (call.State == RecordingState.Recording) await Task.Run(() => coordinator.StopAsync(call.Id, call.Started));
+        else if (call.State is RecordingState.Recording or RecordingState.Paused) await Task.Run(() => coordinator.StopAsync(call.Id, call.Started));
         else if (call.State is RecordingState.Suppressed or RecordingState.Failed) await Task.Run(() => coordinator.RetryAsync(call.Id));
     }
 
     internal async void MarkCall(RecordingStatus call)
     {
         if (exiting || call.State != RecordingState.Recording) return;
-        var elapsed = Stopwatch.GetElapsedTime(call.Started);
+        var elapsed = call.Elapsed;
         bool added = await coordinator.MarkAsync(call.Id, call.Started, elapsed);
         if (exiting || !current.Sessions.Contains(call)) return;
         var message = added ? $"已标记 {RecordingFile.FormatDuration(elapsed)}" : "请稍后再试";
@@ -674,12 +684,15 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        shortcuts.Dispose();
+        var recovery = recoveryWindow?.Completion ?? Task.CompletedTask;
+        recoveryWindow?.Close();
         activePlayer?.Shutdown();
         foreach (var cancellation in installationTokens.Values.ToArray()) cancellation.Cancel();
         var stopTrial = deviceWindow?.StopTrialAsync() ?? Task.CompletedTask;
         deviceWindow?.Close();
         batchUpdate?.Cancel();
-        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork));
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

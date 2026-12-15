@@ -20,7 +20,7 @@
                     <Border x:Name="StatusBadge" HorizontalAlignment="Left" CornerRadius="14" Padding="11,4" BorderBrush="{StaticResource Line}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Ellipse x:Name="Signal" Width="8" Height="8" Fill="{StaticResource Subtle}" />
-                            <TextBlock x:Name="Summary" Foreground="{StaticResource TimerInk}" FontSize="14" FontWeight="SemiBold" />
+                            <TextBlock x:Name="Summary" Foreground="{StaticResource TimerInk}" FontSize="14" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="Timer" Text="00:00:00" FontSize="48" FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" FontFamily="Segoe UI" Typography.NumeralAlignment="Tabular" />
@@ -36,7 +36,10 @@
                     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE720;" FontSize="15" Foreground="{StaticResource Accent}" /><TextBlock Text="我的麦克风" /></StackPanel>
                     <ProgressBar x:Name="Mic" AutomationProperties.Name="我的麦克风" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" />
                 </StackPanel>
-                <Button x:Name="ActionButton" Grid.Column="2" MinWidth="120" MinHeight="38" Content="停止录制" Visibility="Collapsed" />
+                <StackPanel Grid.Column="2" Spacing="8" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PauseButton" MinWidth="92" MinHeight="38" Visibility="Collapsed" />
+                    <Button x:Name="ActionButton" MinWidth="104" MinHeight="38" Content="停止录制" Visibility="Collapsed" />
+                </StackPanel>
             </Grid>
             <TextBlock Grid.Row="2" x:Name="Error" Margin="26,0,26,16" TextWrapping="Wrap" Foreground="{StaticResource Danger}" IsTextSelectionEnabled="True" />
         </Grid>

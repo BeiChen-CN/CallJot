@@ -65,6 +65,13 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
 
     private void OnClosed(GraphicsCaptureItem sender, object args) => closed = true;
 
+    internal void StopAcquisition()
+    {
+        closed = true;
+        session?.Dispose();
+        session = null;
+    }
+
     // The capture item is immutable. Never retarget a recording if the HWND is destroyed or reused.
     internal async Task<MediaStreamSample> SampleAsync(TimeSpan time, TimeSpan duration)
     {

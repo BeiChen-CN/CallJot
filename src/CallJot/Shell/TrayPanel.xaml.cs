@@ -14,6 +14,7 @@ public sealed partial class TrayPanel : Window
 {
     private readonly MainWindow owner;
     private RecordingStatus? selected;
+    internal CallIdentity? SelectedId => selected?.Id;
     private RecordingStatus[] sessions = [];
     private bool updating, shuttingDown;
     private string idle = "等待通话";
@@ -25,7 +26,7 @@ public sealed partial class TrayPanel : Window
     {
         this.owner = owner;
         InitializeComponent();
-        foreach (var button in new[] { CloseButton, Primary, Mark, NextCall, LibraryButton, SettingsButton, HomeButton })
+        foreach (var button in new[] { CloseButton, Primary, PauseButton, Mark, NextCall, LibraryButton, SettingsButton, HomeButton })
             Motion.Press(button);
         Pin.Click += (_, _) =>
         {
@@ -86,9 +87,10 @@ public sealed partial class TrayPanel : Window
         updating = true;
         Reminder.IsOn = snapshot.Settings.AutoRecordEnabled;
         updating = false;
-        Reminder.IsEnabled = !sessions.Any(s => s.State is RecordingState.Recording or RecordingState.Starting or RecordingState.Stopping);
+        Reminder.IsEnabled = !sessions.Any(s => CallView.ShowPause(s.State) || s.State is RecordingState.Starting or RecordingState.Stopping);
         NextCall.Visibility = sessions.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-        Select(Array.Find(sessions, s => s.Id == selected?.Id) ?? Array.Find(sessions, s => s.State == RecordingState.Recording) ?? sessions.FirstOrDefault());
+        Select(Array.Find(sessions, s => s.Id == SelectedId) ?? Array.Find(sessions, s => s.State == RecordingState.Recording)
+            ?? Array.Find(sessions, s => CallView.ShowPause(s.State)) ?? sessions.FirstOrDefault());
         if (AppWindow.IsVisible) Appearance.ShowArtwork(Art, Appearance.CurrentScene);
     }
 
@@ -107,12 +109,15 @@ public sealed partial class TrayPanel : Window
         var state = session?.State;
         Status.Text = session == null ? idle : CallView.Label(session);
         Dot.Fill = DesktopWindow.Brush(state is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");
-        Mark.Visibility = state == RecordingState.Recording ? Visibility.Visible : Visibility.Collapsed;
-        Primary.IsEnabled = state is not (RecordingState.Starting or RecordingState.Stopping);
+        Mark.Visibility = PauseButton.Visibility = CallView.ShowPause(state) ? Visibility.Visible : Visibility.Collapsed;
+        Mark.IsEnabled = state == RecordingState.Recording;
+        PauseButton.Content = CallView.PauseLabel(state);
+        PauseButton.IsEnabled = CallView.CanTogglePause(session);
+        Primary.IsEnabled = state is not (RecordingState.Starting or RecordingState.Stopping or RecordingState.Pausing or RecordingState.Resuming);
         PrimaryText.Text = state switch
         {
-            RecordingState.Recording => "停止并保存",
-            RecordingState.Starting or RecordingState.Stopping => Status.Text,
+            RecordingState.Recording or RecordingState.Paused => "停止并保存",
+            RecordingState.Starting or RecordingState.Stopping or RecordingState.Pausing or RecordingState.Resuming => Status.Text,
             RecordingState.AwaitingConfirmation => "查看确认窗口",
             RecordingState.Failed when session!.Active => "重试录制",
             RecordingState.Suppressed => "开始录制",
@@ -121,10 +126,10 @@ public sealed partial class TrayPanel : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Primary, PrimaryText.Text);
         PrimaryIcon.Glyph = state switch
         {
-            RecordingState.Recording => "\uE71A",
+            RecordingState.Recording or RecordingState.Paused => "\uE71A",
             RecordingState.AwaitingConfirmation => "\uE8BD",
             RecordingState.Suppressed or RecordingState.Failed when session!.Active => "\uE7C8",
-            RecordingState.Starting or RecordingState.Stopping => "\uE823",
+            RecordingState.Starting or RecordingState.Stopping or RecordingState.Pausing or RecordingState.Resuming => "\uE823",
             _ => "\uED25"
         };
         InfoIcon.Glyph = result?.Contains("磁盘") == true ? "\uE7BA" : "\uE917";
@@ -134,17 +139,17 @@ public sealed partial class TrayPanel : Window
             Motion.Reveal(Actions);
             Motion.Pulse(Pulse, state == RecordingState.Recording);
         }
-        Time.Text = session?.Started > 0 && state is RecordingState.Recording or RecordingState.Stopping
-            ? Storage.RecordingFile.FormatDuration(System.Diagnostics.Stopwatch.GetElapsedTime(session.Started)) : "00:00:00";
-        Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · 共 {sessions.Length} 路" :
-            session?.Error ?? (session?.Stale == true ? "通话状态暂不可读" : result ??
+        Time.Text = CallView.TimeText(session);
+        var hint = CallView.ResumeHint(session);
+        Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · {hint ?? $"共 {sessions.Length} 路"}" :
+            session?.Error ?? hint ?? (session?.Stale == true ? "通话状态暂不可读" : result ??
             (session?.Path != null ? Path.GetFileName(session.Path) : savedFiles));
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Info, Info.Text);
     }
 
     internal void Tick(CallIdentity id, string elapsed)
     {
-        if (selected?.Id == id) Time.Text = elapsed;
+        if (SelectedId == id && Time.Text != elapsed) Time.Text = elapsed;
     }
 
     internal void Levels(CallIdentity id, float voice, float mic)
@@ -163,10 +168,15 @@ public sealed partial class TrayPanel : Window
     {
         if (selected is { Active: true } call)
         {
-            if (call.State != RecordingState.Recording) Hide();
+            if (call.State is not (RecordingState.Recording or RecordingState.Paused)) Hide();
             owner.ControlCall(call);
         }
         else { Hide(); owner.ShowRecordingFolder(); }
+    }
+
+    private void TogglePause(object sender, RoutedEventArgs args)
+    {
+        if (selected is { } call && CallView.CanTogglePause(call)) owner.TogglePause(call);
     }
 
     private void Bookmark(object sender, RoutedEventArgs args)

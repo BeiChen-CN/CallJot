@@ -144,7 +144,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
 
     internal void BeginCapture(string path) { lock (Gate) writing.Add(path); }
 
-    internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created, IReadOnlyList<TimeSpan>? marks)
+    internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created,
+        IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null)
     {
         lock (Gate)
         {
@@ -160,6 +161,19 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
             Insert(db, tx, file with { RecordingId = recordingId, Source = "微信", Contact = contact,
                 SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() });
+            if (durations is { Count: > 1 })
+            {
+                string id = file.MediaId.ToString("N");
+                Execute(db, tx, "DELETE FROM segments WHERE media_id=@p0", id);
+                long ticks = 0;
+                for (int i = 0; i < durations.Count; i++)
+                {
+                    long start = ticks;
+                    ticks += durations[i].Ticks;
+                    Execute(db, tx, "INSERT INTO segments VALUES(@p0,@p1,@p2,@p3)", id, i,
+                        start / TimeSpan.TicksPerMillisecond, ticks / TimeSpan.TicksPerMillisecond);
+                }
+            }
             tx.Commit();
         }
     }
@@ -181,7 +195,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             int imported = 0;
             foreach (var info in new DirectoryInfo(directory).EnumerateFiles())
             {
-                if (!RecordingStore.Supports(info.Extension) || skip.Contains(info.FullName)) continue;
+                if (!RecordingStore.Supports(info.Extension) || skip.Contains(info.FullName) || info.Length == 0) continue;
                 seen.Add(info.FullName);
                 if (old.TryGetValue(info.FullName, out var current))
                 {
