@@ -37,13 +37,13 @@
                         </Grid>
                         <StackPanel Padding="18,12,18,14" Spacing="8">
                             <Grid x:Name="ColumnLabels" ColumnDefinitions="1.2*,1.25*,*,*,*" ColumnSpacing="8" Visibility="Collapsed">
-                                <TextBlock Text="微信根进程" Style="{StaticResource Hint}" />
+                                <TextBlock Text="来源进程" Style="{StaticResource Hint}" />
                                 <TextBlock Grid.Column="1" Text="当前阶段" Style="{StaticResource Hint}" />
                                 <TextBlock Grid.Column="2" Text="通话窗口" Style="{StaticResource Hint}" />
                                 <TextBlock Grid.Column="3" Text="计时控件" Style="{StaticResource Hint}" />
                                 <TextBlock Grid.Column="4" Text="接通确认" Style="{StaticResource Hint}" />
                             </Grid>
-                            <ItemsControl x:Name="RootRows" AutomationProperties.AutomationId="RootRows" AutomationProperties.Name="各微信进程的通话识别状态">
+                            <ItemsControl x:Name="RootRows" AutomationProperties.AutomationId="RootRows" AutomationProperties.Name="各来源的通话识别状态">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid ColumnDefinitions="1.2*,1.25*,*,*,*" ColumnSpacing="8" Padding="0,8" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
@@ -96,7 +96,7 @@
                             <ProgressRing Grid.Column="1" x:Name="Inspecting" IsActive="False" Width="20" Height="20" />
                             <Button Grid.Column="2" x:Name="InspectWindows" AutomationProperties.AutomationId="InspectWindows" Content="读取窗口结构" Click="Inspect" />
                         </Grid>
-                        <TextBox x:Name="Structure" AutomationProperties.Name="微信窗口结构快照" AutomationProperties.AutomationId="Structure"
+                        <TextBox x:Name="Structure" AutomationProperties.Name="通话窗口结构快照" AutomationProperties.AutomationId="Structure"
                                  Visibility="Collapsed" IsReadOnly="True" AcceptsReturn="True" MaxHeight="230" TextWrapping="NoWrap"
                                  FontFamily="Consolas, Microsoft YaHei UI" FontSize="13" Padding="10" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.HorizontalScrollBarVisibility="Auto" />

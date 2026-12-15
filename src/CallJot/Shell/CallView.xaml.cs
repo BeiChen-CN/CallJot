@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using CallJot.Recording;
 using CallJot.Diagnostics;
+using CallJot.Detection;
 using CallJot.Settings;
 
 namespace CallJot.Shell;
@@ -74,7 +75,7 @@ public sealed partial class CallView : UserControl
 
     internal void Bind(RecordingStatus? s, bool multiple, MainWindow owner, string idle)
     {
-        Summary.Text = s == null ? idle : Label(s);
+        Summary.Text = s == null ? idle : $"{s.Id.Source.Label()} · {Label(s)}";
         recording = s?.State == RecordingState.Recording;
         if (recording) Motion.Reveal(Summary, offset: 6);
         Error.Visibility = Visibility.Collapsed;
@@ -84,7 +85,7 @@ public sealed partial class CallView : UserControl
         var hint = s.Alert != CaptureAlert.None ? s.Alert.Detail() : ResumeHint(s) ?? (s.Stale ? "通话状态暂不可读" : null);
         if (multiple || hint != null)
         {
-            Detail.Text = multiple ? $"微信进程 {s.Id.RootProcessId}" + (hint == null ? "" : $" · {hint}") : hint!;
+            Detail.Text = multiple ? $"进程 {s.Id.RootProcessId}" + (hint == null ? "" : $" · {hint}") : hint!;
             Detail.Visibility = Visibility.Visible;
         }
         if (s.Error != null)

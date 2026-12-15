@@ -450,7 +450,7 @@
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,1.2*" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE720;" />
-                                    <TextBlock Grid.Column="1" Text="麦克风" VerticalAlignment="Center" ToolTipService.ToolTip="建议与微信使用同一麦克风" />
+                                    <TextBlock Grid.Column="1" Text="麦克风" VerticalAlignment="Center" ToolTipService.ToolTip="建议与通话应用使用同一麦克风" />
                                     <ComboBox Grid.Column="2" x:Name="Devices" HorizontalAlignment="Stretch" VerticalAlignment="Center" AutomationProperties.Name="麦克风" SelectionChanged="DeviceChanged" />
                                 </Grid>
                             </Border>
@@ -476,6 +476,16 @@
                                 </Grid>
                             </Border>
                             <TextBlock Text="通话与隐私" Style="{StaticResource SectionHeading}" Margin="0,18,0,4" />
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xE717;" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="通话来源与提醒" />
+                                        <TextBlock x:Name="SourceInfo" Style="{StaticResource Hint}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" x:Name="SourceButton" Content="管理来源" Click="EditSources" />
+                                </Grid>
+                            </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE8BD;" />

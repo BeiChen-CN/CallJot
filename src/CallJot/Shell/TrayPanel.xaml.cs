@@ -108,7 +108,7 @@ public sealed partial class TrayPanel : Window
         bool changed = selected?.State != session?.State || selected?.Id != session?.Id;
         selected = session;
         var state = session?.State;
-        Status.Text = session == null ? idle : CallView.Label(session);
+        Status.Text = session == null ? idle : $"{session.Id.Source.Label()} · {CallView.Label(session)}";
         Dot.Fill = DesktopWindow.Brush(state is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");
         Mark.Visibility = PauseButton.Visibility = CallView.ShowPause(state) ? Visibility.Visible : Visibility.Collapsed;
         Mark.IsEnabled = state == RecordingState.Recording;
@@ -142,7 +142,7 @@ public sealed partial class TrayPanel : Window
         }
         Time.Text = CallView.TimeText(session);
         var hint = session is { Alert: not CaptureAlert.None } ? session.Alert.Detail() : CallView.ResumeHint(session);
-        Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · {hint ?? $"共 {sessions.Length} 路"}" :
+        Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"{session!.Id.Source.Label()}进程 {session.Id.RootProcessId} · {hint ?? $"共 {sessions.Length} 路"}" :
             session?.Error ?? hint ?? (session?.Stale == true ? "通话状态暂不可读" : result ??
             (session?.Path != null ? Path.GetFileName(session.Path) : savedFiles));
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Info, Info.Text);

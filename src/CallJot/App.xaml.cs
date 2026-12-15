@@ -12,7 +12,7 @@ public partial class App : Application
 {
     private readonly CancellationTokenSource cancel = new();
     private Task detection = Task.CompletedTask;
-    private readonly WeixinCallDetector detector = new();
+    private readonly CallDetector detector = new();
     private TrayController? tray;
     private RecordingCoordinator coordinator = null!;
     private MainWindow window = null!;
@@ -28,7 +28,7 @@ public partial class App : Application
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
         {
-            System.Windows.Forms.MessageBox.Show("当前系统不支持仅录微信，请使用 Windows 11", "声笺 · CallJot");
+            System.Windows.Forms.MessageBox.Show("当前系统不支持进程音频录制，请使用 Windows 11", "声笺 · CallJot");
             Exit();
             return;
         }
@@ -47,10 +47,11 @@ public partial class App : Application
         var migration = UserPaths.Migrate();
         var settings = AppSettings.Load(AppSettings.DefaultPath, out var warning);
         NetworkPolicy.Apply(settings.Offline);
+        detector.Sources = settings.Sources;
         Appearance.Apply(settings.Appearance);
         bool legacy = File.Exists(Path.Combine(UserPaths.Data, "legacy-mode"));
         var store = new RecordingStore(legacy ? null : new LibraryDatabase(UserPaths.Data));
-        coordinator = new(null, store, settings);
+        coordinator = new(null, store, settings, detectionRules: detector.Rules);
         window = new(coordinator, store, detector);
         tray = new(window.ToggleTrayPanel, window.OpenFromTray, window.SetAutomatic, ExitRecorder);
         window.ExitForUpdate += ExitRecorder;

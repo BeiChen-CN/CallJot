@@ -145,7 +145,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
     internal void BeginCapture(string path) { lock (Gate) writing.Add(path); }
 
     internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created,
-        IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null)
+        IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null, string source = "微信")
     {
         lock (Gate)
         {
@@ -159,7 +159,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             using var db = Open();
             using var tx = db.BeginTransaction();
             Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
-            Insert(db, tx, file with { RecordingId = recordingId, Source = "微信", Contact = contact,
+            Insert(db, tx, file with { RecordingId = recordingId, Source = source, Contact = contact,
                 SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() });
             if (durations is { Count: > 1 })
             {

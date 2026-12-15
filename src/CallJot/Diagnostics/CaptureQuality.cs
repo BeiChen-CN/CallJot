@@ -170,7 +170,7 @@ internal sealed class CaptureQuality
     private string DescribeSession()
     {
         var text = new StringBuilder();
-        text.Append("微信进程回环 · ").AppendLine(process!.Describe());
+        text.Append("通话进程回环 · ").AppendLine(process!.Describe());
         text.Append(selected ? "指定麦克风 · " : "系统默认麦克风 · ").AppendLine(microphone!.Describe());
         if (video != null)
         {

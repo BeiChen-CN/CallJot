@@ -248,7 +248,7 @@ public sealed partial class MainWindow
         await WriteLibrary(async () =>
         {
             var settings = await Task.Run(() => db.Restore(path, folder));
-            settings = settings with { Offline = settings.Offline || current.Settings.Offline };
+            settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources };
             if (exiting) return;
             var local = current.Settings.Ai;
             if (local.EncryptedKey != null)

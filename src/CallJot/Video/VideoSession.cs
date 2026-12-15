@@ -17,7 +17,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private volatile bool ending;
     internal Diagnostics.CaptureQuality? Quality => (audio as CallAudioSession)?.Quality;
     internal double OutputSkewMs => movie?.OutputSkewMs ?? 0;
-    internal bool IsMinimized => !frames.Closed && WeixinCallDetector.GetWindowThreadProcessId(hwnd, out int pid) != 0 && pid == windowPid && IsIconic(hwnd);
+    internal bool IsMinimized => !frames.Closed && CallDetector.GetWindowThreadProcessId(hwnd, out int pid) != 0 && pid == windowPid && IsIconic(hwnd);
     [System.Runtime.InteropServices.DllImport("user32")] private static extern bool IsIconic(nint handle);
     internal Func<string>? NextSegment { get; set; }
     internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromMinutes(2);
@@ -36,10 +36,8 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var profile = LiveMovie.Profile(outputPath, width, height, fps);
-                bool verified = testAudio == null
-                    ? WeixinCallDetector.WindowsByRoot().Any(pair => pair.Key.Id == rootProcessId && pair.Value.Contains(hwnd))
-                    : windowPid == Environment.ProcessId && rootProcessId == windowPid;
-                if (!verified) throw new IOException("无法确认微信通话窗口归属");
+                if (testAudio != null && (windowPid != Environment.ProcessId || rootProcessId != windowPid))
+                    throw new IOException("测试窗口不属于当前进程");
                 await frames.StartAsync(cancellationToken);
                 string temp = outputPath + "." + Guid.NewGuid().ToString("N") + ".wav.partial";
                 using (File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
@@ -55,7 +53,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
                 writing = WriteSegmentsAsync(outputPath, profile, ready, cancellationToken);
                 await Task.WhenAny(ready.Task, writing);
                 if (writing.IsCompleted) await writing;
-                if (frames.Closed) throw new IOException("微信通话窗口已关闭");
+                if (frames.Closed) throw new IOException("通话窗口已关闭");
                 cancellationToken.ThrowIfCancellationRequested();
                 _ = ObserveEncoderAsync(writing);
             }

@@ -12,9 +12,9 @@ public class DiagnosticTests
     private static RootSample Observe(CallStateMachine machine, CallObservation observation, int ms)
     {
         var phase = machine.Observe(observation, TimeSpan.FromMilliseconds(ms));
-        var root = new ProcessRoot(observation.RootProcessId, observation.RootStartedUtc);
+        var root = new ProcessRoot(observation.RootProcessId, observation.RootStartedUtc, observation.Source);
         return new(new(root, phase, machine.ActiveCall, machine.IsStale), observation,
-            observation.WindowExists && observation.ReadSucceeded ? WeixinCallDetector.WindowClass : null);
+            observation.WindowExists && observation.ReadSucceeded ? CallDetector.WindowClass : null);
     }
 
     [TestMethod]
@@ -73,6 +73,42 @@ public class DiagnosticTests
     }
 
     [TestMethod]
+    public void DisabledSourcesAndQqAreDistinguishableWithoutExportingIdentifiers()
+    {
+        var report = new DiagnosticReport();
+        report.Record(new(Start, [], false, ""));
+        Assert.AreEqual("监听已关闭", report.Summary);
+        report.Record(new(Start.AddSeconds(1), [], false, "QQ"));
+        StringAssert.Contains(report.Summary, "未检测到QQ");
+        var qq = Observe(new(), Ready with { Source = CallSource.QQ, IsMinimized = true }, 2000);
+        report.Record(new(Start.AddSeconds(2), [qq], false, "QQ"));
+        StringAssert.Contains(report.Advice, "恢复QQ通话窗口");
+        StringAssert.Contains(report.Format(null), "QQ ·");
+        Assert.IsFalse(report.Format(null).Contains("PID 42", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void QqDiagnosticsExplainWhichControlIsMissingButNeverExportThePeer()
+    {
+        var controls = new QqCallControls();
+        controls.AddAction("挂断");
+        controls.AddText("call-peer-name", "测试昵称");
+        controls.AddText("call-peer-uin", "12345678");
+        var evidence = controls.Evidence("Chrome_WidgetWin_1")!;
+        var sample = Ready with { Source = CallSource.QQ, HasDurationControl = evidence.HasTimer,
+            DurationReady = evidence.Ready, QqEvidence = evidence.Evidence };
+        var report = new DiagnosticReport();
+        report.Record(new(Start, [Observe(new(), sample, 0)], false, "QQ"));
+        StringAssert.Contains(report.Advice, "缺少有效计时");
+        string exported = report.Format(null);
+        StringAssert.Contains(exported, "QqEvidence=NoTimer");
+        Assert.IsFalse(exported.Contains("测试昵称", StringComparison.Ordinal));
+        Assert.IsFalse(exported.Contains("12345678", StringComparison.Ordinal));
+        Assert.AreEqual("call-peer-uin", WindowInspection.ControlId("call-peer-uin"));
+        Assert.AreEqual("已省略", WindowInspection.ControlId("call-peer-uin-12345678"));
+    }
+
+    [TestMethod]
     public void StructuralIdentifiersRemoveAccountNumbersAndMultilineValues()
     {
         Assert.AreEqual("已省略", WindowInspection.Identifier("wxid_abcdef"));
@@ -80,6 +116,6 @@ public class DiagnosticTests
         Assert.AreEqual("voip_button", WindowInspection.ControlId("voip_button"));
         Assert.AreEqual("已省略", WindowInspection.Identifier("123456789"));
         Assert.AreEqual("已省略", WindowInspection.Identifier("voip\r\nName=内容"));
-        Assert.AreEqual(WeixinCallDetector.DurationClassName, WindowInspection.Identifier(WeixinCallDetector.DurationClassName));
+        Assert.AreEqual(CallDetector.DurationClassName, WindowInspection.Identifier(CallDetector.DurationClassName));
     }
 }

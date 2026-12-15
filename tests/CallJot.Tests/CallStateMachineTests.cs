@@ -26,6 +26,33 @@ public class CallStateMachineTests
     }
 
     [TestMethod]
+    public void DifferentSourcesOrWindowsCannotPoolConfirmationSamples()
+    {
+        var qq = Ready with { Source = CallSource.QQ };
+        Assert.AreEqual(CallPhase.Pending, At(0, Ready));
+        Assert.AreEqual(CallPhase.Pending, At(500, qq));
+        Assert.AreEqual(CallPhase.Pending, At(1000, qq with { CallWindow = 8 }));
+        Assert.AreEqual(CallPhase.Pending, At(1500, qq with { CallWindow = 8, WindowPid = 77 }));
+        Assert.AreEqual(CallPhase.Connected, At(2000, qq with { CallWindow = 8, WindowPid = 77 }));
+        Assert.AreEqual(CallSource.QQ, machine.ActiveCall!.Source);
+    }
+
+    [TestMethod]
+    public void QqLeavingCallPageOrExplicitEndingRevokesCaptureWithoutGrace()
+    {
+        var qq = Ready with { Source = CallSource.QQ, QqEvidence = QqEvidence.Video };
+        foreach (var evidence in new[] { QqEvidence.OtherPage, QqEvidence.Inactive })
+        {
+            var state = new CallStateMachine();
+            state.Observe(qq, TimeSpan.Zero);
+            Assert.AreEqual(CallPhase.Connected, state.Observe(qq, TimeSpan.FromMilliseconds(500)));
+            state.Observe(qq with { HasDurationControl = false, DurationReady = false, QqEvidence = evidence }, TimeSpan.FromSeconds(1));
+            Assert.IsNull(state.ActiveCall);
+            Assert.AreEqual(CallPhase.Pending, state.Observe(qq, TimeSpan.FromMilliseconds(1500)));
+        }
+    }
+
+    [TestMethod]
     public void RetainsIdentityAcrossMinimizeFailuresAndReplacement()
     {
         At(0, Ready);
@@ -61,7 +88,7 @@ public class CallStateMachineTests
         Assert.IsNull(machine.ActiveCall);
         At(5000, reused);
         Assert.AreEqual(reused.RootStartedUtc, machine.ActiveCall!.RootStartedUtc);
-        Assert.AreEqual(CallPhase.WeixinUnavailable, At(5500, reused with { RootExists = false, ReadSucceeded = false }));
+        Assert.AreEqual(CallPhase.SourceUnavailable, At(5500, reused with { RootExists = false, ReadSucceeded = false }));
         Assert.IsNull(machine.ActiveCall);
     }
 }

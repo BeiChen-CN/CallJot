@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
     private RecorderSnapshot current;
     private readonly Dictionary<CallIdentity, CallView> views = [];
     private readonly RecordingIsland island = new();
-    private readonly WeixinCallDetector detector;
+    private readonly CallDetector detector;
     private IslandEditor? islandEditor;
     private TrayPanel? panel;
     private string idle = "等待通话";
@@ -57,7 +57,7 @@ public sealed partial class MainWindow : Window
     internal event Action? HiddenToTray;
     internal event Action<bool, bool, string>? TrayChanged;
 
-    internal MainWindow(RecordingCoordinator coordinator, RecordingStore store, WeixinCallDetector detector)
+    internal MainWindow(RecordingCoordinator coordinator, RecordingStore store, CallDetector detector)
     {
         this.detector = detector;
         this.coordinator = coordinator;
@@ -155,6 +155,9 @@ public sealed partial class MainWindow : Window
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
         if (checkRecovery) CheckRecovery();
         ApplyShortcuts(snapshot.Settings.Shortcuts);
+        var sources = detector.Sources = snapshot.Settings.Sources;
+        string sourceNames = sources.Labels;
+        SourceInfo.Text = sourceNames.Length == 0 ? "监听已关闭" : $"{sourceNames} · {sources.Rules.Length} 条忽略规则";
         UpdateModelStatus();
         updating = true;
         ApplyNetworkMode(snapshot.Settings.Offline);
@@ -165,22 +168,22 @@ public sealed partial class MainWindow : Window
         var sessions = snapshot.Sessions;
         bool busy = sessions.Any(s => s.Busy);
         if (recoveryWindow != null) recoveryWindow.PreviewEnabled = !busy;
-        Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
+        SourceButton.IsEnabled = Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
         var preset = snapshot.Settings.Recording;
         RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
         captureBusy = busy;
         activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch
         {
-            CallPhase.WeixinUnavailable => "未检测到微信",
-            CallPhase.DetectionUnavailable => "请恢复微信通话窗口",
+            CallPhase.SourceUnavailable => sourceNames.Length == 0 ? "监听已关闭" : $"未检测到{sourceNames}",
+            CallPhase.DetectionUnavailable => "请恢复通话窗口",
             CallPhase.Pending => "等待接通",
             _ => "等待通话"
         };
         if (busy && snapshot.Result != null) ShowError(snapshot.Result);
         else if (busy) Footer.Visibility = Visibility.Collapsed;
         else if (reload && snapshot.Result != null) ShowError(snapshot.Result);
-        string summary = sessions.Length switch { 0 => idle, 1 => CallView.Label(sessions[0]), _ => $"{sessions.Length} 个微信通话" };
+        string summary = sessions.Length switch { 0 => idle, 1 => sessions[0].Id.Source.Label() + " · " + CallView.Label(sessions[0]), _ => $"{sessions.Length} 路通话" };
         bool recording = sessions.Any(s => s.State == RecordingState.Recording);
         TrayChanged?.Invoke(snapshot.Settings.AutoRecordEnabled, recording, summary);
         panel?.Refresh(snapshot, idle);
@@ -604,6 +607,13 @@ public sealed partial class MainWindow : Window
     {
         if (((Button)sender).DataContext is RecordingFile file) Launch(new("explorer.exe", $"/select,\"{file.Path}\""));
     }
+    private async void EditSources(object sender, RoutedEventArgs args)
+    {
+        var dialog = new SourcesDialog(current.Settings.Sources);
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && !exiting)
+            await Configure(current.Settings with { Sources = dialog.Value });
+    }
+
     private async void ConfigureRecording(object sender, RoutedEventArgs args)
     {
         var dialog = new RecordingDialog(current.Settings.Recording);

@@ -27,9 +27,9 @@
                             </StackPanel>
                         </Grid>
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="18" RowDefinitions="Auto,Auto" RowSpacing="8" Padding="16,11,16,14">
-                            <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE767;" FontSize="13" Foreground="{StaticResource Accent}" /><TextBlock Style="{StaticResource Hint}" Text="微信声音" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE767;" FontSize="13" Foreground="{StaticResource Accent}" /><TextBlock Style="{StaticResource Hint}" Text="通话声音" /></StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE720;" FontSize="13" Foreground="{StaticResource Accent}" /><TextBlock Style="{StaticResource Hint}" Text="我的麦克风" /></StackPanel>
-                            <ProgressBar x:Name="Voice" Grid.Row="1" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" AutomationProperties.Name="微信声音" />
+                            <ProgressBar x:Name="Voice" Grid.Row="1" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" AutomationProperties.Name="通话声音" />
                             <ProgressBar x:Name="Mic" Grid.Row="1" Grid.Column="1" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" AutomationProperties.Name="我的麦克风" />
                         </Grid>
                     </StackPanel>

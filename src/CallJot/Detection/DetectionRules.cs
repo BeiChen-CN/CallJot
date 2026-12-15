@@ -50,8 +50,8 @@ internal sealed class DetectionRules
         private static bool IsWindow(string value) => IsClass(value) && value.Contains("Window", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly Definition Defaults = new(1, [WeixinCallDetector.WindowClass], [WeixinCallDetector.TrayClass],
-        [WeixinCallDetector.DurationClassName], ["mmui::VOIPVideoStreamView"],
+    private static readonly Definition Defaults = new(1, [CallDetector.WindowClass], [CallDetector.TrayClass],
+        [CallDetector.DurationClassName], ["mmui::VOIPVideoStreamView"],
         ["关闭摄像头", "摄像头已开", "切换到语音通话", "切换为语音通话", "切换到语音", "關閉攝影機", "切換到語音通話",
          "Camera is on", "Turn Off Camera", "Switch to Voice Call", "Switch to Voice"], ["voip_caller_name"], 2, 2, 5);
     internal static DetectionRules BuiltIn { get; } = new(Defaults, "内置规则");

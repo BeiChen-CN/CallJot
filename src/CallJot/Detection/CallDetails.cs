@@ -2,7 +2,7 @@ using System.Windows.Automation;
 
 namespace CallJot.Detection;
 
-internal sealed record CallDetails(nint Window, int WindowPid, bool IsVideo, string? Contact)
+internal sealed record CallDetails(nint Window, int WindowPid, bool IsVideo, string? Contact, string? ContactId = null)
 {
     public override string ToString() => $"HWND=0x{Window:X} PID={WindowPid} IsVideo={IsVideo}";
 }
@@ -13,6 +13,7 @@ internal sealed class CallDetailsReader(DetectionRules rules)
     private static readonly CacheRequest Structure = CreateCache();
     private CallDetails? last;
     private TimeSpan nextRead;
+    internal void Reset() => last = null;
 
     private static CacheRequest CreateCache()
     {
@@ -25,10 +26,8 @@ internal sealed class CallDetailsReader(DetectionRules rules)
     }
 
     // The element is the winning visible VOIPWindow with a ready timer, never a tray or chat window.
-    internal CallDetails? Read(CallIdentity? activeCall, CallObservation observation, AutomationElement? window, TimeSpan now)
+    internal CallDetails Read(CallObservation observation, AutomationElement window, TimeSpan now)
     {
-        if (activeCall == null) return last = null;
-        if (window == null) return null;
         var hwnd = observation.CallWindow;
         var pid = observation.WindowPid;
         if (last?.Window != hwnd || last.WindowPid != pid) last = null;
@@ -37,6 +36,8 @@ internal sealed class CallDetailsReader(DetectionRules rules)
         try
         {
             var controls = new CallControls(rules);
+            string? account = null;
+            bool conflict = false;
             using var cache = Structure.Activate();
             foreach (AutomationElement element in window.FindAll(TreeScope.Descendants, Visible))
             {
@@ -45,16 +46,21 @@ internal sealed class CallDetailsReader(DetectionRules rules)
                 controls.AddView(info.ClassName);
                 // Names are fetched only for the identified caller field and call actions.
                 if (CallControls.IsCallerField(info.AutomationId, rules)) controls.AddCaller(element.Current.Name);
+                else if (info.AutomationId is "voip_caller_id" or "voip_caller_wxid")
+                {
+                    string key = element.Current.Name.Trim();
+                    if (!CallSource.Weixin.ValidAccount(key) || account != null && account != key) conflict = true;
+                    else account = key;
+                }
                 else if (!controls.IsVideo && (info.ControlType == ControlType.Button || info.ControlType == ControlType.CheckBox))
                     controls.AddAction(element.Current.Name);
             }
-            if (last != null && last.IsVideo == controls.IsVideo && last.Contact == controls.Contact) return last;
-            return last = new(hwnd, pid, controls.IsVideo, controls.Contact);
+            return last = new(hwnd, pid, controls.IsVideo, controls.Contact, conflict || controls.Contact == null ? null : account);
         }
-        catch (Exception e) when (WeixinCallDetector.IsAccessError(e))
+        catch (Exception e) when (CallDetector.IsAccessError(e))
         {
             // Optional labels can disappear during a refresh. The timer observation remains valid.
-            return last ??= new(hwnd, pid, false, null);
+            return last = new(hwnd, pid, false, null);
         }
     }
 }

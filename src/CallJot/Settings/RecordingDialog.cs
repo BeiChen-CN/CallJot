@@ -51,7 +51,7 @@ internal sealed class RecordingDialog : ContentDialog
         int[] rates = [44100, 48000], bitrates = [96, 128, 192], frames = [15, 24, 30], heights = [360, 540, 720, 1080];
         var rate = Field(audio, "采样率", ["44.1 kHz", "48 kHz"], Array.IndexOf(rates, initial.SampleRate));
         var bitrate = Field(audio, "码率", ["96 kbps", "128 kbps", "192 kbps"], Array.IndexOf(bitrates, initial.Bitrate));
-        var split = new ToggleSwitch { Header = "左右声道分轨录制", OffContent = "混合录制", OnContent = "左声道微信 · 右声道麦克风", IsOn = initial.SplitChannels };
+        var split = new ToggleSwitch { Header = "左右声道分轨录制", OffContent = "混合录制", OnContent = "左声道对方 · 右声道麦克风", IsOn = initial.SplitChannels };
         AutomationProperties.SetName(split, "左右声道分轨录制");
         stack.Children.Add(split);
         var video = Group("视频");

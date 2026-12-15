@@ -22,7 +22,7 @@ public class RecordingCoordinatorTests
         return session;
     }, store, value ?? Settings, folder.FullName);
     [TestCleanup] public void Cleanup() => folder.Delete(true);
-    private static CallStatus Connected(CallIdentity id) => new(new(id.RootProcessId, id.RootStartedUtc), CallPhase.Connected, id);
+    private static CallStatus Connected(CallIdentity id) => new(new(id.RootProcessId, id.RootStartedUtc, id.Source), CallPhase.Connected, id);
 
     private sealed class Session : IRecordingSession
     {
@@ -234,6 +234,99 @@ public class RecordingCoordinatorTests
         await c.AnswerAsync(id, last.Request, true);
         Assert.IsEmpty(folder.GetFiles());
         Assert.IsEmpty(sessions);
+    }
+
+    [TestMethod]
+    public async Task ParallelPlatformsKeepSeparateConsentFilesAndLibraryRecords()
+    {
+        var db = new LibraryDatabase(Path.Combine(folder.FullName, "data"));
+        var settings = Settings with { Sources = new() { QQ = true } };
+        var c = new RecordingCoordinator(() =>
+        {
+            var session = new Session();
+            sessions.Add(session);
+            return session;
+        }, new RecordingStore(db), settings);
+        var qq = id with { Source = CallSource.QQ, RootProcessId = 77 };
+        var weixinCall = Connected(id) with { Details = new(1, 42, false, "同名") };
+        var qqCall = Connected(qq) with { Details = new(2, 77, false, "同名") };
+        await c.ObserveAsync([weixinCall, qqCall]);
+        long first = c.Snapshot.Sessions.Single(s => s.Id == id).Request;
+        await c.AnswerAsync(qq, first, true);
+        Assert.IsEmpty(sessions);
+        await c.AnswerAsync(id, first, true);
+        Assert.AreEqual(42, sessions.Single().Pid);
+        await Accept(c);
+        Assert.AreEqual(77, sessions[1].Pid);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.ConfigureAsync(Settings));
+        await c.StopAsync(qq);
+        await c.ObserveAsync([weixinCall]);
+        Assert.AreEqual(1, sessions[1].Stops);
+        Assert.AreEqual(0, sessions[0].Stops);
+        Assert.AreEqual(RecordingState.Recording, c.Snapshot.Sessions.Single().State);
+        await c.ShutdownAsync();
+        var files = db.Query().ToDictionary(f => f.Source!);
+        Assert.AreNotEqual(files["微信"].RecordingId, files["QQ"].RecordingId);
+        Assert.AreNotEqual(files["微信"].Path, files["QQ"].Path);
+        Assert.IsTrue(files.Values.All(f => f.Contact == "同名" && File.Exists(f.Path)));
+    }
+
+    [TestMethod]
+    public async Task IgnoreIsSourceScopedAndLosingPeerIdentityRequiresConsent()
+    {
+        var rule = new IgnoreRule(CallSource.QQ, "12345678", "小林");
+        var enabled = Settings with { Sources = new() { QQ = true, Rules = [rule] } };
+        var c = Create(enabled);
+        var qq = id with { Source = CallSource.QQ, RootProcessId = 77 };
+        var peer = new CallDetails(7, 77, false, rule.Label, rule.ContactId);
+        var known = Connected(qq) with { Details = peer };
+        await c.ObserveAsync([known]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        await c.ObserveAsync([known with { Details = peer with { ContactId = null } }]);
+        var request = c.Snapshot.Sessions.Single();
+        Assert.AreEqual(RecordingState.AwaitingConfirmation, request.State);
+        await c.AnswerAsync(qq, request.Request, false);
+        await c.ObserveAsync([known]);
+        await c.ObserveAsync([known with { Details = peer with { ContactId = "22334455" } }]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        await c.RetryAsync(qq);
+        var old = c.Snapshot.Sessions.Single().Request;
+        await c.ConfigureAsync(Settings);
+        await c.ObserveAsync([known]);
+        await c.AnswerAsync(qq, old, true);
+        Assert.IsEmpty(c.Snapshot.Sessions);
+        Assert.IsEmpty(sessions);
+        Assert.IsEmpty(folder.GetFiles());
+    }
+
+    [TestMethod]
+    public async Task ReplacedQqWindowRevokesVideoConsentAndClearsPreviousPeer()
+    {
+        var c = Create(Settings with { Sources = new() { QQ = true } });
+        var qq = id with { Source = CallSource.QQ };
+        await c.ObserveAsync([Connected(qq) with { Details = new(7, 42, true, "小林", "12345678") }]);
+        var first = c.Snapshot.Sessions.Single();
+        await c.ObserveAsync([Connected(qq) with { Details = new(8, 42, false, null) }]);
+        var second = c.Snapshot.Sessions.Single();
+        Assert.AreNotEqual(first.Request, second.Request);
+        Assert.IsNull(second.Details!.Contact);
+        await c.AnswerAsync(qq, first.Request, true, true);
+        Assert.AreEqual(RecordingState.AwaitingConfirmation, c.Snapshot.Sessions.Single().State);
+        await c.AnswerAsync(qq, second.Request, true, true);
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        Assert.IsEmpty(folder.GetFiles());
+    }
+
+    [TestMethod]
+    public async Task ActiveCaptureEndsOnPeerChangeAndNeverFollowsTheNewAccount()
+    {
+        var qq = id with { Source = CallSource.QQ };
+        var c = Create(Settings with { Sources = new() { QQ = true } });
+        await c.ObserveAsync([Connected(qq) with { Details = new(7, 42, false, "同名", "12345678") }]);
+        await Accept(c);
+        await c.ObserveAsync([Connected(qq) with { Details = new(7, 42, false, "同名", "87654321") }]);
+        Assert.AreEqual(1, sessions.Single().Stops);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
     }
 
     [TestMethod]

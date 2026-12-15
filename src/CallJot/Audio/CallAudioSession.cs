@@ -211,7 +211,7 @@ internal sealed class CallAudioSession : IRecordingSession
             if (peak > Volatile.Read(ref meter)) Volatile.Write(ref meter, peak);
         }, error =>
         {
-            if (!closing || error != null) Fail(error ?? new IOException(remote ? "微信音频意外停止" : "麦克风意外停止"));
+            if (!closing || error != null) Fail(error ?? new IOException(remote ? "通话音频意外停止" : "麦克风意外停止"));
         });
     }
 

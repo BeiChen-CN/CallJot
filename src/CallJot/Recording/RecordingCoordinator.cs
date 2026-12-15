@@ -22,7 +22,7 @@ internal record RecorderSnapshot(AppSettings Settings, CallPhase Phase, Recordin
 
 internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFactory, RecordingStore store, AppSettings initial,
     string? historyDirectory = null, Func<CallDetails, RecordingOptions, IRecordingSession>? videoFactory = null,
-    Func<string,long>? availableSpace = null)
+    Func<string,long>? availableSpace = null, DetectionRules? detectionRules = null)
 {
     private sealed class Entry(CallIdentity id)
     {
@@ -35,6 +35,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal string? Contact;
         internal LibraryDatabase? Database;
         internal bool CanConfirm;
+        internal bool Ignored;
         internal bool LowSpace;
         internal long LastCheck;
         internal RecordingOptions Options = new();
@@ -46,7 +47,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private AppSettings settings = initial;
     private bool exiting;
     private long nextRequest;
-    private CallPhase phase = CallPhase.WeixinUnavailable;
+    private CallPhase phase = CallPhase.SourceUnavailable;
     private string? result;
     internal event Action<RecorderSnapshot>? Changed;
     internal event Action<CallIdentity, float, float>? Levels;
@@ -76,9 +77,16 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     entry.Status = entry.Status with { State = RecordingState.Suppressed };
                     changed = true;
                 }
-                bool canResume = entry.CanConfirm && (!entry.Status.Video ||
-                    observation.Details != null && observation.Details.Window == entry.Status.Details?.Window &&
-                    observation.Details.WindowPid == entry.Status.Details.WindowPid);
+                if (entry.Session != null && entry.Status.Details is { } target && observation.Details is { } live &&
+                    (target.Window != live.Window || target.WindowPid != live.WindowPid ||
+                     target.ContactId != null && live.ContactId != null && target.ContactId != live.ContactId ||
+                     entry.Status.Video && !live.IsVideo))
+                {
+                    await Stop(entry, RecordingState.Suppressed);
+                    changed = true;
+                }
+                bool canResume = entry.CanConfirm && (!entry.Status.Video || observation.Details is { IsVideo: true } &&
+                    observation.Details.Window == entry.Status.Details?.Window && observation.Details.WindowPid == entry.Status.Details.WindowPid);
                 if (entry.Status.CanResume != canResume)
                 {
                     entry.Status = entry.Status with { CanResume = canResume };
@@ -102,16 +110,14 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                 }
                 if (entry.Session == null && observation.Details is { } details && entry.Status.Details != details)
                 {
-                    var old = entry.Status.Details;
-                    var merged = details with { Contact = details.Contact ?? old?.Contact };
-                    if (merged != old)
-                    {
-                        entry.Status = entry.Status with { Details = merged };
-                        if (entry.Status.State == RecordingState.AwaitingConfirmation &&
-                            (old?.Window != merged.Window || old?.WindowPid != merged.WindowPid || (merged.IsVideo && old?.IsVideo != true)))
-                            RequestConfirmation(entry);
-                        changed = true;
-                    }
+                    entry.Status = entry.Status with { Details = details };
+                    if (entry.Status.State == RecordingState.AwaitingConfirmation) RequestConfirmation(entry);
+                    changed = true;
+                }
+                if (entry.Ignored && entry.CanConfirm && settings.AutoRecordEnabled && !settings.Sources.Ignore(id.Source, observation.Details))
+                {
+                    RequestConfirmation(entry);
+                    changed = true;
                 }
                 if (entry.Status.Stale != observation.IsStale)
                 {
@@ -128,12 +134,13 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         }
         foreach (var item in observations)
         {
-            if (item.ActiveCall is not { } id || entries.ContainsKey(id)) continue;
+            if (item.ActiveCall is not { } id || entries.ContainsKey(id) || !settings.Sources.Enabled(id.Source)) continue;
             foreach (var old in entries.Where(e => !e.Value.Status.Active).Select(e => e.Key).ToArray()) entries.Remove(old);
             var entry = entries[id] = new Entry(id);
             entry.Status = entry.Status with { Details = item.Details };
             entry.CanConfirm = item.CanConfirm && !item.IsStale;
-            if (settings.AutoRecordEnabled && entry.CanConfirm) RequestConfirmation(entry);
+            entry.Ignored = settings.Sources.Ignore(id.Source, item.Details);
+            if (settings.AutoRecordEnabled && entry.CanConfirm && !entry.Ignored) RequestConfirmation(entry);
             else entry.Status = entry.Status with { State = RecordingState.Suppressed };
             changed = true;
         }
@@ -227,6 +234,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
 
     private void RequestConfirmation(Entry entry)
     {
+        entry.Ignored = false;
         entry.Status = entry.Status with { State = RecordingState.AwaitingConfirmation, Request = ++nextRequest, Started = 0, Offset = default };
     }
 
@@ -257,12 +265,27 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     internal Task ConfigureAsync(AppSettings value) => Serialize(async () =>
     {
         if (entries.Values.Any(e => e.Session != null) &&
-            (settings.MicrophoneDeviceId != value.MicrophoneDeviceId || settings.OutputDirectory != value.OutputDirectory))
-            throw new InvalidOperationException("录音中无法更改麦克风或目录");
+            (settings.MicrophoneDeviceId != value.MicrophoneDeviceId || settings.OutputDirectory != value.OutputDirectory || settings.Sources != value.Sources))
+            throw new InvalidOperationException("录制期间无法更改通话来源、麦克风或目录");
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
+        bool sourceChanged = settings.Sources != value.Sources;
         bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||
             value.Recording != settings.Recording || value.Offline != settings.Offline;
         settings = value;
+        if (sourceChanged)
+        {
+            foreach (var (id, entry) in entries.ToArray())
+            {
+                if (!settings.Sources.Enabled(id.Source)) entries.Remove(id);
+                else if (entry.Status.State == RecordingState.AwaitingConfirmation && settings.Sources.Ignore(id.Source, entry.Status.Details))
+                {
+                    entry.Ignored = true;
+                    entry.Status = entry.Status with { State = RecordingState.Suppressed };
+                }
+                else if (entry.Ignored && settings.AutoRecordEnabled && entry.CanConfirm && !settings.Sources.Ignore(id.Source, entry.Status.Details))
+                    RequestConfirmation(entry);
+            }
+        }
         if (scopeChanged)
             foreach (var pending in entries.Values.Where(e => e.Status.State == RecordingState.AwaitingConfirmation))
                 RequestConfirmation(pending);
@@ -270,7 +293,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             foreach (var entry in entries.Values.Where(e => e.Status.Active))
             {
-                if (value.AutoRecordEnabled && entry.CanConfirm && entry.Session == null && entry.Status.State != RecordingState.AwaitingConfirmation)
+                if (value.AutoRecordEnabled && entry.CanConfirm && entry.Session == null && entry.Status.State != RecordingState.AwaitingConfirmation &&
+                    !value.Sources.Ignore(entry.Status.Id.Source, entry.Status.Details))
                     RequestConfirmation(entry);
                 else if (!value.AutoRecordEnabled && entry.Status.State == RecordingState.AwaitingConfirmation)
                     entry.Status = entry.Status with { State = RecordingState.Suppressed };
@@ -300,7 +324,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.LowSpace = DiskGuard.Low(options, video, TimeSpan.Zero, free);
             if (entry.LowSpace) result = "磁盘空间不足，请尽快释放空间";
             entry.LastCheck = Environment.TickCount64 - 2000;
-            if (video && (details == null || details.Window == 0 || details.WindowPid <= 0 || entry.Status.Stale))
+            if (video && (details is not { IsVideo: true, Window: not 0, WindowPid: > 0 } || entry.Status.Stale))
                 throw new InvalidOperationException("通话窗口不可用，请恢复窗口后重试");
             string path = store.Reserve(settings.OutputDirectory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
             entry.Attempt++;
@@ -309,11 +333,18 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.Database = store.Library;
             entry.Database?.BeginCapture(path);
             entry.Status = entry.Status with { Path = path };
-            IRecordingSession CreateSegment() => video
-                ? videoFactory?.Invoke(details!, options) ?? new VideoSession(details!.Window, details.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
-                : sessionFactory?.Invoke() ?? new CallAudioSession(options.SplitChannels);
-            var session = entry.Session = new SegmentedSession(CreateSegment, options, video);
             var id = entry.Status.Id;
+            IRecordingSession CreateSegment()
+            {
+                if (video && videoFactory != null) return videoFactory(details!, options);
+                if (!video && sessionFactory != null) return sessionFactory();
+                if (details == null) throw new IOException("无法确认通话窗口");
+                CallDetector.VerifyTarget(id, details, video, detectionRules ?? DetectionRules.BuiltIn);
+                return video
+                    ? new VideoSession(details.Window, details.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
+                    : new CallAudioSession(options.SplitChannels);
+            }
+            var session = entry.Session = new SegmentedSession(CreateSegment, options, video);
             session.Levels += (remote, mic) => Levels?.Invoke(id, remote, mic);
             session.Failed += error => _ = Task.Run(() => Serialize(async () =>
             {
@@ -351,7 +382,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             try
             {
-                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks, durations);
+                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label());
                 entry.Marks = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidDataException)

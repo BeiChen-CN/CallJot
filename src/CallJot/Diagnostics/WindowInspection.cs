@@ -6,13 +6,13 @@ namespace CallJot.Diagnostics;
 
 internal static class WindowInspection
 {
-    internal static string Capture(CancellationToken token, DetectionRules rules)
+    internal static string Capture(CancellationToken token, DetectionRules rules, Settings.SourceSettings sources)
     {
         var result = new StringBuilder().AppendLine($"[窗口结构 · {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}]");
         try
         {
-            var windows = WeixinCallDetector.WindowsByRoot();
-            if (windows.Count == 0) return result.Append("未检测到微信进程").ToString();
+            var windows = CallDetector.WindowsByRoot(sources);
+            if (windows.Count == 0) return result.Append("未检测到已启用的通话来源").ToString();
             var cache = new CacheRequest();
             cache.Add(AutomationElement.ProcessIdProperty);
             cache.Add(AutomationElement.ClassNameProperty);
@@ -24,7 +24,7 @@ internal static class WindowInspection
             int remaining = 200;
             foreach (var (root, handles) in windows)
             {
-                result.AppendLine($"微信根 PID {root.Id} · {handles.Count} 个顶层窗口");
+                result.AppendLine($"{root.Source.Label()} 根 PID {root.Id} · {handles.Count} 个顶层窗口");
                 foreach (var hwnd in handles)
                 {
                     token.ThrowIfCancellationRequested();
@@ -32,29 +32,36 @@ internal static class WindowInspection
                     try
                     {
                         var window = AutomationElement.FromHandle(hwnd);
+                        if (CallDetector.GetWindowThreadProcessId(hwnd, out int owner) == 0 || window.Cached.ProcessId != owner) continue;
                         var cls = window.Cached.ClassName;
                         result.Append($"HWND=0x{hwnd:X} ");
                         Describe(window, result);
                         // Never walk the main window, chat or contact lists.
-                        if (!cls.StartsWith("mmui::VOIP", StringComparison.OrdinalIgnoreCase) &&
-                            !rules.IsCallWindow(cls) && !rules.IsTray(cls)) continue;
+                        if (root.Source == CallSource.QQ)
+                        {
+                            bool match = QqAdapter.IsCallWindow(cls, window.Current.Name);
+                            result.AppendLine(match ? "  QQ 单人通话窗口匹配" : "  未匹配 QQ 通话窗口，已跳过内容");
+                            if (!match) continue;
+                        }
+                        else if (!cls.StartsWith("mmui::VOIP", StringComparison.OrdinalIgnoreCase) &&
+                                 !rules.IsCallWindow(cls) && !rules.IsTray(cls)) continue;
                         foreach (AutomationElement child in window.FindAll(TreeScope.Descendants, Condition.TrueCondition))
                         {
                             token.ThrowIfCancellationRequested();
                             if (remaining-- == 0) return result.Append("已达到 200 项显示上限").ToString();
-                            Describe(child, result.Append("  "));
+                            if (child.Cached.ProcessId == owner) Describe(child, result.Append("  "));
                         }
                     }
-                    catch (Exception e) when (WeixinCallDetector.IsAccessError(e))
+                    catch (Exception e) when (CallDetector.IsAccessError(e))
                     {
                         result.AppendLine("窗口已关闭或暂不可读");
                     }
                 }
             }
         }
-        catch (Exception e) when (WeixinCallDetector.IsAccessError(e))
+        catch (Exception e) when (CallDetector.IsAccessError(e))
         {
-            result.AppendLine("无法读取微信进程或窗口，请稍后刷新。");
+            result.AppendLine("无法读取通话进程或窗口，请稍后刷新。");
         }
         return result.ToString();
     }
@@ -68,11 +75,13 @@ internal static class WindowInspection
 
     // Automation IDs can be assigned dynamically by Weixin. Only expose call-control tokens.
     internal static string ControlId(string value) => string.IsNullOrEmpty(value) ? "—" :
+        value is "call-duration" or "call-timer" or "call-status" or "call-peer-name" or "call-peer-uin" ? value :
         value.StartsWith("voip_", StringComparison.OrdinalIgnoreCase) ? Identifier(value) : "已省略";
 
     internal static string Identifier(string value)
     {
         if (string.IsNullOrEmpty(value)) return "—";
+        if (value == "Chrome_WidgetWin_1") return value;
         if (value.Length > 80 || value.StartsWith("wxid_", StringComparison.OrdinalIgnoreCase)) return "已省略";
         foreach (char c in value)
             if (!char.IsAsciiLetter(c) && c is not ('_' or ':' or '.' or '-')) return "已省略";

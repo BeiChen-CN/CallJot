@@ -1,14 +1,16 @@
 namespace CallJot.Detection;
 
-internal enum CallPhase { WeixinUnavailable, Idle, Pending, Connected, DetectionUnavailable }
+internal enum CallPhase { SourceUnavailable, Idle, Pending, Connected, DetectionUnavailable }
 internal sealed record CallObservation(int RootProcessId, DateTime RootStartedUtc, nint CallWindow,
     bool RootExists, bool WindowExists, bool HasDurationControl, bool DurationReady,
     bool IsMinimized, bool IsHidden, bool ReadSucceeded)
 {
     internal int WindowPid { get; init; }
+    internal CallSource Source { get; init; }
+    internal QqEvidence QqEvidence { get; init; }
 }
-internal sealed record CallIdentity(int RootProcessId, DateTime RootStartedUtc, long Sequence);
-internal readonly record struct ProcessRoot(int Id, DateTime StartedUtc);
+internal sealed record CallIdentity(int RootProcessId, DateTime RootStartedUtc, long Sequence, CallSource Source = CallSource.Weixin);
+internal readonly record struct ProcessRoot(int Id, DateTime StartedUtc, CallSource Source = CallSource.Weixin);
 internal record CallStatus(ProcessRoot Root, CallPhase Phase, CallIdentity? ActiveCall, bool IsStale = false,
     CallDetails? Details = null, bool CanConfirm = true);
 
@@ -19,6 +21,7 @@ internal sealed class CallStateMachine(DetectionRules rules)
     private TimeSpan? missingSince, unreadableSince;
     internal int Confirmations { get; private set; }
     private long sequence;
+    private (nint Window, int Pid) candidate;
     private ProcessRoot? root;
     public CallIdentity? ActiveCall { get; private set; }
     public nint TrackedWindow { get; private set; }
@@ -31,7 +34,7 @@ internal sealed class CallStateMachine(DetectionRules rules)
             o.RootExists && o.ReadSucceeded && o.WindowExists && !o.IsHidden && !o.IsMinimized &&
             o.HasDurationControl && o.DurationReady && o.CallWindow != 0 && o.CallWindow == TrackedWindow &&
             details != null && details.Window == o.CallWindow && o.WindowPid > 0 && details.WindowPid == o.WindowPid;
-        return new(new(o.RootProcessId, o.RootStartedUtc), phase, ActiveCall, IsStale, details, canConfirm);
+        return new(new(o.RootProcessId, o.RootStartedUtc, o.Source), phase, ActiveCall, IsStale, details, canConfirm);
     }
 
     private void Reset()
@@ -46,10 +49,10 @@ internal sealed class CallStateMachine(DetectionRules rules)
     public CallPhase Observe(CallObservation observation, TimeSpan now)
     {
         var o = observation;
-        var current = new ProcessRoot(o.RootProcessId, o.RootStartedUtc);
-        if (root != current || !o.RootExists) Reset();
+        var current = new ProcessRoot(o.RootProcessId, o.RootStartedUtc, o.Source);
+        if (root != current || !o.RootExists || o.QqEvidence is QqEvidence.OtherPage or QqEvidence.Inactive) Reset();
         root = current;
-        if (!o.RootExists) return CallPhase.WeixinUnavailable;
+        if (!o.RootExists) return CallPhase.SourceUnavailable;
 
         bool visible = o.WindowExists && !o.IsHidden && !o.IsMinimized;
         bool readable = o.ReadSucceeded && visible;
@@ -79,9 +82,14 @@ internal sealed class CallStateMachine(DetectionRules rules)
             if (!o.ReadSucceeded || (o.WindowExists && !visible)) return CallPhase.DetectionUnavailable;
             return visible ? CallPhase.Pending : CallPhase.Idle;
         }
+        if (candidate != (o.CallWindow, o.WindowPid))
+        {
+            candidate = (o.CallWindow, o.WindowPid);
+            Confirmations = 0;
+        }
         if (++Confirmations < rules.ConfirmationSamples) return CallPhase.Pending;
         TrackedWindow = o.CallWindow;
-        ActiveCall = new(current.Id, current.StartedUtc, ++sequence);
+        ActiveCall = new(current.Id, current.StartedUtc, ++sequence, current.Source);
         return CallPhase.Connected;
     }
 }

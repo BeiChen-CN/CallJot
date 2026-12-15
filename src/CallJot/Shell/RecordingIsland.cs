@@ -722,7 +722,7 @@ internal sealed class RecordingIsland : IDisposable
                 }
                 return;
             }
-            Meter(g, "微信", remote, model.shownVoice, -33);
+            Meter(g, "对方", remote, model.shownVoice, -33);
             Meter(g, "麦克风", local, model.shownMic, -15);
             float lift = (1 - (float)model.opacity) * 12;
             g.TranslateTransform(0, lift);

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Animation;
 using CallJot.Recording;
+using CallJot.Detection;
 using CallJot.Settings;
 using Windows.System;
 
@@ -45,16 +46,19 @@ public sealed partial class ConfirmationWindow : Window
         else
         {
             if (multiple) Caption.Text = $"通话录制 · 进程 {call.Id.RootProcessId}";
-            ApplicationAudio.Text = $"微信（Weixin.exe，PID {call.Id.RootProcessId}）及子进程，可能含提示音";
+            string app = call.Id.Source.Label();
+            ApplicationAudio.Text = $"{app}（{call.Id.Source.Image()}，PID {call.Id.RootProcessId}）及子进程，可能含提示音";
+            CallState.Text = $"{app}通话已接通";
             if (call is { Active: true, Stale: false, State: RecordingState.AwaitingConfirmation,
                 Details: { Window: not 0, WindowPid: > 0 } details })
             {
                 windowLabel = $"0x{details.Window:X}（PID {details.WindowPid}）";
                 Contact.Text = details.Contact ?? "";
+                Choices.Visibility = details.IsVideo ? Visibility.Visible : Visibility.Collapsed;
                 if (details.IsVideo)
                 {
                     CallIcon.Glyph = "\uE714";
-                    CallState.Text = "视频通话已接通";
+                    CallState.Text = $"{app}视频通话已接通";
                     Question.Text = "选择录制方式";
                 }
             }
@@ -135,7 +139,7 @@ public sealed partial class ConfirmationWindow : Window
         WindowScope.Text = windowLabel + (video ? " · 仅录此窗口画面" : " · 不录画面");
         string format = video ? options.Video.ToString() : options.Audio.ToString();
         OutputMode.Text = format.ToUpperInvariant() + (options.SplitChannels
-            ? " · 分轨，左声道微信，右声道麦克风" : " · 微信和麦克风混音");
+            ? " · 分轨，左声道对方，右声道麦克风" : " · 通话声音与麦克风混音");
         AcceptLabel.Text = preview ? "模拟确认" : video ? "确认录视频" : "确认录音";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Accept, AcceptLabel.Text);
     }

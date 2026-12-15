@@ -7,6 +7,7 @@ internal sealed record AppSettings
     public bool AutoRecordEnabled { get; init; } = true;
     public bool Offline { get; init; }
     public ShortcutSettings Shortcuts { get; init; } = new();
+    public SourceSettings Sources { get; init; } = new();
     public string OutputDirectory { get; init; } = UserPaths.Recordings;
     public string? MicrophoneDeviceId { get; init; }
     public RecordingOptions Recording { get; init; } = new();
@@ -29,6 +30,11 @@ internal sealed record AppSettings
             {
                 warning = "录制参数无效，已恢复默认值。";
                 settings = settings with { Recording = new() };
+            }
+            if (settings.Sources is not { IsValid: true })
+            {
+                warning = "来源或联系人规则无效，已恢复默认提醒。";
+                settings = settings with { Sources = new() };
             }
             if (settings.Shortcuts is not { IsValid: true })
             {

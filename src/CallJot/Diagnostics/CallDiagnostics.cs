@@ -25,9 +25,11 @@ public sealed partial class CallDiagnostics : Window
     private QualitySnapshot quality = null!;
     private long lastQuality;
 
-    internal CallDiagnostics(WeixinCallDetector detector)
+    private readonly CallDetector detector;
+    internal CallDiagnostics(CallDetector detector)
     {
         InitializeComponent();
+        this.detector = detector;
         rules = detector.Rules;
         report = new(rules);
         RuleStatus.Text = report.RuleStatus;
@@ -93,6 +95,7 @@ public sealed partial class CallDiagnostics : Window
         SampleTime.Text = $"上次更新 {report.Current!.Time:HH:mm:ss.fff}";
         if (!changed) return;
         Summary.Text = report.Summary;
+        RuleStatus.Text = report.RuleStatus;
         Advice.Text = report.Advice;
         ColumnLabels.Visibility = report.Rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RootRows.ItemsSource = report.Rows;
@@ -138,7 +141,7 @@ public sealed partial class CallDiagnostics : Window
         var token = closing.Token;
         try
         {
-            var value = await Task.Run(() => WindowInspection.Capture(token, rules), token).WaitAsync(token);
+            var value = await Task.Run(() => WindowInspection.Capture(token, rules, detector.Sources), token).WaitAsync(token);
             if (token.IsCancellationRequested) return;
             Structure.Text = value;
             Structure.Visibility = Visibility.Visible;

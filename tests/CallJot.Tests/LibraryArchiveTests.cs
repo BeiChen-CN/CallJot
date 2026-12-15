@@ -70,6 +70,7 @@ public class LibraryArchiveTests
         {
             AutoRecordEnabled = false, OutputDirectory = Path.GetDirectoryName(active.Path)!, MicrophoneDeviceId = "old-device",
             Ai = new() { Mode = ModelMode.Chat, Url = "https://example.invalid/v1", Model = "test", EncryptedKey = "secret-key" },
+            Sources = new() { QQ = true, Rules = [new(Detection.CallSource.Weixin, "wxid_private", "private-peer")] },
             Recording = new() { SplitChannels = true, SampleRate = 44100 },
             Appearance = new() { Mode = ThemeMode.Dark, BackgroundPath = Path.Combine(root.FullName, "private-image.png") },
             Island = new() { Monitor = "old-monitor", Scale = 110 }
@@ -79,7 +80,7 @@ public class LibraryArchiveTests
         using (var stream = new StreamReader(zip.GetEntry("manifest.json")!.Open()))
         {
             string json = stream.ReadToEnd();
-            foreach (var value in new[] { "secret-key", "old-device", "private-image", "old-monitor", "old-a" })
+            foreach (var value in new[] { "secret-key", "old-device", "private-image", "old-monitor", "old-a", "wxid_private", "private-peer" })
                 Assert.IsFalse(json.Contains(value, StringComparison.Ordinal));
         }
         var target = Database("clean");

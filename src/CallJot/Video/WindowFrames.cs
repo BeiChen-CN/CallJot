@@ -39,7 +39,7 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
         finally { Marshal.Release(handle); }
         CheckOwner();
         size = item.Size;
-        if (size.Width <= 0 || size.Height <= 0) throw new IOException("请先恢复微信通话窗口");
+        if (size.Width <= 0 || size.Height <= 0) throw new IOException("请先恢复通话窗口");
         item.Closed += OnClosed;
         device = CreateDevice();
         pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 2, size);
@@ -50,7 +50,7 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
         while (current == null)
         {
             token.ThrowIfCancellationRequested();
-            if (closed) throw new IOException("微信通话窗口已关闭");
+            if (closed) throw new IOException("通话窗口已关闭");
             if (Environment.TickCount64 >= deadline) throw new TimeoutException("未收到通话画面，请恢复窗口后重试");
             await UpdateAsync();
             if (current == null) await Task.Delay(15, token);
@@ -59,8 +59,8 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
 
     private void CheckOwner()
     {
-        if (windowPid <= 0 || WeixinCallDetector.GetWindowThreadProcessId(hwnd, out int pid) == 0 || pid != windowPid)
-            throw new IOException("微信通话窗口已失效");
+        if (windowPid <= 0 || CallDetector.GetWindowThreadProcessId(hwnd, out int pid) == 0 || pid != windowPid)
+            throw new IOException("通话窗口已失效");
     }
 
     private void OnClosed(GraphicsCaptureItem sender, object args) => closed = true;
