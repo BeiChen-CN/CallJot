@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using CallJot.Detection;
 using CallJot.Recording;
+using CallJot.Diagnostics;
 using Windows.System;
 using Forms = System.Windows.Forms;
 
@@ -140,7 +141,7 @@ public sealed partial class TrayPanel : Window
             Motion.Pulse(Pulse, state == RecordingState.Recording);
         }
         Time.Text = CallView.TimeText(session);
-        var hint = CallView.ResumeHint(session);
+        var hint = session is { Alert: not CaptureAlert.None } ? session.Alert.Detail() : CallView.ResumeHint(session);
         Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · {hint ?? $"共 {sessions.Length} 路"}" :
             session?.Error ?? hint ?? (session?.Stale == true ? "通话状态暂不可读" : result ??
             (session?.Path != null ? Path.GetFileName(session.Path) : savedFiles));

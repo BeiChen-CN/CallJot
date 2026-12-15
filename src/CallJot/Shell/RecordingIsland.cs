@@ -54,6 +54,7 @@ internal sealed class RecordingIsland : IDisposable
     private readonly Forms.Timer feedback = new() { Interval = 1400 };
     private bool canControl, paused, canResume;
     private string? notice;
+    private string? warning;
     private float voice, mic;
     private float shownVoice, shownMic, feedbackProgress;
     private long lastFrame, feedbackStart;
@@ -152,8 +153,10 @@ internal sealed class RecordingIsland : IDisposable
         Render();
     }
 
-    internal void Update(string? status, string elapsed, bool active = false, bool paused = false, bool canResume = true)
+    internal void Update(string? status, string elapsed, bool active = false, bool paused = false, bool canResume = true, string alert = "")
     {
+        var next = alert.Length == 0 ? null : alert;
+        if (warning != next) { warning = next; if (this.status != null) Render(); }
         if (status == null)
         {
             if (showingPreview) return;
@@ -695,7 +698,8 @@ internal sealed class RecordingIsland : IDisposable
             if (!open && Style == IslandStyle.Compact)
             {
                 Indicator(g, model, -50, 0);
-                g.DrawString(model.notice ?? model.elapsed, small, Ink, PointF.Empty, align);
+                if (model.warning != null) g.DrawString(model.warning, label, Ink, PointF.Empty, align);
+                else g.DrawString(model.notice ?? model.elapsed, small, Ink, PointF.Empty, align);
                 float h = 4 + 13 * MathF.Sqrt(Math.Clamp(Math.Max(model.shownVoice, model.shownMic), 0, 1));
                 g.FillRoundedRectangle(remote, new RectangleF(48, -h / 2, 4, h), new SizeF(2, 2));
                 return;
@@ -704,7 +708,9 @@ internal sealed class RecordingIsland : IDisposable
             float dot = open ? -146 : -80;
             Indicator(g, model, dot, y);
             float rise = (1 - model.feedbackProgress) * (1 - model.feedbackProgress) * 8;
-            g.DrawString(model.notice ?? model.status, label, model.notice == null ? secondary : remote, new PointF(open ? -105 : -45, y + rise), align);
+            g.DrawString(model.warning ?? model.notice ?? model.status, label,
+                model.warning != null ? Style == IslandStyle.Porcelain ? Brushes.DarkRed : Brushes.Gold : model.notice == null ? secondary : remote,
+                new PointF(open ? -105 : -45, y + rise), align);
             g.DrawString(model.elapsed, open ? large : small, Ink, new PointF(open ? 3 : 19, y), align);
             if (!open)
             {

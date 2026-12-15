@@ -18,6 +18,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
 
     internal void EndAudio() => ended = true;
     internal long WrittenFrames => audioPosition;
+    internal double OutputSkewMs => Volatile.Read(ref videoIndex) * 1000d / fps - Volatile.Read(ref audioPosition) * 1000d / Rate;
 
     internal static MediaEncodingProfile Profile(string path, int width, int height, int fps)
     {

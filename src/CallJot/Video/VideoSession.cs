@@ -15,6 +15,10 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private string? wav;
     private Exception? failure;
     private volatile bool ending;
+    internal Diagnostics.CaptureQuality? Quality => (audio as CallAudioSession)?.Quality;
+    internal double OutputSkewMs => movie?.OutputSkewMs ?? 0;
+    internal bool IsMinimized => !frames.Closed && WeixinCallDetector.GetWindowThreadProcessId(hwnd, out int pid) != 0 && pid == windowPid && IsIconic(hwnd);
+    [System.Runtime.InteropServices.DllImport("user32")] private static extern bool IsIconic(nint handle);
     internal Func<string>? NextSegment { get; set; }
     internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromMinutes(2);
 

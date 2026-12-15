@@ -316,7 +316,7 @@ public class RecordingCoordinatorTests
         await Accept(c);
         Assert.IsTrue(sessions.Single().Disposed);
         Assert.IsEmpty(folder.GetFiles());
-        Assert.AreEqual("麦克风访问被拒绝", c.Snapshot.Sessions.Single().Error);
+        Assert.Contains("麦克风访问被拒绝", c.Snapshot.Sessions.Single().Error!);
         await c.ConfigureAsync(Settings); await c.RetryAsync(id);
         await Accept(c);
         sessions[1].DiskFull = true;

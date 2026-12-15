@@ -22,7 +22,7 @@ internal sealed class RecordingDialog : ContentDialog
         foreach (string key in new[] { "日期", "时间", "联系人", "类型", "重置" })
         {
             var button = new Button { Content = key };
-            button.Click += (_, _) =>
+             button.Click += (_, _) =>
             {
                 if (key == "重置") template.Text = RecordingOptions.DefaultName;
                 else
@@ -58,13 +58,18 @@ internal sealed class RecordingDialog : ContentDialog
         var container = Field(video, "视频格式", ["MP4", "WMV"], (int)initial.Video);
         var fps = Field(video, "帧率", ["15 fps", "24 fps", "30 fps"], Array.IndexOf(frames, initial.FrameRate));
         var resolution = Field(video, "分辨率", ["360p", "540p", "720p", "1080p"], Array.IndexOf(heights, initial.Height));
+        int[] limits = [250, 500, 1000];
+        var thresholds = new Grid();
+        var skew = Field(thresholds, "音画偏差提醒阈值", ["250 ms", "500 ms", "1000 ms"], Array.IndexOf(limits, initial.SkewThresholdMs));
+        stack.Children.Add(thresholds);
         void Refresh()
         {
             Value = new()
             {
                 Template = template.Text.Trim(), Audio = (AudioFormat)format.SelectedIndex, SplitChannels = split.IsOn,
                 SampleRate = rates[rate.SelectedIndex], Bitrate = bitrates[bitrate.SelectedIndex],
-                Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex]
+                Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex],
+                SkewThresholdMs = limits[skew.SelectedIndex]
             };
             bitrate.IsEnabled = Value.Audio != AudioFormat.Wav;
             IsPrimaryButtonEnabled = Value.Valid;
@@ -73,7 +78,7 @@ internal sealed class RecordingDialog : ContentDialog
         }
         template.TextChanged += (_, _) => Refresh();
         split.Toggled += (_, _) => Refresh();
-        foreach (var field in new[] { format, rate, bitrate, container, fps, resolution }) field.SelectionChanged += (_, _) => Refresh();
+        foreach (var field in new[] { format, rate, bitrate, container, fps, resolution, skew }) field.SelectionChanged += (_, _) => Refresh();
         Refresh();
     }
 

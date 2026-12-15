@@ -240,8 +240,10 @@ public sealed partial class MainWindow : Window
             }
         }
         islandCall = count == 1 && visible?.State is RecordingState.Recording or RecordingState.Paused ? visible : null;
+        var warning = CaptureAlert.None;
+        foreach (var s in current.Sessions) if (s.Alert > warning) warning = s.Alert;
         island.Update(visible == null ? null : count > 1 ? $"{count} 路通话" : CallView.Label(visible), elapsed, islandCall != null,
-            islandCall?.State == RecordingState.Paused, islandCall?.CanResume == true);
+            islandCall?.State == RecordingState.Paused, islandCall?.CanResume == true, warning.Short());
     }
 
     private async void ReloadList()

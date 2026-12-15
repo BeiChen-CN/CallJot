@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using CallJot.Detection;
+using CallJot.Diagnostics;
 using CallJot.Audio;
 using CallJot.Video;
 using CallJot.Playback;
@@ -11,7 +12,7 @@ namespace CallJot.Recording;
 internal enum RecordingState { Idle, AwaitingConfirmation, Starting, Recording, Pausing, Paused, Resuming, Stopping, Failed, Suppressed }
 internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Active, bool Stale,
     long Started, string? Path, string? Error, long Request = 0, CallDetails? Details = null, bool Video = false,
-    TimeSpan Offset = default, bool CanResume = false)
+    TimeSpan Offset = default, bool CanResume = false, CaptureAlert Alert = CaptureAlert.None)
 {
     internal bool Busy => State is RecordingState.Starting or RecordingState.Recording or RecordingState.Pausing or
         RecordingState.Paused or RecordingState.Resuming or RecordingState.Stopping;
@@ -88,6 +89,17 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     entry.LastCheck = Environment.TickCount64;
                     changed |= await CheckSpace(entry);
                 }
+                var alert = CaptureAlert.None;
+                if (entry.Session != null && entry.Status.State == RecordingState.Recording)
+                {
+                    alert = entry.Session.Evaluate(entry.Status, observation.Root.Id == id.RootProcessId);
+                    if (entry.LowSpace) alert = CaptureAlert.Disk;
+                }
+                if (entry.Status.Alert != alert)
+                {
+                    entry.Status = entry.Status with { Alert = alert };
+                    changed = true;
+                }
                 if (entry.Session == null && observation.Details is { } details && entry.Status.Details != details)
                 {
                     var old = entry.Status.Details;
@@ -159,7 +171,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             if (entry.Status.State == RecordingState.Recording)
             {
-                entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Pausing };
+                entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Pausing, Alert = CaptureAlert.None };
                 Publish();
                 await session.PauseAsync();
                 entry.Status = entry.Status with { State = RecordingState.Paused, Offset = session.Recorded };
@@ -328,7 +340,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         }
         else if (error == null) return;
 
-        string? message = error?.Message;
+        string? message = error == null ? null : AlertText.Failure(error);
         if (error != null && entry.Status.Path is { } path)
         {
             try { store.Interrupt(path); }
@@ -367,7 +379,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                 }
             }
         }
-        entry.Status = entry.Status with { State = error == null ? target : RecordingState.Failed, Error = message };
+        entry.Status = entry.Status with { State = error == null ? target : RecordingState.Failed, Error = message, Alert = CaptureAlert.None };
         Publish();
     }
 }

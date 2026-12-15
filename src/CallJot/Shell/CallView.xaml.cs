@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using CallJot.Recording;
+using CallJot.Diagnostics;
 using CallJot.Settings;
 
 namespace CallJot.Shell;
@@ -80,7 +81,7 @@ public sealed partial class CallView : UserControl
         Detail.Visibility = Visibility.Collapsed;
         if (s == null) return;
         Signal.Fill = DesktopWindow.Brush(s.State is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");
-        var hint = ResumeHint(s) ?? (s.Stale ? "通话状态暂不可读" : null);
+        var hint = s.Alert != CaptureAlert.None ? s.Alert.Detail() : ResumeHint(s) ?? (s.Stale ? "通话状态暂不可读" : null);
         if (multiple || hint != null)
         {
             Detail.Text = multiple ? $"微信进程 {s.Id.RootProcessId}" + (hint == null ? "" : $" · {hint}") : hint!;

@@ -1,4 +1,5 @@
 using CallJot.Audio;
+using CallJot.Diagnostics;
 using CallJot.Recovery;
 using CallJot.Settings;
 using CallJot.Video;
@@ -19,6 +20,21 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
     private FileStream? lease;
     private RecoveryLog? journal;
     private IRecordingSession? active;
+    private RecordingHealth health = new();
+    private float localPeak, remotePeak;
+
+    internal CaptureAlert Evaluate(RecordingStatus status, bool processAlive)
+    {
+        var capture = active as VideoSession;
+        var quality = (active as CallAudioSession)?.Quality ?? capture?.Quality;
+        if (quality == null) return CaptureAlert.None;
+        var sample = quality.Read((long)(status.Elapsed - status.Offset).TotalMilliseconds,
+            Interlocked.Exchange(ref localPeak, 0), Interlocked.Exchange(ref remotePeak, 0),
+            capture?.IsMinimized == true, capture?.OutputSkewMs ?? 0, processAlive);
+        var alert = health.Evaluate(sample, options.SkewThresholdMs);
+        quality.Report(health, alert, status.Offset);
+        return alert;
+    }
     private Task? stopping;
     private Exception? failed;
     internal IReadOnlyList<TimeSpan> Durations => durations;
@@ -72,7 +88,15 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
                 }
             };
         if (session is CallAudioSession audio) audio.Quality.AudioTarget(options.Audio, options.SampleRate, options.Bitrate);
-        session.Levels += (remote, microphone) => { if (active == session) Levels?.Invoke(remote, microphone); };
+        health = new();
+        localPeak = remotePeak = 0;
+        session.Levels += (remote, microphone) =>
+        {
+            if (active != session) return;
+            if (remote > remotePeak) remotePeak = remote;
+            if (microphone > localPeak) localPeak = microphone;
+            Levels?.Invoke(remote, microphone);
+        };
         session.Failed += error =>
         {
             if (active == session && Interlocked.CompareExchange(ref failed, error, null) == null) Failed?.Invoke(error);

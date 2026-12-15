@@ -82,6 +82,20 @@ internal sealed class CaptureQuality
     private VideoFrameMeter? video;
     private bool selected, split;
     private string? localDevice;
+    private string? healthStatus;
+    internal QualitySample Read(long time, float mic, float remote, bool minimized, double skew, bool processAlive)
+    {
+        var frames = video?.Snapshot() ?? default;
+        return new(time, microphone?.Snapshot().Received ?? 0, process?.Snapshot().Received ?? 0, mic, remote,
+            video != null, minimized, frames.Samples - frames.Repeated, skew, processAlive);
+    }
+
+    internal void Report(RecordingHealth value, CaptureAlert alert, TimeSpan offset)
+    {
+        string warning = alert == CaptureAlert.None ? "" : $" · {alert.Detail()}";
+        healthStatus = video == null ? warning : $"音画输出偏差 {value.Skew:+0;-0;0} ms · 当前持续 {value.SkewDuration} ms · 最长 {value.PeakSkewDuration} ms · 峰值 {value.PeakSkew:+0;-0;0} ms @ {(offset + TimeSpan.FromMilliseconds(value.PeakAt)):c}{warning}";
+    }
+
     internal string Target { get; private set; } = "WAV · PCM16 · 48000 Hz";
 
     internal void AudioTarget(AudioFormat format, int rate, int kbps)
@@ -163,6 +177,7 @@ internal sealed class CaptureQuality
             var frames = video.Snapshot();
             text.AppendLine(frames.Samples == 0 ? "WGC · 暂无视频帧" : $"WGC · 重复帧 {frames.Repeated} / {frames.Samples}");
         }
+        if (!string.IsNullOrEmpty(healthStatus)) text.AppendLine(healthStatus);
         return text.Append("目标编码 · ").Append(Target).Append(split ? " · 左右分轨" : " · 混音").ToString();
     }
 }
