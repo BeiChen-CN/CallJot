@@ -14,7 +14,8 @@ internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Acti
 internal record RecorderSnapshot(AppSettings Settings, CallPhase Phase, RecordingStatus[] Sessions, string? Result);
 
 internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFactory, RecordingStore store, AppSettings initial,
-    string? historyDirectory = null, Func<CallDetails, RecordingOptions, IRecordingSession>? videoFactory = null)
+    string? historyDirectory = null, Func<CallDetails, RecordingOptions, IRecordingSession>? videoFactory = null,
+    Func<string,long>? availableSpace = null)
 {
     private sealed class Entry(CallIdentity id)
     {
@@ -26,8 +27,13 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal DateTimeOffset Created;
         internal string? Contact;
         internal LibraryDatabase? Database;
+        internal bool CanConfirm;
+        internal bool LowSpace;
+        internal long LastCheck;
+        internal RecordingOptions Options = new();
     }
 
+    private readonly Func<string,long> available = availableSpace ?? DiskGuard.Available;
     private readonly SemaphoreSlim gate = new(1);
     private readonly Dictionary<CallIdentity, Entry> entries = [];
     private AppSettings settings = initial;
@@ -57,6 +63,17 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             var observation = Array.Find(observations, o => o.ActiveCall == id);
             if (observation != null)
             {
+                entry.CanConfirm = observation.CanConfirm && !observation.IsStale;
+                if (!entry.CanConfirm && entry.Status.State == RecordingState.AwaitingConfirmation)
+                {
+                    entry.Status = entry.Status with { State = RecordingState.Suppressed };
+                    changed = true;
+                }
+                if (entry.Session != null && Environment.TickCount64 - entry.LastCheck >= 2000)
+                {
+                    entry.LastCheck = Environment.TickCount64;
+                    changed |= await CheckSpace(entry);
+                }
                 if (entry.Session == null && observation.Details is { } details && entry.Status.Details != details)
                 {
                     var old = entry.Status.Details;
@@ -89,12 +106,36 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             foreach (var old in entries.Where(e => !e.Value.Status.Active).Select(e => e.Key).ToArray()) entries.Remove(old);
             var entry = entries[id] = new Entry(id);
             entry.Status = entry.Status with { Details = item.Details };
-            if (settings.AutoRecordEnabled) RequestConfirmation(entry);
+            entry.CanConfirm = item.CanConfirm && !item.IsStale;
+            if (settings.AutoRecordEnabled && entry.CanConfirm) RequestConfirmation(entry);
             else entry.Status = entry.Status with { State = RecordingState.Suppressed };
             changed = true;
         }
         if (changed) Publish();
     });
+
+    private async Task<bool> CheckSpace(Entry entry)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(entry.Status.Started);
+        long free;
+        try { free = available(settings.OutputDirectory); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            result = "暂时无法检查磁盘空间";
+            return true;
+        }
+        if (free <= DiskGuard.Reserve(entry.Options, entry.Status.Video, elapsed))
+        {
+            await Stop(entry, RecordingState.Suppressed);
+            result = "磁盘空间不足，已停止录制 · " + result;
+            return true;
+        }
+        bool low = DiskGuard.Low(entry.Options, entry.Status.Video, elapsed, free);
+        if (entry.LowSpace == low) return false;
+        entry.LowSpace = low;
+        result = low ? "磁盘空间不足，请尽快释放空间" : null;
+        return true;
+    }
 
     internal Task StopAsync(CallIdentity id, long? started = null) => Serialize(async () =>
     {
@@ -125,7 +166,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     internal Task AnswerAsync(CallIdentity id, long request, bool accepted, bool video = false, string? contact = null) => Serialize(async () =>
     {
         if (!entries.TryGetValue(id, out var entry) || !entry.Status.Active ||
-            entry.Status.State != RecordingState.AwaitingConfirmation || entry.Status.Request != request) return;
+            !entry.CanConfirm || entry.Status.State != RecordingState.AwaitingConfirmation || entry.Status.Request != request) return;
         if (accepted) await Start(entry, video, contact);
         else
         {
@@ -139,7 +180,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         if (entries.TryGetValue(id, out var entry) && entry.Status.Active &&
             entry.Status.State is RecordingState.Suppressed or RecordingState.Failed)
         {
-            RequestConfirmation(entry);
+            if (entry.CanConfirm) RequestConfirmation(entry);
+            else result = "请恢复通话窗口，等待计时控件可见后重试";
             Publish();
         }
         return Task.CompletedTask;
@@ -151,12 +193,17 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             (settings.MicrophoneDeviceId != value.MicrophoneDeviceId || settings.OutputDirectory != value.OutputDirectory))
             throw new InvalidOperationException("录音中无法更改麦克风或目录");
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
+        bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||
+            value.Recording != settings.Recording || value.Offline != settings.Offline;
         settings = value;
+        if (scopeChanged)
+            foreach (var pending in entries.Values.Where(e => e.Status.State == RecordingState.AwaitingConfirmation))
+                RequestConfirmation(pending);
         if (toggle)
         {
             foreach (var entry in entries.Values.Where(e => e.Status.Active))
             {
-                if (value.AutoRecordEnabled && entry.Session == null && entry.Status.State != RecordingState.AwaitingConfirmation)
+                if (value.AutoRecordEnabled && entry.CanConfirm && entry.Session == null && entry.Status.State != RecordingState.AwaitingConfirmation)
                     RequestConfirmation(entry);
                 else if (!value.AutoRecordEnabled && entry.Status.State == RecordingState.AwaitingConfirmation)
                     entry.Status = entry.Status with { State = RecordingState.Suppressed };
@@ -180,7 +227,12 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         try
         {
             var details = entry.Status.Details;
-            var options = settings.Recording;
+            var options = entry.Options = settings.Recording;
+            long free = available(settings.OutputDirectory);
+            if (free <= DiskGuard.Reserve(options, video, TimeSpan.Zero)) throw new IOException("磁盘空间不足，请更换目录或释放空间");
+            entry.LowSpace = DiskGuard.Low(options, video, TimeSpan.Zero, free);
+            if (entry.LowSpace) result = "磁盘空间不足，请尽快释放空间";
+            entry.LastCheck = Environment.TickCount64 - 2000;
             if (video && (details == null || details.Window == 0 || details.WindowPid <= 0 || entry.Status.Stale))
                 throw new InvalidOperationException("通话窗口不可用，请恢复窗口后重试");
             string path = store.Reserve(settings.OutputDirectory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
@@ -230,7 +282,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             try
             {
-                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, settings.Recording.SplitChannels, entry.Created, entry.Marks);
+                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks);
                 entry.Marks = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidDataException)

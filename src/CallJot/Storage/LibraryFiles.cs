@@ -55,6 +55,8 @@ internal sealed partial class LibraryDatabase
     private void ChangePath(RecordingFile file, string target, FileChange change)
     {
         bool relink = change == FileChange.Relink;
+        Settings.NetworkPolicy.RequireLocal(target);
+        if (!relink) Settings.NetworkPolicy.RequireLocal(file.Path);
         if (file.Missing != relink || (file.OriginalPath != null) != (change == FileChange.Restore))
             throw new IOException("仅可重新指定缺失的录音，回收站中的文件请先还原。");
         if (!SafeMediaName(Path.GetFileName(target)) ||

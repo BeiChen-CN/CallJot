@@ -19,6 +19,7 @@ public sealed partial class MainWindow
     private void ShowPlugins(object sender, RoutedEventArgs args) => Nav.SelectedItem = PluginsItem;
     private readonly Dictionary<ExtensionId, CancellationTokenSource> installationTokens = [];
     private readonly Dictionary<ExtensionId, Task> installationTasks = [];
+    private readonly List<Action> networkControls = [];
 
     private void RefreshAbout()
     {
@@ -63,7 +64,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (!exiting) { CheckUpdates.IsEnabled = true; UpdateBanner.IsOpen = true; }
+            if (!exiting) { CheckUpdates.IsEnabled = !Settings.NetworkPolicy.Offline; UpdateBanner.IsOpen = !Settings.NetworkPolicy.Offline; }
         }
     }
 
@@ -111,7 +112,7 @@ public sealed partial class MainWindow
                 status.Text = message ?? (installed ? $"已安装 · v{Updates.Current}" : "未安装");
                 status.Foreground = DesktopWindow.Brush(error ? "Danger" : installed ? "Accent" : "Subtle");
                 main.Content = installed ? "卸载" : "下载安装";
-                main.IsEnabled = true;
+                main.IsEnabled = installed || !Settings.NetworkPolicy.Offline;
                 main.Style = (Style)Application.Current.Resources[installed ? "DefaultButtonStyle" : "AccentButtonStyle"];
                 AutomationProperties.SetName(main, (installed ? "卸载" : "下载安装") + name);
                 local.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
@@ -119,6 +120,7 @@ public sealed partial class MainWindow
                 UpdateModelStatus();
             }
             State();
+            networkControls.Add(() => { if (!installationTokens.ContainsKey(id)) State(); });
             async Task Change(bool offline, CancellationTokenSource cancellation)
             {
                 string? message = null;
@@ -253,7 +255,7 @@ public sealed partial class MainWindow
     private void UpdateModelStatus()
     {
         bool installed = plugins.Installed(ExtensionId.AI);
-        AiHint.Text = installed ? "已安装" : "未安装插件";
+        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅本地转写" : "已安装" : "未安装插件";
         AiWelcome.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
     }
 

@@ -17,7 +17,8 @@ internal static class Updates
     {
         using var request = new HttpRequestMessage(HttpMethod.Head, Repository + "/releases/latest");
         request.Headers.UserAgent.ParseAdd($"CallJot/{Current}");
-        using var response = await Client.SendAsync(request);
+        using var access = Settings.NetworkPolicy.Begin();
+        using var response = await Client.SendAsync(request, access.Token);
         const string prefix = Repository + "/releases/tag/";
         if (response.Headers.Location is not { IsAbsoluteUri: true } destination ||
             !destination.AbsoluteUri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

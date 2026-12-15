@@ -25,17 +25,17 @@ internal sealed class CallDetailsReader(DetectionRules rules)
     }
 
     // The element is the winning visible VOIPWindow with a ready timer, never a tray or chat window.
-    internal CallDetails? Read(CallIdentity? activeCall, nint hwnd, AutomationElement? window, TimeSpan now)
+    internal CallDetails? Read(CallIdentity? activeCall, CallObservation observation, AutomationElement? window, TimeSpan now)
     {
         if (activeCall == null) return last = null;
         if (window == null) return null;
-        if (WeixinCallDetector.GetWindowThreadProcessId(hwnd, out var pid) == 0) return null;
+        var hwnd = observation.CallWindow;
+        var pid = observation.WindowPid;
         if (last?.Window != hwnd || last.WindowPid != pid) last = null;
         if (last != null && now < nextRead) return last;
         nextRead = now + TimeSpan.FromSeconds(2);
         try
         {
-            if (window.Current.ProcessId != pid) return last = null;
             var controls = new CallControls(rules);
             using var cache = Structure.Activate();
             foreach (AutomationElement element in window.FindAll(TreeScope.Descendants, Visible))

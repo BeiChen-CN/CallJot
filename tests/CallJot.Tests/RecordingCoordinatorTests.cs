@@ -108,6 +108,53 @@ public class RecordingCoordinatorTests
     }
 
     [TestMethod]
+    public async Task InvalidWindowEvidenceAndChangedConsentScopeRejectStaleApproval()
+    {
+        var c = Create();
+        await c.ObserveAsync([Connected(id)]);
+        var pending = c.Snapshot.Sessions.Single();
+        await c.ConfigureAsync(Settings with { Recording = new() { SplitChannels = true } });
+        await c.AnswerAsync(id, pending.Request, true);
+        Assert.IsEmpty(sessions);
+        var updated = c.Snapshot.Sessions.Single();
+        await c.ObserveAsync([Connected(id) with { CanConfirm = false }]);
+        await c.AnswerAsync(id, updated.Request, true);
+        await c.ObserveAsync([Connected(id)]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        Assert.IsEmpty(folder.GetFiles());
+        Assert.IsEmpty(sessions);
+        await c.RetryAsync(id);
+        await Accept(c);
+        Assert.HasCount(1, sessions);
+        await c.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task CriticalFreeSpaceRefusesNewFilesAndFinalizesExistingRecording()
+    {
+        long free = 1;
+        var session = new Session();
+        var c = new RecordingCoordinator(() => session, store, Settings, folder.FullName, availableSpace: _ => free);
+        await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        Assert.IsEmpty(folder.GetFiles());
+        Assert.AreEqual(RecordingState.Failed, c.Snapshot.Sessions.Single().State);
+        free = 240 * DiskGuard.MiB;
+        await c.RetryAsync(id);
+        await Accept(c);
+        Assert.Contains("磁盘空间不足", c.Snapshot.Result!);
+        free = 0;
+        await c.ObserveAsync([Connected(id)]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        Assert.AreEqual(1, session.Stops);
+        Assert.IsTrue(session.Disposed);
+        Assert.IsTrue(store.List(folder.FullName, []).Single().Playable);
+        var mp3 = new RecordingOptions { Audio = AudioFormat.Mp3 };
+        Assert.IsGreaterThan(DiskGuard.Reserve(mp3, false, TimeSpan.Zero), DiskGuard.Reserve(mp3, false, TimeSpan.FromHours(2)));
+        Assert.IsGreaterThan(DiskGuard.BytesPerSecond(mp3, false), DiskGuard.BytesPerSecond(mp3, true));
+    }
+
+    [TestMethod]
     public async Task DeclineDisconnectAndOldResponsesCannotStartCapture()
     {
         var c = Create();

@@ -57,5 +57,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
     {
         source.Visibility = replace.Visibility == Visibility.Collapsed || replace.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PrimaryButtonText = Download ? "下载并使用" : Model == active ? "校验模型" : "校验并切换";
+        IsPrimaryButtonEnabled = !Download || !NetworkPolicy.Offline;
+        if (!IsPrimaryButtonEnabled) PrimaryButtonText = "已离线";
     }
 }

@@ -110,7 +110,7 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
         if (settings.ReadKey() is { } key) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         var http = client ?? Shared;
         // ResponseHeadersRead leaves body reads outside HttpClient's timeout and buffer limit.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var deadline = NetworkPolicy.Begin(token);
         deadline.CancelAfter(http.Timeout);
         var cancellation = deadline.Token;
         try

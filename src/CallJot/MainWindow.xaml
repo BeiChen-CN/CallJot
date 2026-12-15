@@ -314,7 +314,7 @@
                             </Border>
                             <InfoBar x:Name="UpdateBanner" IsOpen="False" IsClosable="True" Severity="Informational">
                                 <InfoBar.ActionButton>
-                                    <HyperlinkButton Content="查看发布页" NavigateUri="https://github.com/BeiChen-CN/CallJot/releases/latest" />
+                                    <HyperlinkButton Content="查看发布页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases/latest" />
                                 </InfoBar.ActionButton>
                             </InfoBar>
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
@@ -353,21 +353,21 @@
                                 <StackPanel Spacing="6">
                                     <TextBlock Text="项目与支持" Style="{StaticResource SectionHeading}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/BeiChen-CN/CallJot" />
-                                        <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/BeiChen-CN/CallJot/releases" />
-                                        <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/BeiChen-CN/CallJot/issues/new/choose" />
-                                        <HyperlinkButton Content="MIT 许可" NavigateUri="https://github.com/BeiChen-CN/CallJot/blob/main/LICENSE" />
+                                        <HyperlinkButton Content="项目主页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot" />
+                                        <HyperlinkButton Content="更新日志" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases" />
+                                        <HyperlinkButton Content="反馈问题" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/issues/new/choose" />
+                                        <HyperlinkButton Content="MIT 许可" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/blob/main/LICENSE" />
                                     </StackPanel>
                                     <TextBlock Text="© 2026 BeiChen-CN  ·  独立项目，与微信或腾讯无隶属关系。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
                             <Expander Header="开源致谢" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel Spacing="6">
-                                    <HyperlinkButton Content="Windows App SDK · 桌面界面" NavigateUri="https://github.com/microsoft/WindowsAppSDK" />
-                                    <HyperlinkButton Content="NAudio · 音频采集与处理" NavigateUri="https://github.com/naudio/NAudio" />
-                                    <HyperlinkButton Content="Whisper.net · 本地语音识别" NavigateUri="https://github.com/sandrohanea/whisper.net" />
-                                    <HyperlinkButton Content="OpenAI Whisper · 多语言语音模型" NavigateUri="https://github.com/openai/whisper" />
-                                    <HyperlinkButton Content="Motion Prompt · 界面动效参考" NavigateUri="https://github.com/showheyohtaki/motion-prompt" />
+                                    <HyperlinkButton Content="Windows App SDK · 桌面界面" Click="VisitWebsite" Tag="https://github.com/microsoft/WindowsAppSDK" />
+                                    <HyperlinkButton Content="NAudio · 音频采集与处理" Click="VisitWebsite" Tag="https://github.com/naudio/NAudio" />
+                                    <HyperlinkButton Content="Whisper.net · 本地语音识别" Click="VisitWebsite" Tag="https://github.com/sandrohanea/whisper.net" />
+                                    <HyperlinkButton Content="OpenAI Whisper · 多语言语音模型" Click="VisitWebsite" Tag="https://github.com/openai/whisper" />
+                                    <HyperlinkButton Content="Motion Prompt · 界面动效参考" Click="VisitWebsite" Tag="https://github.com/showheyohtaki/motion-prompt" />
                                 </StackPanel>
                             </Expander>
                         </StackPanel>
@@ -385,6 +385,23 @@
                                 </Grid>
                             </Border>
                             <TextBlock Text="录制与存储" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xE72E;" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="完全离线模式" />
+                                        <TextBlock Text="停止联网请求，仅使用本地转写。" Style="{StaticResource Hint}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="2" x:Name="Offline" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="完全离线模式" Toggled="OfflineChanged" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xE7F4;" />
+                                    <TextBlock Grid.Column="1" Text="设备检测与试录" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" Content="检测设备" Click="InspectDevices" />
+                                </Grid>
+                            </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE714;" />

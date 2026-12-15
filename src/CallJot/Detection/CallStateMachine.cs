@@ -3,11 +3,14 @@ namespace CallJot.Detection;
 internal enum CallPhase { WeixinUnavailable, Idle, Pending, Connected, DetectionUnavailable }
 internal sealed record CallObservation(int RootProcessId, DateTime RootStartedUtc, nint CallWindow,
     bool RootExists, bool WindowExists, bool HasDurationControl, bool DurationReady,
-    bool IsMinimized, bool IsHidden, bool ReadSucceeded);
+    bool IsMinimized, bool IsHidden, bool ReadSucceeded)
+{
+    internal int WindowPid { get; init; }
+}
 internal sealed record CallIdentity(int RootProcessId, DateTime RootStartedUtc, long Sequence);
 internal readonly record struct ProcessRoot(int Id, DateTime StartedUtc);
 internal record CallStatus(ProcessRoot Root, CallPhase Phase, CallIdentity? ActiveCall, bool IsStale = false,
-    CallDetails? Details = null);
+    CallDetails? Details = null, bool CanConfirm = true);
 
 internal sealed class CallStateMachine(DetectionRules rules)
 {
@@ -20,6 +23,16 @@ internal sealed class CallStateMachine(DetectionRules rules)
     public CallIdentity? ActiveCall { get; private set; }
     public nint TrackedWindow { get; private set; }
     public bool IsStale { get; private set; }
+
+    internal CallStatus Status(CallPhase phase, CallObservation o, CallDetails? details)
+    {
+        // Grace periods preserve an existing recording, never permission to start one.
+        bool canConfirm = phase == CallPhase.Connected && !IsStale && ActiveCall != null &&
+            o.RootExists && o.ReadSucceeded && o.WindowExists && !o.IsHidden && !o.IsMinimized &&
+            o.HasDurationControl && o.DurationReady && o.CallWindow != 0 && o.CallWindow == TrackedWindow &&
+            details != null && details.Window == o.CallWindow && o.WindowPid > 0 && details.WindowPid == o.WindowPid;
+        return new(new(o.RootProcessId, o.RootStartedUtc), phase, ActiveCall, IsStale, details, canConfirm);
+    }
 
     private void Reset()
     {

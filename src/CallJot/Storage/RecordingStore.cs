@@ -82,6 +82,7 @@ internal sealed class RecordingStore(LibraryDatabase? library = null)
 
     internal RecordingFile[] List(string directory, IEnumerable<string> active)
     {
+        if (NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(directory)) throw new IOException("离线模式下请选择本地录制目录。");
         if (Library != null) return Library.Scan(directory, active);
         Directory.CreateDirectory(directory);
         var excluded = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);

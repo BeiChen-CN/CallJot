@@ -65,14 +65,16 @@ internal sealed class WeixinCallDetector
         return completion.Task;
     }
 
-    private CallStatus Observe(ProcessRoot root, (CallStateMachine Machine, CallDetailsReader Reader) tracker,
+    private CallStatus Observe((CallStateMachine Machine, CallDetailsReader Reader) tracker,
         CallObservation o, List<RootSample>? evidence, string? windowClass, AutomationElement? window = null)
     {
         var machine = tracker.Machine;
         var now = clock.Elapsed;
         var phase = machine.Observe(o, now);
-        var details = tracker.Reader.Read(machine.ActiveCall, o.CallWindow, window, now);
-        var status = new CallStatus(root, phase, machine.ActiveCall, machine.IsStale, details);
+        var details = tracker.Reader.Read(machine.ActiveCall, o, window, now);
+        if (details != null && (!IsWindowVisible(o.CallWindow) || IsIconic(o.CallWindow) ||
+            GetWindowThreadProcessId(o.CallWindow, out int pid) == 0 || pid != o.WindowPid)) details = null;
+        var status = machine.Status(phase, o, details);
         // Diagnostic samples must never contain a contact, even when subscribed mid-call.
         evidence?.Add(new(details == null ? status : status with { Details = null }, o, windowClass)
             { Confirmations = machine.Confirmations });
@@ -81,29 +83,29 @@ internal sealed class WeixinCallDetector
 
     private CallStatus[] Unavailable(List<RootSample>? evidence)
     {
-        if (trackers.Count == 0) return [new(default, CallPhase.DetectionUnavailable, null)];
+        if (trackers.Count == 0) return [new(default, CallPhase.DetectionUnavailable, null, CanConfirm: false)];
         var states = new CallStatus[trackers.Count];
         int i = 0;
         foreach (var (root, tracker) in trackers)
-            states[i++] = Observe(root, tracker, Missing(root, 0, false), evidence, null);
+            states[i++] = Observe(tracker, Missing(root, 0, false), evidence, null);
         return states;
     }
 
     private CallStatus[] Sample(List<RootSample>? evidence)
     {
-        var windows = WindowsByRoot();
+        var windows = WindowsByRoot(out var processRoots);
         foreach (var old in trackers.Keys.Where(k => !windows.ContainsKey(k)).ToArray())
         {
             trackers[old].Machine.Observe(Missing(old, 0, false) with { RootExists = false }, clock.Elapsed);
             trackers.Remove(old);
         }
-        if (windows.Count == 0) return [new(default, CallPhase.WeixinUnavailable, null)];
+        if (windows.Count == 0) return [new(default, CallPhase.WeixinUnavailable, null, CanConfirm: false)];
         var result = new List<CallStatus>();
         foreach (var (root, handles) in windows)
         {
             if (!trackers.TryGetValue(root, out var tracker)) trackers[root] = tracker = (new(Rules), new(Rules));
-            var observation = Inspect(root, handles, tracker.Machine.TrackedWindow, out var windowClass, out var window);
-            result.Add(Observe(root, tracker, observation, evidence, windowClass, window));
+            var observation = Inspect(root, handles, processRoots, tracker.Machine.TrackedWindow, out var windowClass, out var window);
+            result.Add(Observe(tracker, observation, evidence, windowClass, window));
         }
         return result.ToArray();
     }
@@ -114,7 +116,7 @@ internal sealed class WeixinCallDetector
     internal static bool IsAccessError(Exception e) => e is ElementNotAvailableException or COMException or
         InvalidOperationException or Win32Exception or UnauthorizedAccessException or ArgumentException or TimeoutException;
 
-    private CallObservation Inspect(ProcessRoot root, List<nint> handles, nint tracked,
+    private CallObservation Inspect(ProcessRoot root, List<nint> handles, Dictionary<int, ProcessRoot> processRoots, nint tracked,
         out string? windowClass, out AutomationElement? readyWindow)
     {
         windowClass = null;
@@ -132,12 +134,16 @@ internal sealed class WeixinCallDetector
                 bool callWindow = Rules.IsCallWindow(cls);
                 if (!callWindow && !Rules.IsTray(cls)) continue;
                 var timer = callWindow ? window.FindFirst(TreeScope.Descendants, duration) : null;
-                bool ready = timer != null && timer.Current.IsEnabled && !timer.Current.IsOffscreen;
+                int pid = 0;
+                bool ready = timer != null && timer.Current.IsEnabled && !timer.Current.IsOffscreen &&
+                    GetWindowThreadProcessId(hwnd, out pid) != 0 && processRoots.TryGetValue(pid, out var owner) &&
+                    owner == root && window.Current.ProcessId == pid && timer.Current.ProcessId == pid;
                 int score = ready && !hidden && !minimized ? 6 : timer != null ? 5 :
                     hwnd == tracked ? 4 : hidden || minimized ? 1 : callWindow ? 3 : 2;
                 if (score > rank)
                 {
-                    best = new(root.Id, root.StartedUtc, hwnd, true, true, timer != null, ready, minimized, hidden, true);
+                    best = new(root.Id, root.StartedUtc, hwnd, true, true, timer != null, ready, minimized, hidden, true)
+                        { WindowPid = pid };
                     windowClass = cls;
                     if (ready && !hidden && !minimized) readyWindow = window;
                     rank = score;
@@ -156,7 +162,9 @@ internal sealed class WeixinCallDetector
         return Missing(root, tracked, !failed);
     }
 
-    internal static Dictionary<ProcessRoot, List<nint>> WindowsByRoot()
+    internal static Dictionary<ProcessRoot, List<nint>> WindowsByRoot() => WindowsByRoot(out _);
+
+    private static Dictionary<ProcessRoot, List<nint>> WindowsByRoot(out Dictionary<int, ProcessRoot> processRoots)
     {
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         if (snapshot.IsInvalid) throw new Win32Exception();
@@ -176,7 +184,7 @@ internal sealed class WeixinCallDetector
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { /* Exited during snapshot. */ }
         } while (Process32NextW(snapshot, ref item));
         if (Marshal.GetLastWin32Error() != 18) throw new Win32Exception();
-        var roots = new Dictionary<int, ProcessRoot>();
+        var roots = processRoots = new Dictionary<int, ProcessRoot>();
         var windows = new Dictionary<ProcessRoot, List<nint>>();
         foreach (var (pid, started) in weixin)
         {

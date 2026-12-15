@@ -215,12 +215,13 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             }
             foreach (var file in old.Values)
             {
-                if (seen.Contains(file.Path) || skip.Contains(file.Path) || File.Exists(file.Path)) continue;
+                if (seen.Contains(file.Path) || skip.Contains(file.Path) || NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(file.Path) || File.Exists(file.Path)) continue;
                 changed = true;
                 Execute(db, tx, "UPDATE media SET missing=1 WHERE id=@p0", file.MediaId.ToString("N"));
             }
             var result = changed ? Rows(db, tx, false) : existing;
-            if (skip.Count > 0) result = Array.FindAll(result, f => !skip.Contains(f.Path));
+            if (skip.Count > 0 || NetworkPolicy.Offline)
+                result = Array.FindAll(result, f => !skip.Contains(f.Path) && !(NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(f.Path)));
             var notes = new List<string>();
             if ((!legacyChecked || imported > 0) && Directory.Exists(legacy))
             {

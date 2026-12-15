@@ -127,7 +127,7 @@ public sealed partial class TrayPanel : Window
             RecordingState.Starting or RecordingState.Stopping => "\uE823",
             _ => "\uED25"
         };
-        InfoIcon.Glyph = "\uE917";
+        InfoIcon.Glyph = result?.Contains("磁盘") == true ? "\uE7BA" : "\uE917";
         if (AppWindow.IsVisible && changed)
         {
             Motion.Reveal(Status, offset: 5);
@@ -136,7 +136,7 @@ public sealed partial class TrayPanel : Window
         }
         Time.Text = session?.Started > 0 && state is RecordingState.Recording or RecordingState.Stopping
             ? Storage.RecordingFile.FormatDuration(System.Diagnostics.Stopwatch.GetElapsedTime(session.Started)) : "00:00:00";
-        Info.Text = sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · 共 {sessions.Length} 路" :
+        Info.Text = result?.Contains("磁盘") == true ? result : sessions.Length > 1 ? $"微信进程 {session!.Id.RootProcessId} · 共 {sessions.Length} 路" :
             session?.Error ?? (session?.Stale == true ? "通话状态暂不可读" : result ??
             (session?.Path != null ? Path.GetFileName(session.Path) : savedFiles));
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Info, Info.Text);

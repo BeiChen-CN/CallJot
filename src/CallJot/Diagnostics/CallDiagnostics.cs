@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Automation;
 using CallJot.Detection;
 using CallJot.Shell;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 
 namespace CallJot.Diagnostics;
 
@@ -19,7 +21,9 @@ public sealed partial class CallDiagnostics : Window
     });
     private long lastUpdate = Environment.TickCount64;
     private bool paused, refreshing, stalled;
-    private string? inspection;
+    private readonly ProcessTrend trend = new(Environment.ProcessorCount);
+    private QualitySnapshot quality = null!;
+    private long lastQuality;
 
     internal CallDiagnostics(WeixinCallDetector detector)
     {
@@ -31,6 +35,8 @@ public sealed partial class CallDiagnostics : Window
         DesktopWindow.SetMinimumSize(this, 620, 430);
         AutomationProperties.SetName(PauseMonitor, PauseLabel.Text);
         Advice.Text = report.Advice;
+        QualityHint.Text = QualitySnapshot.Explanation;
+        UpdateQuality();
         timer.Tick += Tick;
         detector.Sampled += Receive;
         Closed += (_, _) =>
@@ -47,8 +53,21 @@ public sealed partial class CallDiagnostics : Window
     // The detector thread never calls WinUI, waits for a dispatcher or formats reports.
     private void Receive(DetectorSample sample) => samples.Writer.TryWrite(sample);
 
+    private void UpdateQuality()
+    {
+        lastQuality = Environment.TickCount64;
+        trend.Sample();
+        quality = new(trend);
+        CaptureStatus.Text = quality.Capture;
+        var names = CaptureQuality.LocalDeviceNames();
+        DeviceName.Text = names.Length == 0 ? "" : "指定设备（仅本机显示） · " + names;
+        DeviceName.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ResourceTrend.Text = quality.Resources;
+    }
+
     private void Tick(object? sender, object e)
     {
+        if (!paused && Environment.TickCount64 - lastQuality >= 1000) UpdateQuality();
         bool received = false, changed = false;
         while (samples.Reader.TryRead(out var sample))
         {
@@ -78,7 +97,6 @@ public sealed partial class CallDiagnostics : Window
         ColumnLabels.Visibility = report.Rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RootRows.ItemsSource = report.Rows;
         ChangeLog.Text = report.History;
-        CopyReport.IsEnabled = true;
     }
 
     private void FinishRefresh()
@@ -104,6 +122,7 @@ public sealed partial class CallDiagnostics : Window
         // Pausing freezes both the visible snapshot and the change log. Skip the paused interval.
         if (paused || !timer.IsEnabled)
             while (samples.Reader.TryRead(out _)) { }
+        UpdateQuality();
         refreshing = true;
         stalled = false;
         lastUpdate = Environment.TickCount64;
@@ -121,13 +140,11 @@ public sealed partial class CallDiagnostics : Window
         {
             var value = await Task.Run(() => WindowInspection.Capture(token, rules), token).WaitAsync(token);
             if (token.IsCancellationRequested) return;
-            inspection = value;
             Structure.Text = value;
             Structure.Visibility = Visibility.Visible;
             Structure.StartBringIntoView();
             InspectionHint.Text = $"读取完成 {DateTime.Now:HH:mm:ss} · 结构快照独立于实时采样";
             InspectWindows.Content = "刷新结构";
-            CopyReport.IsEnabled = true;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
@@ -145,14 +162,38 @@ public sealed partial class CallDiagnostics : Window
         try
         {
             var data = new DataPackage();
-            data.SetText(report.Format(inspection));
+            data.SetText(report.Format(quality));
             Clipboard.SetContent(data);
             Motion.CopySuccess(CopyReport);
-            Notice.Text = "已复制 · 含进程编号和采样时间";
+            Notice.Text = "已复制脱敏报告 · 不含窗口原文和设备标识";
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         {
             Notice.Text = "无法访问剪贴板，请稍后重试。";
+        }
+    }
+
+    private async void Export(object sender, RoutedEventArgs e)
+    {
+        ExportReport.IsEnabled = false;
+        var token = closing.Token;
+        try
+        {
+            string text = report.Format(quality);
+            var picker = new FileSavePicker { SuggestedFileName = "CallJot-诊断报告" };
+            picker.FileTypeChoices.Add("纯文本", new[] { ".txt" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            if (await picker.PickSaveFileAsync() is not { } file || token.IsCancellationRequested) return;
+            await FileIO.WriteTextAsync(file, text);
+            if (!token.IsCancellationRequested) Notice.Text = "已导出脱敏报告 · 不含窗口原文和设备标识";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (!token.IsCancellationRequested) Notice.Text = "无法导出报告，请检查保存位置和写入权限。";
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) ExportReport.IsEnabled = true;
         }
     }
 }

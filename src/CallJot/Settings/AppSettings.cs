@@ -5,6 +5,7 @@ namespace CallJot.Settings;
 internal sealed record AppSettings
 {
     public bool AutoRecordEnabled { get; init; } = true;
+    public bool Offline { get; init; }
     public string OutputDirectory { get; init; } = UserPaths.Recordings;
     public string? MicrophoneDeviceId { get; init; }
     public RecordingOptions Recording { get; init; } = new();

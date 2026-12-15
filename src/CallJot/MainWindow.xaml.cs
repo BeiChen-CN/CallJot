@@ -50,6 +50,9 @@ public sealed partial class MainWindow : Window
     private ConfirmationWindow? prompt;
     private ConfirmationWindow? previewPrompt;
     private CallDiagnostics? diagnostics;
+    private CallJot.Devices.DeviceWindow? deviceWindow;
+    private bool trialStopping;
+    private bool? offlineApplied;
     internal Task Transcription { get; private set; } = Task.CompletedTask;
     internal event Action? HiddenToTray;
     internal event Action<bool, bool, string>? TrayChanged;
@@ -139,12 +142,13 @@ public sealed partial class MainWindow : Window
 
     private void Render(RecorderSnapshot snapshot)
     {
-        bool reload = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory ||
+        bool reload = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.Offline != snapshot.Settings.Offline ||
             current.Sessions.Any(s => s.State == RecordingState.Stopping) || current.Result != snapshot.Result;
         current = snapshot;
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
         UpdateModelStatus();
         updating = true;
+        ApplyNetworkMode(snapshot.Settings.Offline);
         SettingsReminder.IsOn = Automatic.IsOn = snapshot.Settings.AutoRecordEnabled;
         updating = false;
         Folder.Text = snapshot.Settings.OutputDirectory;
@@ -163,7 +167,8 @@ public sealed partial class MainWindow : Window
             CallPhase.Pending => "等待接通",
             _ => "等待通话"
         };
-        if (busy) Footer.Visibility = Visibility.Collapsed;
+        if (busy && snapshot.Result != null) ShowError(snapshot.Result);
+        else if (busy) Footer.Visibility = Visibility.Collapsed;
         else if (reload && snapshot.Result != null) ShowError(snapshot.Result);
         string summary = sessions.Length switch { 0 => idle, 1 => CallView.Label(sessions[0]), _ => $"{sessions.Length} 个微信通话" };
         bool recording = sessions.Any(s => s.State == RecordingState.Recording);
@@ -186,7 +191,15 @@ public sealed partial class MainWindow : Window
         prompt = null;
         if (pending == null) return;
         prompt = new(pending, sessions.Length > 1, async (accepted, video, name) =>
-            await Task.Run(() => coordinator.AnswerAsync(pending.Id, pending.Request, accepted, video, name)));
+        {
+            trialStopping = accepted;
+            try
+            {
+                if (accepted && deviceWindow != null) await deviceWindow.StopTrialAsync();
+                if (!exiting) await Task.Run(() => coordinator.AnswerAsync(pending.Id, pending.Request, accepted, video, name));
+            }
+            finally { trialStopping = false; }
+        }, snapshot.Settings, MicrophoneLabel());
         prompt.Activate();
     }
 
@@ -372,11 +385,57 @@ public sealed partial class MainWindow : Window
     }
     private void PreviewRecordingIsland(object sender, RoutedEventArgs e) => island.Preview();
 
+    private string MicrophoneLabel() => Devices.SelectedItem is Device device ? device.Name :
+        current.Settings.MicrophoneDeviceId == null ? "系统默认输入" : "已选麦克风（尚未就绪）";
+
+    private void InspectDevices(object sender, RoutedEventArgs args)
+    {
+        if (deviceWindow == null)
+        {
+            deviceWindow = new(current.Settings, () => captureBusy || trialStopping || exiting);
+            deviceWindow.Closed += (_, _) => deviceWindow = null;
+        }
+        deviceWindow.Activate();
+    }
+
+    private async void OfflineChanged(object sender, RoutedEventArgs args)
+    {
+        if (updating) return;
+        bool value = Offline.IsOn;
+        Offline.IsEnabled = false;
+        if (value) NetworkPolicy.Apply(true);
+        try { await Configure(current.Settings with { Offline = value }); }
+        finally { Offline.IsEnabled = true; }
+    }
+
+    private void ApplyNetworkMode(bool offline)
+    {
+        if (offlineApplied == offline) return;
+        offlineApplied = offline;
+        NetworkPolicy.Apply(offline);
+        Offline.IsOn = offline;
+        CheckUpdates.IsEnabled = !offline;
+        UpdateBanner.IsOpen = false;
+        foreach (var update in networkControls) update();
+        if (offline)
+        {
+            activePlayer?.Pause();
+            ShowError("完全离线模式 · 仅允许本地处理");
+        }
+        else if (Footer.Text.StartsWith("完全离线模式", StringComparison.Ordinal)) Footer.Visibility = Visibility.Collapsed;
+    }
+
+    private void VisitWebsite(object sender, RoutedEventArgs args)
+    {
+        if (NetworkPolicy.Offline) { ShowError("完全离线模式下无法打开网站"); return; }
+        Launch(new((string)((HyperlinkButton)sender).Tag) { UseShellExecute = true });
+    }
+
     private void PreviewRecordingPrompt(object sender, RoutedEventArgs args)
     {
         if (previewPrompt == null)
         {
-            previewPrompt = new ConfirmationWindow();
+            previewPrompt = new ConfirmationWindow(null, false, null, current.Settings, MicrophoneLabel());
             previewPrompt.Closed += (_, _) => previewPrompt = null;
         }
         previewPrompt.Activate();
@@ -572,7 +631,15 @@ public sealed partial class MainWindow : Window
         panel.Toggle(fromIsland);
     }
 
-    internal void ShowRecordingFolder() => Launch(new(current.Settings.OutputDirectory) { UseShellExecute = true });
+    internal void ShowRecordingFolder()
+    {
+        if (NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(current.Settings.OutputDirectory))
+        {
+            ShowError("离线模式下无法打开网络目录");
+            return;
+        }
+        Launch(new(current.Settings.OutputDirectory) { UseShellExecute = true });
+    }
 
     internal async void ControlCall(RecordingStatus call)
     {
@@ -607,7 +674,9 @@ public sealed partial class MainWindow : Window
         exiting = true;
         activePlayer?.Shutdown();
         foreach (var cancellation in installationTokens.Values.ToArray()) cancellation.Cancel();
-        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork));
+        var stopTrial = deviceWindow?.StopTrialAsync() ?? Task.CompletedTask;
+        deviceWindow?.Close();
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

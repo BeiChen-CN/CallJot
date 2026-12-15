@@ -51,7 +51,7 @@ internal sealed class PluginCatalog
     internal async Task DownloadAsync(ExtensionId id, IProgress<int> progress, CancellationToken token, HttpClient? client = null)
     {
         string digest = ExpectedDigest(id);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var timeout = Settings.NetworkPolicy.Begin(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
         var ct = timeout.Token;
         var url = $"{Updates.Repository}/releases/download/v{Updates.Current}/{Package(id)}";
@@ -97,6 +97,7 @@ internal sealed class PluginCatalog
 
     internal void Install(ExtensionId id, string file)
     {
+        if (Settings.NetworkPolicy.Offline && Settings.NetworkPolicy.IsNetworkPath(file)) throw new IOException("请选择本机插件文件");
         Directory.CreateDirectory(root);
         var path = InstalledPath(id);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

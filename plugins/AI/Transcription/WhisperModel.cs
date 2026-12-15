@@ -37,6 +37,7 @@ internal sealed record WhisperModel(string Id, string Name, long Bytes, string S
 
     internal async Task ImportAsync(string path, string destination, IProgress<long> progress, CancellationToken token)
     {
+        if (Settings.NetworkPolicy.Offline && Settings.NetworkPolicy.IsNetworkPath(path)) throw new IOException("请选择本机模型文件");
         await using var stream = Open(path);
         if (stream.Length != Bytes) throw new InvalidDataException($"文件大小不符，请选择 {FileName}（{Size}）。");
         await InstallAsync(stream, destination, Sha256, progress, token, Bytes);
@@ -47,6 +48,8 @@ internal sealed record WhisperModel(string Id, string Name, long Bytes, string S
 
     internal async Task DownloadAsync(string destination, bool mirror, IProgress<long> progress, CancellationToken token)
     {
+        using var access = Settings.NetworkPolicy.Begin(token);
+        token = access.Token;
         using var client = new HttpClient();
         using var response = await client.GetAsync(Url(mirror), HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();

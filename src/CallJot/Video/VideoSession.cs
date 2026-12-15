@@ -38,6 +38,9 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
                 using (File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
                 wav = temp;
                 audio = testAudio ?? new CallAudioSession(splitChannels);
+                if (audio is CallAudioSession capture)
+                    capture.Quality.VideoTarget(frames.Meter, profile.Video.Subtype, profile.Audio.Subtype,
+                        width, height, fps, profile.Video.Bitrate);
                 audio.Levels += (remote, local) => Levels?.Invoke(remote, local);
                 audio.Failed += Fail;
                 await audio.StartAsync(rootProcessId, microphoneDeviceId, wav, cancellationToken);

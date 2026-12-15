@@ -19,7 +19,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE72C;" FontSize="14" /><TextBlock Text="刷新" /></StackPanel>
             </Button>
             <Button Grid.Column="3" x:Name="CopyReport" AutomationProperties.AutomationId="CopyReport" Style="{StaticResource AccentButtonStyle}"
-                    Content="复制报告" Click="Copy" IsEnabled="False" ToolTipService.ToolTip="复制当前采样、变化记录和已读取的窗口结构" />
+                    Content="复制报告" Click="Copy" ToolTipService.ToolTip="复制脱敏的识别状态、变化记录与录制质量" />
         </Grid>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
             <StackPanel Margin="22,4,22,6" Spacing="12">
@@ -61,6 +61,20 @@
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="录制质量" Style="{StaticResource SectionHeading}" HorizontalAlignment="Left" />
+                        <TextBlock x:Name="CaptureStatus" AutomationProperties.AutomationId="CaptureStatus" TextWrapping="Wrap" LineHeight="22" />
+                        <TextBlock x:Name="DeviceName" Style="{StaticResource Hint}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="QualityHint" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                        <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="0,8,0,0">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="本进程 · 最近 6 次采样，左侧较早" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="ResourceTrend" AutomationProperties.AutomationId="ResourceTrend" TextWrapping="Wrap" LineHeight="22" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
                     <StackPanel Spacing="10">
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="状态变化" Style="{StaticResource SectionHeading}" HorizontalAlignment="Left" />
@@ -90,7 +104,10 @@
                 </Border>
             </StackPanel>
         </ScrollViewer>
-        <TextBlock Grid.Row="2" x:Name="Notice" Style="{StaticResource Hint}" Margin="22,10,22,14" TextWrapping="Wrap"
-                   Text="只读诊断 · 不记录联系人姓名、聊天内容或音频，关闭后清空记录。" />
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="22,10,22,14">
+            <TextBlock x:Name="Notice" Style="{StaticResource Hint}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       Text="复制与导出仅含脱敏状态和统计，不含窗口原文、姓名、路径和设备标识。" />
+            <Button Grid.Column="1" x:Name="ExportReport" AutomationProperties.AutomationId="ExportReport" Content="导出脱敏报告" Click="Export" />
+        </Grid>
     </Grid>
 </Window>

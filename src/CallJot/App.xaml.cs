@@ -46,6 +46,7 @@ public partial class App : Application
         }
         var migration = UserPaths.Migrate();
         var settings = AppSettings.Load(AppSettings.DefaultPath, out var warning);
+        NetworkPolicy.Apply(settings.Offline);
         Appearance.Apply(settings.Appearance);
         bool legacy = File.Exists(Path.Combine(UserPaths.Data, "legacy-mode"));
         var store = new RecordingStore(legacy ? null : new LibraryDatabase(UserPaths.Data));

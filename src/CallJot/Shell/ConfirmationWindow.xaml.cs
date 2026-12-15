@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Animation;
 using CallJot.Recording;
+using CallJot.Settings;
 using Windows.System;
 
 namespace CallJot.Shell;
@@ -10,40 +11,67 @@ namespace CallJot.Shell;
 public sealed partial class ConfirmationWindow : Window
 {
     private readonly Action<bool, bool, string>? answer;
+    private readonly RecordingOptions options;
+    private readonly string windowLabel;
+    private readonly bool preview;
     private bool answered, closed;
     private Storyboard? transition;
     internal long Request { get; }
 
-    internal ConfirmationWindow() : this(null, false, null) { }
-
-    internal ConfirmationWindow(RecordingStatus? call, bool multiple, Action<bool, bool, string>? answer)
+    internal ConfirmationWindow(RecordingStatus? call, bool multiple, Action<bool, bool, string>? answer,
+        AppSettings settings, string microphoneLabel)
     {
         InitializeComponent();
-        this.answer = answer;
+        preview = call == null;
+        this.answer = preview ? null : answer;
         Request = call?.Request ?? 0;
+        options = settings.Recording;
+        Microphone.Text = microphoneLabel;
+        DirectoryPath.Text = settings.OutputDirectory;
+        Processing.Text = (options.Template.Contains("{联系人}", StringComparison.Ordinal)
+            ? "联系人会写入文件名和本机资料库。" : "联系人会记入本机资料库。") +
+            "转写和摘要需手动发起，不会自动上传到远程服务。";
         if (call == null)
         {
-            Title = "录制确认预览";
-            Caption.Text = "通话录制预览";
+            Title = Caption.Text = "录制确认预览";
             CallState.Text = "预览 · 不会录制";
+            Question.Text = "查看录制范围";
             CallIcon.Glyph = "\uE890";
+            ApplicationAudio.Text = "微信（Weixin.exe）及子进程，可能含提示音";
+            windowLabel = "示例窗口";
+            Decline.Content = "关闭预览";
+            Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Decline, "关闭预览 (Esc)");
         }
         else
         {
             if (multiple) Caption.Text = $"通话录制 · 进程 {call.Id.RootProcessId}";
-            Contact.Text = call.Details?.Contact ?? "";
-            if (call.Details?.IsVideo == true)
+            ApplicationAudio.Text = $"微信（Weixin.exe，PID {call.Id.RootProcessId}）及子进程，可能含提示音";
+            if (call is { Active: true, Stale: false, State: RecordingState.AwaitingConfirmation,
+                Details: { Window: not 0, WindowPid: > 0 } details })
             {
-                CallIcon.Glyph = "\uE714";
-                CallState.Text = "视频通话已接通";
-                Question.Text = "选择录制方式";
+                windowLabel = $"0x{details.Window:X}（PID {details.WindowPid}）";
+                Contact.Text = details.Contact ?? "";
+                if (details.IsVideo)
+                {
+                    CallIcon.Glyph = "\uE714";
+                    CallState.Text = "视频通话已接通";
+                    Question.Text = "选择录制方式";
+                }
             }
-            if (call.Details == null || call.Details.Window == 0) Choices.Visibility = Visibility.Collapsed;
+            else
+            {
+                windowLabel = "无法确认";
+                CallState.Text = "通话状态已失效";
+                Question.Text = "请恢复通话窗口";
+                Choices.Visibility = Visibility.Collapsed;
+                Accept.IsEnabled = false;
+            }
         }
+        UpdateScope();
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Header);
-        DesktopWindow.Center(this, 486, 402, true);
+        DesktopWindow.Center(this, 556, 606, true);
         RefreshArt();
         Appearance.Changed += RefreshArt;
         Motion.Press(Decline);
@@ -56,7 +84,7 @@ public sealed partial class ConfirmationWindow : Window
             transition?.Stop();
             if (answered) return;
             answered = true;
-            answer?.Invoke(false, false, "");
+            this.answer?.Invoke(false, false, "");
         };
     }
 
@@ -99,11 +127,16 @@ public sealed partial class ConfirmationWindow : Window
         Decide(false);
     }
 
-    private void VideoChanged(object sender, RoutedEventArgs args)
+    private void VideoChanged(object sender, RoutedEventArgs args) => UpdateScope();
+
+    private void UpdateScope()
     {
         bool video = WithVideo.IsChecked == true;
-        Sources.Text = video ? "录制微信通话窗口、微信声音和麦克风" : "录制微信声音和麦克风";
-        AcceptLabel.Text = video ? "确认录视频" : "确认录音";
+        WindowScope.Text = windowLabel + (video ? " · 仅录此窗口画面" : " · 不录画面");
+        string format = video ? options.Video.ToString() : options.Audio.ToString();
+        OutputMode.Text = format.ToUpperInvariant() + (options.SplitChannels
+            ? " · 分轨，左声道微信，右声道麦克风" : " · 微信和麦克风混音");
+        AcceptLabel.Text = preview ? "模拟确认" : video ? "确认录视频" : "确认录音";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Accept, AcceptLabel.Text);
     }
 

@@ -96,7 +96,7 @@ internal sealed class AIPlugin : IAiPlugin
         if (!file.Playable || file.Format is not ("WAV" or "MP3" or "M4A" or "MP4" or "WMV"))
             throw new InvalidDataException("请选择可播放的 WAV、MP3、M4A、MP4 或 WMV 文件。");
         workspace.Select(file);
-        var selected = settings;
+        var selected = NetworkPolicy.Offline ? settings with { Mode = ModelMode.Local } : settings;
         string prompt = workspace.Prompt;
         IReadOnlyList<TimeSpan>? bookmarks = null;
         workspace.Status("");

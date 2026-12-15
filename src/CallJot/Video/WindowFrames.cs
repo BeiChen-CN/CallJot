@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using CallJot.Detection;
+using CallJot.Diagnostics;
 using Windows.Graphics;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -25,6 +26,7 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
     private bool disposed;
 
     internal bool Closed => closed;
+    internal VideoFrameMeter Meter { get; } = new();
 
     internal async Task StartAsync(CancellationToken token)
     {
@@ -71,7 +73,9 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
             try { await UpdateAsync(); }
             catch (Exception e) when (closed && e is COMException or ObjectDisposedException) { }
         }
-        return current!.Sample(time, duration);
+        var sample = current!.Sample(time, duration);
+        Meter.Sample();
+        return sample;
     }
 
     private async Task UpdateAsync()
@@ -104,6 +108,7 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
                 catch { target.Dispose(); throw; }
                 current?.Release();
                 current = new Picture(this, target, size);
+                Meter.NewPicture();
                 return;
             }
         }

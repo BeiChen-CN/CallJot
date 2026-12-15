@@ -5,9 +5,10 @@
         <Grid x:Name="Header" Height="40" Padding="18,0,60,0">
             <TextBlock x:Name="Caption" Text="通话录制" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" IsTabStop="False">
-            <Grid x:Name="Body" Margin="18,2,18,18" RowDefinitions="Auto,Auto,Auto" RowSpacing="15" RenderTransformOrigin="0.5,0.5">
-                <Grid.RenderTransform><ScaleTransform x:Name="Zoom" /></Grid.RenderTransform>
+        <Grid x:Name="Body" Grid.Row="1" Margin="0,2,0,18" RowDefinitions="*,Auto" RowSpacing="14" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform><ScaleTransform x:Name="Zoom" /></Grid.RenderTransform>
+            <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" IsTabStop="False">
+                <Grid Margin="18,0" RowDefinitions="Auto,Auto" RowSpacing="14">
                 <Border Background="{StaticResource StudioFill}" BorderBrush="{StaticResource PanelEdge}" BorderThickness="1" CornerRadius="16">
                     <Grid MinHeight="112">
                         <Grid x:Name="Illustration" Width="336" Height="112" HorizontalAlignment="Right" IsHitTestVisible="False">
@@ -42,10 +43,27 @@
                         <RadioButton x:Name="AudioOnly" Content="仅录音" IsChecked="True" />
                         <RadioButton x:Name="WithVideo" Content="录视频和声音" Checked="VideoChanged" Unchecked="VideoChanged" />
                     </StackPanel>
-                    <TextBlock x:Name="Sources" Text="录制微信声音和麦克风" TextWrapping="Wrap" />
-                    <TextBlock Text="仅保存到本机，请先征得通话各方同意。" TextWrapping="Wrap" Style="{StaticResource Hint}" FontSize="13" />
+                    <Border Style="{StaticResource Card}" Padding="14,12">
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="8">
+                            <TextBlock Text="应用声音" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="ApplicationAudio" Grid.Column="1" TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="1" Text="通话窗口" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="WindowScope" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="2" Text="麦克风" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="Microphone" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="3" Text="录制方式" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="OutputMode" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="4" Text="保存目录" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="DirectoryPath" Grid.Row="4" Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            <TextBlock Grid.Row="5" Text="后续处理" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="Processing" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="请先征得通话各方同意。麦克风也可能录到环境声。" TextWrapping="Wrap" Style="{StaticResource Hint}" FontSize="13" />
                 </StackPanel>
-                <Grid Grid.Row="2" x:Name="Actions" ColumnDefinitions="*,*" ColumnSpacing="12">
+                </Grid>
+            </ScrollViewer>
+            <Grid Grid.Row="1" x:Name="Actions" Margin="18,0" ColumnDefinitions="*,*" ColumnSpacing="12">
                     <Button x:Name="Decline" Content="本次不录" HorizontalAlignment="Stretch" CornerRadius="10" MinHeight="44" Click="DeclineClick" ToolTipService.ToolTip="本次不录 (Esc)" />
                     <Button x:Name="Accept" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" CornerRadius="10" MinHeight="44"
                             AutomationProperties.Name="确认录音" Click="AcceptClick">
@@ -54,8 +72,7 @@
                             <TextBlock x:Name="AcceptLabel" Text="确认录音" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
-                </Grid>
             </Grid>
-        </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>

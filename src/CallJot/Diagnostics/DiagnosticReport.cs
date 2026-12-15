@@ -60,7 +60,7 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules rules)
         rules.IsTray(sample.WindowClass) ? "检测到来电，接听前不会确认接通。" :
         "等待计时控件就绪。若已接通，请保持通话窗口可见并刷新结构。";
 
-    internal string Description => $"{Process}　{Phase} · {Window} · 计时 {Timer} · {Confirmation}";
+    internal string Description => $"{Phase} · {Window} · 计时 {Timer} · {Confirmation}";
 }
 
 internal sealed class DiagnosticReport(DetectionRules rules)
@@ -70,12 +70,13 @@ internal sealed class DiagnosticReport(DetectionRules rules)
     internal string RuleStatus => $"识别规则 · {rules.Status}。每 0.5 秒采样，计时控件连续 {rules.ConfirmationSamples} 次就绪后确认接通。" +
         $"结束复核 {rules.EndGrace.TotalSeconds} 秒，状态不可读 {rules.StaleAfter.TotalSeconds} 秒后提示。";
     private const int Capacity = 40;
-    private readonly Queue<string> changes = new(Capacity);
+    private readonly Queue<(DateTimeOffset Time, int? Pid, string State)> changes = new(Capacity);
     internal DetectorSample? Current { get; private set; }
     internal DiagnosticRow[] Rows { get; private set; } = [];
     internal string Summary { get; private set; } = "等待检测数据";
     internal string Advice { get; private set; } = "正在等待微信检测器的下一次采样。";
-    internal string History => string.Join(Environment.NewLine, changes.Reverse());
+    internal string History => string.Join(Environment.NewLine, changes.Reverse().Select(c =>
+        c.Pid is int id ? $"{c.Time:HH:mm:ss.fff}　PID {id}　{c.State}" : $"{c.Time:HH:mm:ss.fff}　{c.State}"));
 
     // Compare process identities, not enumeration order or PID alone.
     internal bool Record(DetectorSample sample)
@@ -83,21 +84,21 @@ internal sealed class DiagnosticReport(DetectionRules rules)
         var previous = Current;
         Current = sample;
         bool changed = false;
-        void Log(string message)
+        void Log(string message, int? pid = null)
         {
             changed = true;
             if (changes.Count == Capacity) changes.Dequeue();
-            changes.Enqueue($"{sample.Time:HH:mm:ss.fff}　{message}");
+            changes.Enqueue((sample.Time, pid, message));
         }
 
         if (sample.EnumerationFailed && previous?.EnumerationFailed != true) Log("微信进程或窗口枚举失败");
         if (!sample.EnumerationFailed && previous?.EnumerationFailed == true) Log("微信进程和窗口枚举恢复");
         if (previous != null)
             foreach (var old in previous.Roots)
-                if (!sample.Roots.Exists(r => r.Status.Root == old.Status.Root)) Log($"PID {old.Status.Root.Id}　微信进程已退出");
+                if (!sample.Roots.Exists(r => r.Status.Root == old.Status.Root)) Log("微信进程已退出", old.Status.Root.Id);
         if (!sample.EnumerationFailed && sample.Roots.Count == 0 && previous?.Roots.Count != 0) Log("未检测到微信进程");
         foreach (var root in sample.Roots)
-            if (previous == null || !previous.Roots.Contains(root)) Log(new DiagnosticRow(root, rules).Description);
+            if (previous == null || !previous.Roots.Contains(root)) Log(new DiagnosticRow(root, rules).Description, root.Status.Root.Id);
         if (!changed) return false;
 
         Rows = sample.Roots.OrderBy(r => r.Status.Root.Id).Select(r => new DiagnosticRow(r, rules)).ToArray();
@@ -119,23 +120,26 @@ internal sealed class DiagnosticReport(DetectionRules rules)
         return true;
     }
 
-    internal string Format(string? inspection)
+    // Share only known state labels and metrics. UIA text, device IDs, process identities and timestamps stay local.
+    internal string Format(QualitySnapshot? quality)
     {
-        var text = new StringBuilder("微信通话识别诊断").AppendLine().AppendLine(RuleStatus);
+        var text = new StringBuilder("微信通话诊断 · 脱敏报告").AppendLine().AppendLine(RuleStatus).AppendLine(Summary);
+        if (quality != null)
+            text.AppendLine().AppendLine("[录制质量]").AppendLine(quality.Capture).AppendLine(QualitySnapshot.Explanation)
+                .AppendLine("[本进程 · 旧到新]").AppendLine(quality.Resources);
         if (Current is { } sample)
         {
-            text.AppendLine($"采样时间 {sample.Time:yyyy-MM-dd HH:mm:ss.fff zzz}　{Summary}").AppendLine(Advice);
             foreach (var root in sample.Roots)
             {
                 var o = root.Observation;
-                text.AppendLine(new DiagnosticRow(root, rules).Description)
-                    .AppendLine($"RootStartedUtc={root.Status.Root.StartedUtc:O} Phase={root.Status.Phase} IsStale={root.Status.IsStale}")
-                    .AppendLine($"HWND=0x{o.CallWindow:X} ClassName={WindowInspection.Identifier(root.WindowClass ?? "")} WindowExists={o.WindowExists} IsMinimized={o.IsMinimized} IsHidden={o.IsHidden}")
+                text.AppendLine().AppendLine(new DiagnosticRow(root, rules).Description)
+                    .AppendLine($"Phase={root.Status.Phase} IsStale={root.Status.IsStale}")
+                    .AppendLine($"WindowExists={o.WindowExists} IsMinimized={o.IsMinimized} IsHidden={o.IsHidden}")
                     .AppendLine($"ReadSucceeded={o.ReadSucceeded} HasDurationControl={o.HasDurationControl} DurationReady={o.DurationReady}");
             }
-            text.AppendLine().AppendLine("[状态变化 · 新到旧]").AppendLine(History);
+            text.AppendLine().AppendLine("[状态变化 · 新到旧]");
+            foreach (var change in changes.Reverse()) text.AppendLine(change.State);
         }
-        if (inspection != null) text.AppendLine().AppendLine(inspection);
         return text.ToString();
     }
 }

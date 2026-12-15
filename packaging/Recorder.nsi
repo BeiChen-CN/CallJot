@@ -5,6 +5,14 @@ SetCompressorDictSize 16
 !include MUI2.nsh
 !include LogicLib.nsh
 !include x64.nsh
+!include nsDialogs.nsh
+!include FileFunc.nsh
+Var DesktopChoice
+Var StartupChoice
+Var DesktopBox
+Var StartupBox
+Var PreviousDir
+Var OwnDesktopLink
 ; Retain the installation and startup identifiers used by previous releases.
 !define APP "WeChatCallRecorder"
 !define EXE "CallJot.exe"
@@ -27,8 +35,12 @@ Icon "..\src\CallJot\Assets\CallJot.ico"
 UninstallIcon "..\src\CallJot\Assets\CallJot.ico"
 ShowInstDetails nevershow
 !define MUI_WELCOMEPAGE_TITLE "安装${PRODUCT}"
-!define MUI_WELCOMEPAGE_TEXT "${MODEL_NOTE}$\r$\n$\r$\n首次安装默认登录后启动至托盘，可在设置中关闭。录音开始前仍需确认。"
+!define MUI_WELCOMEPAGE_TEXT "${MODEL_NOTE}$\r$\n$\r$\n可选择安装位置、桌面快捷方式和开机自启动。"
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_DIRECTORYPAGE_TEXT_TOP "选择安装文件夹。已有录音和设置保留在原位置。"
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateDestination
+!insertmacro MUI_PAGE_DIRECTORY
+Page custom OptionsPage SaveOptions
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "打开${TITLE}"
@@ -44,6 +56,9 @@ ShowInstDetails nevershow
     ${EndIf}
     SetRegView 64
     SetShellVarContext current
+!macroend
+
+!macro CheckUnlocked
     StrCpy $1 "${EXE}"
     IfFileExists "$INSTDIR\$1" check
     StrCpy $1 "${APP}.exe"
@@ -62,23 +77,105 @@ done:
 
 Function .onInit
     !insertmacro Prepare
+    ReadRegStr $PreviousDir HKCU "${ARP}" "InstallLocation"
+    ClearErrors
+    ReadRegDWORD $OwnDesktopLink HKCU "${ARP}" "DesktopShortcut"
+    IfErrors 0 +2
+    StrCpy $OwnDesktopLink -1
+    StrCpy $DesktopChoice ${BST_CHECKED}
+    StrCpy $StartupChoice ${BST_CHECKED}
+    ${If} $PreviousDir != ""
+        ${If} $OwnDesktopLink == 0
+            StrCpy $DesktopChoice ${BST_UNCHECKED}
+        ${EndIf}
+        ReadRegStr $0 HKCU "${RUN}" "${APP}"
+        ${If} $0 == ""
+            StrCpy $StartupChoice ${BST_UNCHECKED}
+        ${EndIf}
+    ${EndIf}
+    ${GetParameters} $0
+    ${GetOptions} $0 "/DESKTOP=" $1
+    ${If} $1 == "0"
+    ${OrIf} $1 == "1"
+        StrCpy $DesktopChoice $1
+    ${EndIf}
+    ${GetOptions} $0 "/AUTOSTART=" $1
+    ${If} $1 == "0"
+    ${OrIf} $1 == "1"
+        StrCpy $StartupChoice $1
+    ${EndIf}
 FunctionEnd
+
+Function ValidateDestination
+    ${If} $INSTDIR != $PreviousDir
+    ${AndIf} ${FileExists} "$INSTDIR\*.*"
+        MessageBox MB_ICONEXCLAMATION|MB_OK "请选择空文件夹，以免覆盖已有文件。" /SD IDOK
+        SetErrorLevel 2
+        Abort
+    ${EndIf}
+    !insertmacro CheckUnlocked
+    SetErrorLevel 0
+FunctionEnd
+
+Function OptionsPage
+    !insertmacro MUI_HEADER_TEXT "安装选项" "选择快捷方式和登录后的启动方式。"
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateLabel} 0 5u 100% 13u "安装位置"
+    Pop $0
+    ${NSD_CreateLabel} 0 20u 100% 28u "$INSTDIR"
+    Pop $0
+    ${NSD_CreateCheckbox} 0 53u 100% 16u "创建桌面快捷方式（CallJot）"
+    Pop $DesktopBox
+    ${NSD_SetState} $DesktopBox $DesktopChoice
+    ${NSD_CreateCheckbox} 0 81u 100% 16u "开机自启动至托盘"
+    Pop $StartupBox
+    ${NSD_SetState} $StartupBox $StartupChoice
+    ${NSD_CreateLabel} 12u 101u 92% 22u "登录 Windows 后在后台运行，不自动录制。"
+    Pop $0
+    GetFunctionAddress $1 SaveOptions
+    nsDialogs::OnBack $1
+    nsDialogs::Show
+FunctionEnd
+
+Function SaveOptions
+    ${NSD_GetState} $DesktopBox $DesktopChoice
+    ${NSD_GetState} $StartupBox $StartupChoice
+FunctionEnd
+
 Function un.onInit
     !insertmacro Prepare
+    !insertmacro CheckUnlocked
 FunctionEnd
 
 Section "安装"
+    Call ValidateDestination
     SetOutPath "$INSTDIR"
     File /r "${PUBLISH}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\${TITLE}.lnk" "$INSTDIR\${EXE}"
-    ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
-    ReadRegStr $1 HKCU "${RUN}" "${APP}"
-    ${If} $0 == ""
-    ${OrIf} $1 == '"$INSTDIR\${APP}.exe" --tray'
-        WriteRegStr HKCU "${RUN}" "${APP}" '${STARTUP}'
+    ${If} $DesktopChoice == ${BST_CHECKED}
+        ClearErrors
+        CreateShortcut "$DESKTOP\CallJot.lnk" "$INSTDIR\${EXE}"
+        IfErrors 0 +3
+        MessageBox MB_ICONEXCLAMATION|MB_OK "未能创建桌面快捷方式，请检查桌面权限。" /SD IDOK
+        StrCpy $DesktopChoice 0
+    ${ElseIf} $OwnDesktopLink == 1
+        Delete "$DESKTOP\CallJot.lnk"
     ${EndIf}
-    ${If} $0 == "$INSTDIR"
+    WriteRegDWORD HKCU "${ARP}" "DesktopShortcut" $DesktopChoice
+    ReadRegStr $1 HKCU "${RUN}" "${APP}"
+    ${If} $StartupChoice == ${BST_CHECKED}
+        WriteRegStr HKCU "${RUN}" "${APP}" '${STARTUP}'
+    ${ElseIf} $1 == '"$PreviousDir\${EXE}" --tray'
+    ${OrIf} $1 == '"$PreviousDir\${APP}.exe" --tray'
+    ${OrIf} $1 == '${STARTUP}'
+        DeleteRegValue HKCU "${RUN}" "${APP}"
+    ${EndIf}
+    ${If} $PreviousDir == "$INSTDIR"
         Delete "$SMPROGRAMS\微信通话录音.lnk"
         Delete "$INSTDIR\${APP}.exe"
         Delete "$INSTDIR\${APP}.dll"
@@ -99,12 +196,19 @@ Section "安装"
 SectionEnd
 
 Section "Uninstall"
+    ReadRegStr $PreviousDir HKCU "${ARP}" "InstallLocation"
+    ${If} $PreviousDir == $INSTDIR
     ReadRegStr $0 HKCU "${RUN}" "${APP}"
     ${If} $0 == '${STARTUP}'
         DeleteRegValue HKCU "${RUN}" "${APP}"
     ${EndIf}
+    ReadRegDWORD $OwnDesktopLink HKCU "${ARP}" "DesktopShortcut"
+    ${If} $OwnDesktopLink == 1
+        Delete "$DESKTOP\CallJot.lnk"
+    ${EndIf}
     DeleteRegKey HKCU "${ARP}"
     Delete "$SMPROGRAMS\${TITLE}.lnk"
+    ${EndIf}
     !include "${REMOVAL}"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"

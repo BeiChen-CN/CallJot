@@ -31,6 +31,7 @@ internal sealed partial class LibraryDatabase
     {
         lock (Gate)
         {
+            NetworkPolicy.RequireLocal(zipPath);
             string target = Path.GetFullPath(zipPath);
             if (Path.Exists(target)) throw new IOException("备份文件已存在，请选择新文件名。");
             string parent = Path.GetDirectoryName(target)!;
@@ -68,6 +69,7 @@ internal sealed partial class LibraryDatabase
         var item = new ArchivedMedia(file.MediaId, file.Name, file.Bytes, file.ModifiedTicks, file.StoredStatus ?? file.Status, file.Resume,
             file.Bookmarks, file.Missing, file.Length, Path.GetFileName(file.OriginalPath));
         if (file.Missing) return item;
+        if (NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(file.Path)) throw new IOException("离线模式下无法备份网络文件。");
         using var source = File.OpenRead(file.Path);
         long modified = File.GetLastWriteTimeUtc(file.Path).Ticks;
         if (source.Length != file.Bytes || file.ModifiedTicks != 0 && file.ModifiedTicks != modified)
@@ -80,6 +82,8 @@ internal sealed partial class LibraryDatabase
     {
         lock (Gate)
         {
+            NetworkPolicy.RequireLocal(zipPath);
+            NetworkPolicy.RequireLocal(destination);
             using var input = File.OpenRead(zipPath);
             using var zip = new ZipArchive(input, ZipArchiveMode.Read);
             var manifest = ReadManifest(zip, input.Length);

@@ -16,6 +16,7 @@ internal sealed class AudioExportSession(IRecordingSession source, RecordingOpti
         destination = path;
         temp = path + "." + Guid.NewGuid().ToString("N") + ".capture";
         using (File.Open(temp, FileMode.CreateNew, FileAccess.Write)) { }
+        if (source is CallAudioSession capture) capture.Quality.AudioTarget(options.Audio, options.SampleRate, options.Bitrate);
         await source.StartAsync(pid, microphone, temp, token);
     }
     public Task StopAsync() => stop ??= FinishAsync();
