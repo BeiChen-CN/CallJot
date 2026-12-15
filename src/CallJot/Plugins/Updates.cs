@@ -13,11 +13,11 @@ internal static class Updates
         return new Version(version.Major, version.Minor, version.Build);
     }
 
-    internal static async Task<Version> LatestAsync()
+    internal static async Task<Version> LatestAsync(CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Head, Repository + "/releases/latest");
         request.Headers.UserAgent.ParseAdd($"CallJot/{Current}");
-        using var access = Settings.NetworkPolicy.Begin();
+        using var access = Settings.NetworkPolicy.Begin(cancellationToken);
         using var response = await Client.SendAsync(request, access.Token);
         const string prefix = Repository + "/releases/tag/";
         if (response.Headers.Location is not { IsAbsoluteUri: true } destination ||

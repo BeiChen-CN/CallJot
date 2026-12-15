@@ -7,7 +7,7 @@
     <RepositoryUrl>https://github.com/BeiChen-CN/CallJot</RepositoryUrl>
     <AssemblyTitle>声笺 · CallJot</AssemblyTitle>
     <Description>微信通话录音与视频录制</Description>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWinUI>true</UseWinUI>
@@ -23,9 +23,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CallJot.Tests" />
-    <InternalsVisibleTo Include="CallJot.AudioPlayer" />
-    <InternalsVisibleTo Include="CallJot.VideoPlayer" />
-    <InternalsVisibleTo Include="CallJot.AI" />
+    <ProjectReference Include="../CallJot.Contracts/CallJot.Contracts.csproj" />
+    <EmbeddedResource Include="../../packaging/release-v1.pub" LogicalName="CallJot.Keys.v1.pub" />
     <Content Include="Assets/*.png;Assets/*.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Detection/weixin.rules.json" CopyToOutputDirectory="PreserveNewest" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />

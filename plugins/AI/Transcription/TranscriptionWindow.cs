@@ -1,5 +1,5 @@
+using CallJot.Plugins;
 using CallJot.Settings;
-using CallJot.Shell;
 using CallJot.Storage;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -23,7 +23,7 @@ internal sealed class TranscriptionWindow
     };
     private readonly TextBox prompt = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 90 };
     private readonly TextBlock status = Hint();
-    private readonly ProgressBar progress = new() { Foreground = DesktopWindow.Brush("Accent"), Visibility = Visibility.Collapsed };
+    private readonly ProgressBar progress = new() { Foreground = PluginUi.Brush("Accent"), Visibility = Visibility.Collapsed };
     private readonly TextBlock source = Hint();
     private readonly TextBlock summary = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 15 };
     private readonly ScrollViewer preview = new()
@@ -41,7 +41,7 @@ internal sealed class TranscriptionWindow
     private readonly Button export = new() { Content = "导出 TXT", IsEnabled = false };
     private readonly Button configure = new() { Content = "AI 设置" };
     private readonly Button manage = new();
-    private readonly Button start = new() { Content = "开始转写", IsEnabled = false, Style = StyleFor("AccentButtonStyle") };
+    private readonly Button start = new() { Content = "开始转写", IsEnabled = false, Style = PluginUi.Style("AccentButtonStyle") };
     private readonly Button cancel = new() { Content = "取消", Visibility = Visibility.Collapsed };
     private RecordingFile[] recent = [];
     private bool busy;
@@ -52,10 +52,10 @@ internal sealed class TranscriptionWindow
     private RecordingFile? Selected => files.SelectedIndex >= 0 && files.SelectedIndex < recent.Length ? recent[files.SelectedIndex] : null;
 
     internal TranscriptionWindow(Func<Task> settings, Func<Task> manageModel, Action openLibrary,
-        Func<RecordingFile, Task> transcribe, Action cancelJob, Action<string> notify, Window owner)
+        Func<RecordingFile, Task> transcribe, Action cancelJob, Action<string> notify, Window owner, IPluginServices services)
     {
         var heading = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        mode.Foreground = DesktopWindow.Brush("TimerInk");
+        mode.Foreground = PluginUi.Brush("TimerInk");
         mode.TextTrimming = TextTrimming.CharacterEllipsis;
         heading.Children.Add(mode);
         heading.Children.Add(privacy);
@@ -65,18 +65,18 @@ internal sealed class TranscriptionWindow
         banner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         banner.Children.Add(new Border
         {
-            Width = 42, Height = 42, CornerRadius = new(12), Background = DesktopWindow.Brush("Mint"),
-            Child = new FontIcon { Glyph = "\uE720", FontSize = 20, Foreground = DesktopWindow.Brush("Accent") }
+            Width = 42, Height = 42, CornerRadius = new(12), Background = PluginUi.Brush("Mint"),
+            Child = new FontIcon { Glyph = "\uE720", FontSize = 20, Foreground = PluginUi.Brush("Accent") }
         });
         Grid.SetColumn(heading, 1);
         banner.Children.Add(heading);
         modelPanel.Children.Add(Row(banner, configure));
-        modelPanel.Children.Add(new Border { Height = 1, Background = DesktopWindow.Brush("Line") });
+        modelPanel.Children.Add(new Border { Height = 1, Background = PluginUi.Brush("Line") });
         modelPanel.Children.Add(Row(model, manage));
         var modelCard = Card(modelPanel);
-        modelCard.Background = DesktopWindow.Brush("StudioFill");
+        modelCard.Background = PluginUi.Brush("StudioFill");
 
-        var library = new Button { Content = "打开录制库", Style = StyleFor("QuietButton") };
+        var library = new Button { Content = "打开录制库", Style = PluginUi.Style("QuietButton") };
         var inputs = new StackPanel { Spacing = 10 };
         inputs.Children.Add(Row(Heading("最近文件"), library));
         inputs.Children.Add(files);
@@ -125,7 +125,7 @@ internal sealed class TranscriptionWindow
                 var data = new DataPackage();
                 data.SetText(result.Text);
                 Clipboard.SetContent(data);
-                Motion.CopySuccess(copy);
+                services.CopySuccess(copy);
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or UnauthorizedAccessException)
             {
@@ -219,7 +219,7 @@ internal sealed class TranscriptionWindow
     internal void Status(string message, int? percent = null, bool error = false)
     {
         status.Text = message;
-        status.Foreground = DesktopWindow.Brush(error ? "Danger" : "Subtle");
+        status.Foreground = PluginUi.Brush(error ? "Danger" : "Subtle");
         progress.IsIndeterminate = busy && percent == null;
         progress.Value = percent ?? 0;
     }
@@ -247,10 +247,9 @@ internal sealed class TranscriptionWindow
         copy.IsEnabled = export.IsEnabled = text.Length != 0;
     }
 
-    private static Style StyleFor(string key) => (Style)Application.Current.Resources[key];
-    private static TextBlock Heading(string text = "") => new() { Text = text, Style = StyleFor("SectionHeading") };
-    private static TextBlock Hint() => new() { Style = StyleFor("Hint"), TextWrapping = TextWrapping.Wrap };
-    private static Border Card(UIElement content) => new() { Style = StyleFor("Card"), Child = content, Padding = new(18, 14, 18, 14) };
+    private static TextBlock Heading(string text = "") => new() { Text = text, Style = PluginUi.Style("SectionHeading") };
+    private static TextBlock Hint() => new() { Style = PluginUi.Style("Hint"), TextWrapping = TextWrapping.Wrap };
+    private static Border Card(UIElement content) => new() { Style = PluginUi.Style("Card"), Child = content, Padding = new(18, 14, 18, 14) };
 
     private static Grid Row(FrameworkElement content, params Button[] actions)
     {

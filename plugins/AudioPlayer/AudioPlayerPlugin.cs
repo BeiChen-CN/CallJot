@@ -7,7 +7,9 @@ namespace CallJot.Plugins;
 
 internal sealed class AudioPlayerPlugin : IPlayerPlugin
 {
-    private readonly PlayerDock dock = new();
+    private readonly PlayerDock dock;
+
+    public AudioPlayerPlugin(IPluginServices services) => dock = new(services);
 
     public FrameworkElement View => dock.View;
     public event Action<bool>? VisibilityChanged

@@ -7,7 +7,7 @@
 
 ## 安装与升级
 
-从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 下载主程序。以下说明适用于 1.2.0 及以上版本。
+从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 下载主程序。以下说明适用于 1.4.0 及以上版本。
 
 | 主程序 | 安装包 | 便携包 | 运行环境 |
 | --- | --- | --- | --- |
@@ -20,9 +20,11 @@
 
 ### 按需安装插件
 
-在「插件」页点击 **下载安装**，应用会从 GitHub 获取与当前版本对应的插件，校验 SHA-256 后安装。支持取消和重试。下载完成后即可使用，无需重启。
+在「插件」页点击 **下载安装**，应用会校验 GitHub 发布清单的 ECDSA 签名，再按插件接口、所需能力、最低主程序版本和 x64 架构选择插件。支持取消、禁用和一键更新。兼容插件可跨主程序版本复用。旧版未声明接口版本的插件只提示一键补装，不会直接加载。
 
-如网络受限，可点击「离线安装」选择配套的 ZIP，或提前把 ZIP 放在 `CallJot.exe` 旁再点「离线安装」。不同构建的插件可能不兼容。自行编译时请使用同一次打包生成的 ZIP。插件在本机进程中运行，请仅使用可信发布包。
+离线安装时可把插件 ZIP 和对应发布的 `release-index.json` 放在同一目录，点击「离线安装」。仅提供 ZIP 时必须与可信主程序目录中 `plugins.sha256` 的摘要一致，跨构建复用请同时提供签名清单。插件在本机进程中运行，请仅使用可信发布包。
+
+「关于 → 检查更新」自动区分标准版、精简版及安装与便携方式。用户分别确认下载与安装；录制、保存或资料库操作期间延后安装。更新使用 Windows PowerShell，重启后检查目标版本。应用内验证清单签名与文件 SHA-256，不代替 Windows Authenticode 证书。
 
 | 插件 | 功能 |
 | --- | --- |
@@ -73,7 +75,7 @@
 | 本地资料库 | `%LOCALAPPDATA%\CallJot\library.db`，含播放进度、书签、转写与摘要 |
 | 旧版播放记录 | `%LOCALAPPDATA%\CallJot\Playback` |
 | 回收站 | `%LOCALAPPDATA%\CallJot\Trash`，恢复自备份的项目保存在恢复目录的 `Trash` 中 |
-| 可选插件 | `%LOCALAPPDATA%\CallJot\Plugins` 下按版本隔离 |
+| 可选插件 | `%LOCALAPPDATA%\CallJot\Plugins` 下按 API 版本隔离 |
 | 本地语音模型 | `%LOCALAPPDATA%\CallJot\Models`，选择记录为 `%LOCALAPPDATA%\CallJot\whisper-model.txt` |
 
 「关于」页展示版本、运行环境和已安装插件。复制环境信息只包含应用版本、系统与 .NET 版本、架构和插件名称，不含文件路径、联系人、API Key 或录制内容。
@@ -103,6 +105,12 @@ dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-bu
 ```
 
 打包脚本下载并校验 NSIS，支持 `-Compiler` 指定已有 `makensis.exe`。输出位于 `artifacts/`。GitHub Actions 在主分支提交和拉取请求中构建、执行非桌面测试并验证安装包和插件。推送与项目版本一致的 `v*` 标签时生成 GitHub Release，并附加 `SHA256SUMS`。
+
+### 发布签名
+
+插件接口定义于 `src/CallJot.Contracts`。仅破坏兼容的改动才提升 `PluginApi.Version` 和契约程序集主版本。运行时加载前核对清单，并验证文件是否与签名中的摘要一致。
+
+正式版使用限制 `v*` 标签的 GitHub 环境 `release-signing`，私钥保存在环境 Secret，公钥嵌入主程序。轮换时先发同时信任新旧公钥的过渡版，再切换签名脚本和环境密钥，确认已升级后移除过期公钥。私钥泄露时应立即撤销，暂停自动更新并通过独立可信渠道重新分发公钥。自行构建不需要正式版签名凭据。
 
 ## 许可证与致谢
 

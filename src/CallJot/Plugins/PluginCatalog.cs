@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace CallJot.Plugins;
 
@@ -10,12 +11,16 @@ internal enum ExtensionId { AudioPlayer, VideoPlayer, AI }
 internal sealed class PluginCatalog
 {
     private readonly string root, hashes;
-    private const int MaxDownload = 64 * 1024 * 1024;
-    private static readonly HttpClient Downloads = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly Func<string, string>? trustedKey;
+    private readonly string? legacyRoot;
+    private sealed record PluginInfo(string Name, Version PluginVersion, int ApiMin, int ApiMax, string Architecture,
+        Version MinimumHost, string Capability);
     private readonly Dictionary<ExtensionId, object> instances = [];
-    internal PluginCatalog(string? folder = null, string? catalog = null)
+    internal PluginCatalog(string? folder = null, string? catalog = null, Func<string,string>? trustedKey = null)
     {
-        root = folder ?? Path.Combine(Settings.UserPaths.Data, "Plugins", Updates.Current.ToString(3));
+        this.trustedKey = trustedKey;
+        legacyRoot = folder == null ? Path.Combine(Settings.UserPaths.Data, "Plugins") : null;
+        root = folder ?? Path.Combine(legacyRoot!, $"api-{PluginApi.Version}");
         hashes = catalog ?? Path.Combine(AppContext.BaseDirectory, "plugins.sha256");
         foreach (var id in Enum.GetValues<ExtensionId>())
             if (!Installed(id)) ClearCache(id);
@@ -24,6 +29,42 @@ internal sealed class PluginCatalog
     internal static string Package(ExtensionId id) => $"CallJot.{id}.zip";
     private string InstalledPath(ExtensionId id) => Path.Combine(root, Package(id));
     internal bool Installed(ExtensionId id) => File.Exists(InstalledPath(id));
+    internal bool Enabled(ExtensionId id) => Installed(id) && !File.Exists(InstalledPath(id) + ".disabled");
+    internal void SetEnabled(ExtensionId id, bool enabled)
+    {
+        if (!Installed(id)) throw new InvalidOperationException("插件未安装");
+        if (enabled) Inspect(id);
+        string marker = InstalledPath(id) + ".disabled";
+        if (enabled) File.Delete(marker);
+        else File.WriteAllText(marker, "");
+    }
+
+    internal List<ExtensionId> LegacyPending()
+    {
+        if (legacyRoot == null || !Directory.Exists(legacyRoot)) return [];
+        var pending = new HashSet<ExtensionId>();
+        foreach (var dir in Directory.EnumerateDirectories(legacyRoot))
+        {
+            if (!Version.TryParse(Path.GetFileName(dir), out _) && !Path.GetFileName(dir).StartsWith("api-", StringComparison.Ordinal)) continue;
+            foreach (var id in Enum.GetValues<ExtensionId>())
+                if (!Installed(id) && !File.Exists(InstalledPath(id) + ".removed") && File.Exists(Path.Combine(dir, Package(id)))) pending.Add(id);
+        }
+        return pending.ToList();
+    }
+
+    private static string Capability(ExtensionId id) => id switch
+    {
+        ExtensionId.AudioPlayer => PluginApi.AudioPlayback, ExtensionId.VideoPlayer => PluginApi.VideoPlayback, _ => PluginApi.Transcription
+    };
+
+    internal static ReleaseAsset Compatible(ReleaseIndex index, ExtensionId id)
+    {
+        var entry = index.Assets.SingleOrDefault(a => a.Name == Package(id));
+        if (entry == null || entry.PluginVersion == null || entry.MinimumHost == null || entry.MinimumHost > Updates.Current ||
+            entry.Architecture != "x64" || entry.Capability != Capability(id) || !PluginApi.Supports(entry.ApiMin, entry.ApiMax, entry.Capability))
+            throw new InvalidDataException($"{Name(id)}不兼容，请先更新主程序。");
+        return entry;
+    }
     internal bool IsActive(ExtensionId id, object? plugin) => instances.TryGetValue(id, out var loaded) && ReferenceEquals(loaded, plugin);
     internal void Forget(ExtensionId id) => instances.Remove(id);
     internal static string Name(ExtensionId id) => id switch
@@ -40,56 +81,58 @@ internal sealed class PluginCatalog
         return expected[0];
     }
 
-    private void Validate(Stream zip, ExtensionId id)
+    private ReleaseAsset Validate(Stream stream, ExtensionId id, byte[]? proof)
     {
-        var digest = ExpectedDigest(id);
-        if (!Convert.ToHexString(SHA256.HashData(zip)).Equals(digest, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("插件校验失败，请选择与当前主程序配套的 " + Package(id));
-        zip.Position = 0;
+        string digest = Convert.ToHexString(SHA256.HashData(stream));
+        stream.Position = 0;
+        ReleaseAsset? signed = proof == null ? null : Compatible(ReleaseFeed.Verify(proof, trustedKey), id);
+        if (!digest.Equals(signed?.Sha256 ?? ExpectedDigest(id), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("插件校验失败，请使用可信发布包。");
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
+        var manifest = zip.GetEntry("plugin.json");
+        if (manifest == null || manifest.Length > 8192 || zip.GetEntry($"CallJot.{id}.dll") == null)
+            throw new InvalidDataException("插件缺少清单或主程序集。");
+        using var input = manifest.Open();
+        var data = JsonSerializer.Deserialize<PluginInfo>(input) ?? throw new InvalidDataException("无效插件清单。");
+        var entry = new ReleaseAsset(data.Name, stream.Length, digest, data.Architecture, data.PluginVersion, data.ApiMin, data.ApiMax,
+            data.MinimumHost, data.Capability);
+        if (signed != null && (entry with { Sha256 = signed.Sha256 }) != signed)
+            throw new InvalidDataException("插件与签名描述不匹配。");
+        return Compatible(new(Updates.Current, "", [entry]), id);
     }
 
-    internal async Task DownloadAsync(ExtensionId id, IProgress<int> progress, CancellationToken token, HttpClient? client = null)
+    private byte[]? StoredProof(ExtensionId id)
     {
-        string digest = ExpectedDigest(id);
-        using var timeout = Settings.NetworkPolicy.Begin(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        var ct = timeout.Token;
-        var url = $"{Updates.Repository}/releases/download/v{Updates.Current}/{Package(id)}";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd($"CallJot/{Updates.Current}");
-        using var response = await (client ?? Downloads).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-            throw new InvalidDataException($"找不到 v{Updates.Current} 的配套插件，请检查版本或离线安装。");
-        response.EnsureSuccessStatusCode();
-        var length = response.Content.Headers.ContentLength;
-        if (length > MaxDownload) throw new InvalidDataException("插件超出大小限制。");
+        string path = InstalledPath(id) + ".signed";
+        return File.Exists(path) ? ReadProof(path) : null;
+    }
+
+    private static byte[] ReadProof(string path)
+    {
+        if (new FileInfo(path).Length > 256 * 1024) throw new InvalidDataException("发布清单过大");
+        return File.ReadAllBytes(path);
+    }
+
+    internal ReleaseAsset Inspect(ExtensionId id)
+    {
+        using var zip = File.OpenRead(InstalledPath(id));
+        return Validate(zip, id, StoredProof(id));
+    }
+
+    internal async Task DownloadAsync(ExtensionId id, IProgress<int> progress, CancellationToken token,
+        HttpClient? client = null, ReleaseIndex? release = null)
+    {
+        using var online = Settings.NetworkPolicy.Begin(token);
+        var index = release ?? await ReleaseFeed.LatestAsync(online.Token).ConfigureAwait(false);
+        var verified = ReleaseFeed.Verify(index.Proof, trustedKey);
+        var asset = Compatible(verified, id);
         Directory.CreateDirectory(root);
-        string path = InstalledPath(id);
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = InstalledPath(id) + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using (var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
-            {
-                var buffer = new byte[81920];
-                int previous = -1, count;
-                while ((count = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-                {
-                    if (output.Position + count > MaxDownload) throw new InvalidDataException("插件超出大小限制。");
-                    hash.AppendData(buffer, 0, count);
-                    await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
-                    if (length is > 0)
-                    {
-                        int percent = (int)Math.Min(99, 100 * output.Position / length.Value);
-                        if (percent != previous) progress.Report(previous = percent);
-                    }
-                }
-            }
-            if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("插件校验失败，未安装。请重试或使用配套的本地 ZIP。");
-            ct.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            await ReleaseFeed.DownloadAsync(verified, asset, temp, progress, online.Token, client).ConfigureAwait(false);
+            online.Token.ThrowIfCancellationRequested();
+            Activate(id, temp, verified.Proof);
             progress.Report(100);
         }
         finally { File.Delete(temp); }
@@ -97,26 +140,47 @@ internal sealed class PluginCatalog
 
     internal void Install(ExtensionId id, string file)
     {
-        if (Settings.NetworkPolicy.Offline && Settings.NetworkPolicy.IsNetworkPath(file)) throw new IOException("请选择本机插件文件");
+        Settings.NetworkPolicy.RequireLocal(file);
         Directory.CreateDirectory(root);
-        var path = InstalledPath(id);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temp = InstalledPath(id) + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var zip = File.OpenRead(file))
-            {
-                Validate(zip, id);
-                using var target = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
-                zip.CopyTo(target);
-            }
-            File.Move(temp, path, true);
+            string index = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, ReleaseFeed.IndexName);
+            var proof = File.Exists(index) ? ReadProof(index) : null;
+            File.Copy(file, temp);
+            Activate(id, temp, proof);
         }
         finally { File.Delete(temp); }
     }
 
+    private void Activate(ExtensionId id, string temp, byte[]? proof)
+    {
+        using (var zip = File.OpenRead(temp)) Validate(zip, id, proof);
+        string path = InstalledPath(id);
+        string signature = path + ".signed";
+        var previous = StoredProof(id);
+        try
+        {
+            if (proof != null) File.WriteAllBytes(signature, proof);
+            else File.Delete(signature);
+            File.Move(temp, path, true);
+        }
+        catch
+        {
+            if (previous != null) File.WriteAllBytes(signature, previous);
+            else File.Delete(signature);
+            throw;
+        }
+        File.Delete(path + ".removed");
+    }
+
     internal void Remove(ExtensionId id)
     {
-        if (Installed(id)) File.Delete(InstalledPath(id));
+        string path = InstalledPath(id);
+        File.WriteAllText(path + ".removed", "");
+        File.Delete(path);
+        File.Delete(path + ".disabled");
+        File.Delete(path + ".signed");
         ClearCache(id);
     }
 
@@ -138,11 +202,12 @@ internal sealed class PluginCatalog
 
     internal T Load<T>(ExtensionId id) where T : class
     {
-        if (!Installed(id)) throw new InvalidOperationException("请先安装" + Name(id));
+        if (!Enabled(id)) throw new InvalidOperationException("请先安装并启用" + Name(id));
         if (instances.TryGetValue(id, out var instance)) return (T)instance;
         using var file = File.OpenRead(InstalledPath(id));
-        Validate(file, id);
-        var folder = Path.Combine(root, id.ToString());
+        var version = Validate(file, id, StoredProof(id));
+        file.Position = 0;
+        var folder = Path.Combine(root, id.ToString(), version.Sha256);
         using (var zip = new ZipArchive(file, ZipArchiveMode.Read))
         {
             foreach (var entry in zip.Entries)
@@ -164,7 +229,7 @@ internal sealed class PluginCatalog
         var context = new PluginContext(folder);
         var assembly = context.LoadFromAssemblyPath(Path.Combine(folder, $"CallJot.{id}.dll"));
         var type = assembly.GetType($"CallJot.Plugins.{id}Plugin", true)!;
-        var plugin = Activator.CreateInstance(type, nonPublic: true) as T ?? throw new InvalidDataException("插件接口不兼容");
+        var plugin = Activator.CreateInstance(type, PluginServices.Instance) as T ?? throw new InvalidDataException("插件接口不兼容");
         instances.Add(id, plugin);
         return plugin;
     }

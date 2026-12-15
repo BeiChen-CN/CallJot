@@ -35,6 +35,8 @@ try {
         if (Test-Path $unneeded) { Remove-Item -LiteralPath $unneeded }
     }
     $hashes = @()
+    $plugins = @()
+    $capabilities = @{ AudioPlayer='audio.playback'; VideoPlayer='video.playback'; AI='ai.transcription' }
     foreach ($id in 'AudioPlayer','VideoPlayer','AI') {
         $dir = Join-Path $root "plugins\$id"
         $name = "CallJot.$id"
@@ -44,6 +46,11 @@ try {
         $module = Join-Path $temp $id
         New-Item -ItemType Directory -Path $module | Out-Null
         Copy-Item (Join-Path $bin "$name.dll") $module
+        $pluginVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $module "$name.dll")).Version.ToString(3)
+        $metadata = [ordered]@{ Name = "$name.zip"; PluginVersion = $pluginVersion; ApiMin = 1; ApiMax = 1;
+            Architecture = 'x64'; MinimumHost = '1.4.0'; Capability = $capabilities[$id] }
+        $plugins += $metadata
+        [IO.File]::WriteAllText((Join-Path $module 'plugin.json'), ($metadata | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
         Copy-Item (Join-Path $root 'LICENSE') $module
         if ($id -eq 'AI') {
             Copy-Item (Join-Path $bin 'Whisper.net.dll') $module
@@ -74,6 +81,7 @@ try {
         $hashes += "$digest  $name.zip"
     }
     [IO.File]::WriteAllLines((Join-Path $payload 'plugins.sha256'), $hashes, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $root 'artifacts\plugin-metadata.json'), ($plugins | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
     $removal = Join-Path $temp 'remove.nsh'
     # Only uninstall shipped files, even if the user saved recordings in the program folder.
     $lines = foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {

@@ -17,7 +17,7 @@ foreach ($id in 'AI','AudioPlayer','VideoPlayer') {
     $zip = [IO.Compression.ZipFile]::OpenRead($path)
     try {
         $names = $zip.Entries | ForEach-Object { $_.FullName.Replace('\','/').TrimStart('./') }
-        if ($names -notcontains "CallJot.$id.dll" -or $names -contains 'CallJot.exe') { throw "Invalid plugin $name" }
+        if ($names -notcontains "CallJot.$id.dll" -or $names -notcontains 'plugin.json' -or $names -contains 'CallJot.exe' -or $names -contains 'CallJot.Contracts.dll') { throw "Invalid plugin $name" }
         if ($id -eq 'AI' -and ($names -notcontains 'Whisper.net.dll' -or $names -notcontains 'runtimes/win-x64/whisper.dll')) { throw 'Missing AI runtime' }
     } finally { $zip.Dispose() }
 }
@@ -26,7 +26,7 @@ foreach ($edition in 'CallJot','CallJot-Slim') {
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $folder "$edition-win-x64.zip"))
     try {
         $names = $zip.Entries | ForEach-Object { $_.FullName.Replace('\','/').TrimStart('./') }
-        foreach ($name in 'CallJot.exe','LICENSE','CallJot.pri','Detection/weixin.rules.json','plugins.sha256') {
+        foreach ($name in 'CallJot.exe','LICENSE','CallJot.pri','CallJot.Contracts.dll','Detection/weixin.rules.json','plugins.sha256') {
             if ($names -notcontains $name) { throw "Missing $name in $edition" }
         }
         if ($names -match '(^|/)(CallJot\.(AI|AudioPlayer|VideoPlayer)\.dll|whisper.*\.dll|ggml.*\.(dll|bin)|settings.json|.*\.(wav|mp3|mp4|wmv))$') { throw "Unexpected payload in $edition" }

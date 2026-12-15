@@ -1,6 +1,4 @@
-using CallJot.Playback;
 using CallJot.Settings;
-using CallJot.Shell;
 using CallJot.Storage;
 using CallJot.Transcription;
 using Microsoft.UI.Xaml;
@@ -19,8 +17,15 @@ internal sealed class AIPlugin : IAiPlugin
     private CancellationTokenSource? current;
     private Task completion = Task.CompletedTask;
     private bool shuttingDown;
-    private readonly ModelLibrary models = ModelLibrary.Local;
+    private readonly IPluginServices services;
+    private readonly ModelLibrary models;
     private int stage;
+
+    public AIPlugin(IPluginServices services)
+    {
+        this.services = services;
+        models = new(services.DataDirectory, AppContext.BaseDirectory);
+    }
 
     public FrameworkElement View => workspace.View;
 
@@ -32,7 +37,7 @@ internal sealed class AIPlugin : IAiPlugin
         this.settings = settings;
         this.save = save;
         this.notify = notify;
-        workspace = new(ConfigureAsync, ManageModelAsync, openLibrary, TranscribeAsync, Cancel, notify, owner);
+        workspace = new(ConfigureAsync, ManageModelAsync, openLibrary, TranscribeAsync, Cancel, notify, owner, services);
         workspace.SetMode(settings);
         RefreshModel();
     }
@@ -109,7 +114,7 @@ internal sealed class AIPlugin : IAiPlugin
                 details = $"音频留在本机。将发送完整转写和「{selected.ActivePreset}」模板。";
                 try
                 {
-                    bookmarks = PlaybackHistory.Load(file, file.Length!.Value).Bookmarks;
+                    bookmarks = services.LoadHistory(file, file.Length!.Value).Bookmarks;
                     if (bookmarks.Count > 0) details += $"将附上 {bookmarks.Count} 个重点标记的时间，标出最接近的转写片段。";
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -158,13 +163,12 @@ internal sealed class AIPlugin : IAiPlugin
                 if (value > 0) workspace.Status($"{label} · 本地转写 · {value}%", value);
             });
             string? hint = selected.Mode == ModelMode.Local ? prompt : null;
-            text = await Task.Run(() => new LocalTranscriber().TranscribeAsync(file.Path, progress, token, hint), token);
+            text = await Task.Run(() => new LocalTranscriber(models).TranscribeAsync(file.Path, progress, token, hint), token);
         }
         stage++;
         token.ThrowIfCancellationRequested();
         workspace.ShowResult(file, text);
-        if (text.Length > 0 && file.Database != null)
-            await Task.Run(() => file.Database.SaveText(file.RecordingId, text, null));
+        if (text.Length > 0) await services.SaveTextAsync(file, text, null);
         if (text.Length > 0 && selected.Mode == ModelMode.Chat)
         {
             workspace.Status($"{selected.Model} · 正在整理文字…");
@@ -174,7 +178,7 @@ internal sealed class AIPlugin : IAiPlugin
                 var summary = await new ModelClient(selected).SummarizeAsync(text, token, prompt, updates, bookmarks);
                 token.ThrowIfCancellationRequested();
                 workspace.ShowResult(file, $"{selected.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}");
-                await Task.Run(() => file.Database?.SaveText(file.RecordingId, text, summary));
+                await services.SaveTextAsync(file, text, summary);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -202,7 +206,7 @@ internal sealed class AIPlugin : IAiPlugin
         popup.XamlRoot = root.XamlRoot;
         void UpdateTheme() => popup.RequestedTheme = root.RequestedTheme;
         UpdateTheme();
-        Appearance.Changed += UpdateTheme;
+        services.AppearanceChanged += UpdateTheme;
         dialog = popup;
         try
         {
@@ -213,7 +217,7 @@ internal sealed class AIPlugin : IAiPlugin
         finally
         {
             dialog = null;
-            Appearance.Changed -= UpdateTheme;
+            services.AppearanceChanged -= UpdateTheme;
         }
     }
 

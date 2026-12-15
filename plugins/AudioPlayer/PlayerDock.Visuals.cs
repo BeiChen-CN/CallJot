@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
-using CallJot.Shell;
+using CallJot.Plugins;
 using Windows.Foundation;
 
 namespace CallJot.Playback;
@@ -94,7 +94,7 @@ internal sealed partial class PlayerDock
         double scale = Wave.ActualWidth / total;
         void Pin(double seconds, double width, double height, double opacity)
         {
-            var mark = new Border { Width = width, Height = height, Opacity = opacity, Background = DesktopWindow.Brush("Accent"), CornerRadius = new(2) };
+            var mark = new Border { Width = width, Height = height, Opacity = opacity, Background = PluginUi.Brush("Accent"), CornerRadius = new(2) };
             Canvas.SetLeft(mark, seconds * scale);
             Pins.Children.Add(mark);
         }
@@ -158,7 +158,7 @@ internal sealed partial class PlayerDock
         double opacity = Bubble.Opacity;
         tooltipAnimation?.Stop();
         Bubble.Opacity = opacity;
-        if (!Appearance.Animations) { Bubble.Opacity = show ? 1 : 0; return; }
+        if (!services.AnimationsEnabled) { Bubble.Opacity = show ? 1 : 0; return; }
         var story = tooltipAnimation = new Storyboard();
         Tween(story, Bubble, "Opacity", opacity, show ? 1 : 0, 200, show ? EasingMode.EaseOut : null, show ? 100 : 0);
         Tween(story, BubbleOffset, "Y", 6 * (1 - opacity), show ? 0 : 6, 200, show ? EasingMode.EaseOut : null, show ? 100 : 0);
@@ -198,7 +198,7 @@ internal sealed partial class PlayerDock
             SheetOffset.Y = 0;
             Shade.Opacity = open ? .36 : 0;
         }
-        if (!animate || !Appearance.Animations) { Finish(); return; }
+        if (!animate || !services.AnimationsEnabled) { Finish(); return; }
         Sheet.UpdateLayout();
         double delta = Math.Max(0, Sheet.ActualHeight - 94);
         int duration = open ? 400 : 600;
@@ -228,7 +228,7 @@ internal sealed partial class PlayerDock
         iconFrom = iconValue;
         iconTarget = pause ? 1 : 0;
         iconStart = Environment.TickCount64;
-        if (animate && Appearance.Animations) iconTimer.Start();
+        if (animate && services.AnimationsEnabled) iconTimer.Start();
         else DrawIcon(iconTarget);
     }
     private void DrawIcon(double t)

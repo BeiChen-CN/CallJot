@@ -1,4 +1,4 @@
-using CallJot.Shell;
+using CallJot.Plugins;
 using CallJot.Transcription;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -10,7 +10,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
 {
     private readonly ComboBox models = new() { Header = "多语言模型", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock hint = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock filename = new() { FontSize = 13, Foreground = DesktopWindow.Brush("Subtle"), IsTextSelectionEnabled = true };
+    private readonly TextBlock filename = new() { FontSize = 13, Foreground = PluginUi.Brush("Subtle"), IsTextSelectionEnabled = true };
     private readonly CheckBox replace = new() { Content = "重新下载此模型" };
     private readonly ComboBox source = new() { Header = "模型来源", HorizontalAlignment = HorizontalAlignment.Stretch,
         ItemsSource = new[] { "Hugging Face 官方", "国内镜像 · hf-mirror.com（第三方）" }, SelectedIndex = 0 };

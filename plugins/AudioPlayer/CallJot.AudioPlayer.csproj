@@ -10,7 +10,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/CallJot/CallJot.csproj" />
+    <ProjectReference Include="../../src/CallJot.Contracts/CallJot.Contracts.csproj" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" ExcludeAssets="build;buildTransitive" />
     <InternalsVisibleTo Include="CallJot.Tests" />
     <EmbeddedResource Include="PlayerDock.xaml" LogicalName="CallJot.Playback.PlayerDock.xaml" />

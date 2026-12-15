@@ -4,37 +4,11 @@ using NAudio.Wave;
 
 namespace CallJot.Storage;
 
-internal record RecordingFile(string Path, TimeSpan? Length, long Bytes, string Status)
+internal sealed partial class LibraryDatabase : IRecordingDatabase
 {
-    public Guid RecordingId { get; init; } = Guid.NewGuid();
-    public Guid MediaId { get; init; } = Guid.NewGuid();
-    public DateTimeOffset Created { get; init; }
-    public long ModifiedTicks { get; init; }
-    public string? Contact { get; init; }
-    public string Source { get; init; } = "本地";
-    public bool? SplitChannels { get; init; }
-    public bool Missing { get; init; }
-    public string? OriginalPath { get; init; }
-    public string? Text { get; init; }
-    public string? Summary { get; init; }
-    public TimeSpan Resume { get; init; }
-    public TimeSpan[] Bookmarks { get; init; } = [];
-    internal LibraryDatabase? Database { get; init; }
-    internal string? StoredStatus { get; init; }
-    public bool Playable => !Missing && Length.HasValue && OriginalPath == null;
-    public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
-    public bool IsVideo => Format is "MP4" or "WMV";
-    public string PlayGlyph => IsVideo ? "\uE714" : "\uE768";
-    public string Name => System.IO.Path.GetFileName(Path);
-    public string Duration => Length is { } time ? FormatDuration(time) : "—";
-    public string Size => FormatSize(Bytes);
-    internal static string FormatDuration(TimeSpan time) => $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
-    internal static string FormatSize(long bytes) => bytes switch
-    {
-        >= 1L << 30 => $"{bytes / 1073741824d:F2} GB",
-        >= 1 << 20 => $"{bytes / 1048576d:F1} MB",
-        _ => $"{bytes / 1024d:F1} KB"
-    };
+    (TimeSpan Resume, TimeSpan[] Bookmarks) IRecordingDatabase.LoadHistory(Guid id) => LoadHistory(id);
+    void IRecordingDatabase.SaveHistory(Guid id, TimeSpan resume, IReadOnlyList<TimeSpan> bookmarks) => SaveHistory(id, resume, bookmarks);
+    void IRecordingDatabase.SaveText(Guid recordingId, string transcript, string? summary) => SaveText(recordingId, transcript, summary);
 }
 
 internal sealed class RecordingStore(LibraryDatabase? library = null)

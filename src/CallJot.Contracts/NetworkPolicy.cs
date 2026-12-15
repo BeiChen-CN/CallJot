@@ -1,10 +1,10 @@
 namespace CallJot.Settings;
 
-internal static class NetworkPolicy
+public static class NetworkPolicy
 {
     private static readonly object Sync = new();
     private static CancellationTokenSource? online = new();
-    internal static bool Offline { get { lock (Sync) return online == null; } }
+    public static bool Offline { get { lock (Sync) return online == null; } }
     internal static void Apply(bool offline)
     {
         CancellationTokenSource? previous;
@@ -18,7 +18,7 @@ internal static class NetworkPolicy
         previous?.Dispose();
     }
 
-    internal static CancellationTokenSource Begin(CancellationToken caller = default)
+    public static CancellationTokenSource Begin(CancellationToken caller = default)
     {
         lock (Sync)
         {
@@ -27,12 +27,12 @@ internal static class NetworkPolicy
         }
     }
 
-    internal static void RequireLocal(string path)
+    public static void RequireLocal(string path)
     {
         if (Offline && IsNetworkPath(path)) throw new IOException("完全离线模式下请选择本机文件或目录。");
     }
 
-    internal static bool IsNetworkPath(string? path)
+    public static bool IsNetworkPath(string? path)
     {
         if (string.IsNullOrEmpty(path)) return false;
         if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;

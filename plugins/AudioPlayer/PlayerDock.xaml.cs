@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
-using CallJot.Shell;
+using CallJot.Plugins;
 using CallJot.Storage;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -35,7 +35,8 @@ internal sealed partial class PlayerDock
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private MediaPlayer? player;
     private MediaSource? source;
-    private PlaybackHistory? history;
+    private readonly IPluginServices services;
+    private IPlaybackHistory? history;
     private CancellationTokenSource? loading;
     private string? path;
     private bool captureActive, playing, ready, updating, ended, expanded, scrubbing;
@@ -45,8 +46,9 @@ internal sealed partial class PlayerDock
     internal event Action<bool>? VisibilityChanged;
     internal event Action<string>? Notify;
 
-    internal PlayerDock()
+    internal PlayerDock(IPluginServices services)
     {
+        this.services = services;
         using var stream = typeof(PlayerDock).Assembly.GetManifestResourceStream("CallJot.Playback.PlayerDock.xaml")
             ?? throw new InvalidOperationException("播放器界面资源缺失。");
         using var markup = new StreamReader(stream);
@@ -122,7 +124,7 @@ internal sealed partial class PlayerDock
         Morph(false, false);
         PlayButton.RegisterPropertyChangedCallback(ButtonBase.IsPressedProperty, (_, _) =>
         {
-            if (Appearance.Animations) PlayButton.Scale = new(PlayButton.IsPressed ? .96f : 1);
+            if (services.AnimationsEnabled) PlayButton.Scale = new(PlayButton.IsPressed ? .96f : 1);
         });
         PlayButton.CenterPoint = new(22, 22, 0);
     }
@@ -152,7 +154,7 @@ internal sealed partial class PlayerDock
         {
             var storage = await StorageFile.GetFileFromPathAsync(file.Path);
             if (token.IsCancellationRequested) return;
-            try { history = PlaybackHistory.Load(file, duration); }
+            try { history = services.LoadHistory(file, duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Notify?.Invoke("无法读取回听记录 · " + ex.Message);

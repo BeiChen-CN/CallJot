@@ -63,7 +63,8 @@ public class MediaOptionsTests
     public void PluginCannotBeSubstitutedOrInstalledUnderWrongIdentity()
     {
         var data = Path.Combine(folder.FullName, "plugin.zip");
-        File.WriteAllText(data, "authorized");
+        var zip = SignedFixture.Package(ExtensionId.AudioPlayer);
+        File.WriteAllBytes(data, zip);
         string catalog = Path.Combine(folder.FullName, "plugins.sha256");
         File.WriteAllText(catalog, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(data))) + "  CallJot.AudioPlayer.zip");
         var plugins = new PluginCatalog(folder.FullName, catalog);
@@ -72,7 +73,7 @@ public class MediaOptionsTests
         Assert.ThrowsExactly<InvalidDataException>(() => plugins.Install(ExtensionId.AI, data));
         File.WriteAllText(data, "tampered");
         Assert.ThrowsExactly<InvalidDataException>(() => plugins.Install(ExtensionId.AudioPlayer, data));
-        Assert.AreEqual("authorized", File.ReadAllText(Path.Combine(folder.FullName, PluginCatalog.Package(ExtensionId.AudioPlayer))));
+        CollectionAssert.AreEqual(zip, File.ReadAllBytes(Path.Combine(folder.FullName, PluginCatalog.Package(ExtensionId.AudioPlayer))));
         plugins.Remove(ExtensionId.AudioPlayer);
         Assert.IsFalse(plugins.Installed(ExtensionId.AudioPlayer));
     }

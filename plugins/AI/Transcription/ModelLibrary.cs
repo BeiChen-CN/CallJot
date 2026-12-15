@@ -2,8 +2,6 @@ namespace CallJot.Transcription;
 
 internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
 {
-    internal static ModelLibrary Local { get; } = new(Settings.UserPaths.Data, AppContext.BaseDirectory);
-
     private readonly string selectionFile = Path.Combine(dataDirectory, "whisper-model.txt");
     private readonly HashSet<WhisperModel> invalid = [];
     private WhisperModel? selected;

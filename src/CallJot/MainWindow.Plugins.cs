@@ -20,12 +20,102 @@ public sealed partial class MainWindow
     private readonly Dictionary<ExtensionId, CancellationTokenSource> installationTokens = [];
     private readonly Dictionary<ExtensionId, Task> installationTasks = [];
     private readonly List<Action> networkControls = [];
+    private readonly Dictionary<ExtensionId, Action> pluginControls = [];
+    private readonly List<Control> pluginButtons = [];
+    private CancellationTokenSource? batchUpdate;
+    private Task bulkWork = Task.CompletedTask;
+
+    private void RefreshBatchButton()
+    {
+        bool ready = installationTokens.Count == 0 && batchUpdate == null;
+        var pending = plugins.LegacyPending();
+        UpdatePlugins.Content = batchUpdate != null ? "取消" : pending.Count > 0 ? "更新及补齐插件" : "更新全部插件";
+        UpdatePlugins.IsEnabled = batchUpdate != null || (ready && !Settings.NetworkPolicy.Offline &&
+            (pending.Count > 0 || Enum.GetValues<ExtensionId>().Any(plugins.Installed)));
+        if (!ready) return;
+        if (pending.Count > 0 && !PluginHint.Text.Contains('·')) PluginHint.Text = $"旧版有 {pending.Count} 个插件需要重新安装。";
+        if (pending.Count == 0)
+        {
+            if (PluginHint.Text.StartsWith("旧版有", StringComparison.Ordinal)) PluginHint.Text = "已补齐所有插件";
+            if (Footer.Text.StartsWith("检测到旧插件", StringComparison.Ordinal)) Footer.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task ReleasePlugin(ExtensionId id)
+    {
+        if (id == ExtensionId.AI && ai != null)
+        {
+            await ai.ShutdownAsync();
+            AiHost.Children.Clear();
+            ai = null;
+        }
+        else if (activePlayer != null && plugins.IsActive(id, activePlayer)) DetachPlayer();
+        plugins.Forget(id);
+    }
+
+    private async void UpdateAllPlugins(object sender, RoutedEventArgs args)
+    {
+        if (batchUpdate != null) { batchUpdate.Cancel(); return; }
+        if (Settings.NetworkPolicy.Offline || installationTokens.Count != 0 || exiting) return;
+        bulkWork = RunPluginBatch();
+        await bulkWork;
+    }
+
+    private async Task RunPluginBatch()
+    {
+        using var cancel = batchUpdate = new();
+        RefreshBatchButton();
+        PluginRows.IsHitTestVisible = false;
+        foreach (var button in pluginButtons) button.IsEnabled = false;
+        var errors = new List<string>();
+        int installed = 0;
+        try
+        {
+            PluginHint.Text = "正在验证发布清单…";
+            var release = await ReleaseFeed.LatestAsync(cancel.Token);
+            var pending = plugins.LegacyPending();
+            foreach (var id in Enum.GetValues<ExtensionId>().Where(id => plugins.Installed(id) || pending.Contains(id)))
+            {
+                cancel.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    var candidate = PluginCatalog.Compatible(release, id);
+                    if (plugins.Installed(id))
+                    {
+                        ReleaseAsset? existing = null;
+                        try { existing = await Task.Run(() => plugins.Inspect(id)); }
+                        catch (InvalidDataException) { /* Unverifiable local copy must be replaced. */ }
+                        if (existing?.PluginVersion >= candidate.PluginVersion) continue;
+                    }
+                    PluginHint.Text = "正在更新 · " + PluginCatalog.Name(id);
+                    await plugins.DownloadAsync(id, new Progress<int>(), cancel.Token, release: release);
+                    await ReleasePlugin(id);
+                    installed++;
+                    pluginControls[id]();
+                }
+                catch (Exception e) when (e is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException)
+                { errors.Add(PluginCatalog.Name(id) + " · " + e.Message); }
+            }
+            PluginHint.Text = errors.Count > 0 ? string.Join("\n", errors) : installed > 0 ? $"已更新 {installed} 个插件" : "已安装的插件均为最新版";
+            if (activePage == AiPage) LoadAi();
+        }
+        catch (OperationCanceledException) { PluginHint.Text = "已取消 · 已完成的插件仍可用"; }
+        catch (Exception e) { PluginHint.Text = "更新失败 · " + e.Message; }
+        finally
+        {
+            batchUpdate = null;
+            PluginRows.IsHitTestVisible = true;
+            foreach (var button in pluginButtons) button.IsEnabled = true;
+            foreach (var refresh in pluginControls.Values) refresh();
+            RefreshBatchButton();
+            UpdateModelStatus();
+        }
+    }
 
     private void RefreshAbout()
     {
         var installed = Enum.GetValues<ExtensionId>().Where(plugins.Installed).Select(PluginCatalog.Name).ToArray();
-        bool bundled = File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll"));
-        VersionLabel.Text = $"v{Updates.Current}  ·  {(bundled ? "标准版" : "精简版")}  ·  {RuntimeInformation.ProcessArchitecture}";
+        VersionLabel.Text = $"v{Updates.Current}  ·  {HostInstallation.Detect().Label}  ·  {RuntimeInformation.ProcessArchitecture}";
         SystemInfo.Text = $"Windows {Environment.OSVersion.Version}\n{RuntimeInformation.FrameworkDescription}";
         ComponentInfo.Text = $"已安装 {installed.Length} / {Enum.GetValues<ExtensionId>().Length} 个插件\n" +
             (installed.Length == 0 ? "仅使用主程序" : string.Join("、", installed));
@@ -40,37 +130,11 @@ public sealed partial class MainWindow
         catch (COMException) { ShowError("剪贴板正忙，请稍后再试"); }
     }
 
-    private async void CheckRelease(object sender, RoutedEventArgs args)
-    {
-        CheckUpdates.IsEnabled = false;
-        UpdateBanner.Severity = InfoBarSeverity.Informational;
-        UpdateBanner.Message = "正在检查 GitHub Releases…";
-        UpdateBanner.IsOpen = true;
-        try
-        {
-            var latest = await Updates.LatestAsync();
-            if (exiting) return;
-            UpdateBanner.Message = latest > Updates.Current ? $"发现新版 {latest}，可前往下载。" :
-                latest == Updates.Current ? "已是最新版本" : $"当前版本高于已发布版本 {latest}";
-            UpdateBanner.Severity = latest > Updates.Current ? InfoBarSeverity.Informational : InfoBarSeverity.Success;
-        }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidDataException)
-        {
-            if (!exiting)
-            {
-                UpdateBanner.Severity = InfoBarSeverity.Warning;
-                UpdateBanner.Message = "检查失败，请稍后重试或直接查看发布页。";
-            }
-        }
-        finally
-        {
-            if (!exiting) { CheckUpdates.IsEnabled = !Settings.NetworkPolicy.Offline; UpdateBanner.IsOpen = !Settings.NetworkPolicy.Offline; }
-        }
-    }
-
     private void RefreshPlugins()
     {
         if (PluginRows.Children.Count != 0) return;
+        networkControls.Add(RefreshBatchButton);
+        RefreshBatchButton();
         foreach (var id in Enum.GetValues<ExtensionId>())
         {
             bool installed = plugins.Installed(id);
@@ -103,13 +167,28 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(local, PluginCatalog.Package(id));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(buttons, 2);
+            var enabled = new ToggleSwitch { MinWidth = 0, OffContent = "", OnContent = "" };
+            AutomationProperties.SetName(enabled, "启用" + name);
+            buttons.Children.Add(enabled);
+            pluginButtons.AddRange(new Control[] { enabled, main, local });
+            bool syncing = false;
             buttons.Children.Add(local);
             buttons.Children.Add(main);
             row.Children.Add(buttons);
             void State(string? message = null, bool error = false)
             {
                 installed = plugins.Installed(id);
-                status.Text = message ?? (installed ? $"已安装 · v{Updates.Current}" : "未安装");
+                syncing = true;
+                enabled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+                enabled.IsOn = plugins.Enabled(id);
+                syncing = false;
+                if (message == null && installed)
+                {
+                    try { message = $"{(enabled.IsOn ? "已启用" : "已禁用")} · v{plugins.Inspect(id).PluginVersion}"; }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                    { message = "需要更新 · " + ex.Message; error = true; }
+                }
+                status.Text = message ?? "未安装";
                 status.Foreground = DesktopWindow.Brush(error ? "Danger" : installed ? "Accent" : "Subtle");
                 main.Content = installed ? "卸载" : "下载安装";
                 main.IsEnabled = installed || !Settings.NetworkPolicy.Offline;
@@ -119,7 +198,19 @@ public sealed partial class MainWindow
                 progress.Visibility = Visibility.Collapsed;
                 UpdateModelStatus();
             }
+            enabled.Toggled += async (_, _) =>
+            {
+                if (syncing || exiting || batchUpdate != null) return;
+                try
+                {
+                    plugins.SetEnabled(id, enabled.IsOn);
+                    if (!enabled.IsOn) await ReleasePlugin(id);
+                    State();
+                }
+                catch (Exception e) { State("切换失败 · " + e.Message, true); }
+            };
             State();
+            pluginControls[id] = () => State();
             networkControls.Add(() => { if (!installationTokens.ContainsKey(id)) State(); });
             async Task Change(bool offline, CancellationTokenSource cancellation)
             {
@@ -135,14 +226,7 @@ public sealed partial class MainWindow
                         if (await ShowDialogAsync(new ContentDialog { Title = $"卸载{name}？", Content = "保留录制文件、书签和设置。",
                             PrimaryButtonText = "卸载", CloseButtonText = "取消" }) != ContentDialogResult.Primary || exiting) return;
                         plugins.Remove(id);
-                        if (id == ExtensionId.AI && ai != null)
-                        {
-                            await ai.ShutdownAsync();
-                            AiHost.Children.Clear();
-                            ai = null;
-                        }
-                        else if (activePlayer != null && plugins.IsActive(id, activePlayer)) DetachPlayer();
-                        plugins.Forget(id);
+                        await ReleasePlugin(id);
                     }
                     else if (offline)
                     {
@@ -187,12 +271,14 @@ public sealed partial class MainWindow
                     if (!exiting)
                     {
                         State(message, error);
+                        RefreshBatchButton();
                         if (activePage == AboutPage) RefreshAbout();
                     }
                 }
             }
             void Begin(bool offline)
             {
+                if (batchUpdate != null) return;
                 if (installationTokens.TryGetValue(id, out var running))
                 {
                     main.IsEnabled = false;
@@ -200,6 +286,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 var cancel = installationTokens[id] = new();
+                RefreshBatchButton();
                 installationTasks[id] = Change(offline, cancel);
             }
             main.Click += (_, _) => Begin(false);
@@ -229,10 +316,10 @@ public sealed partial class MainWindow
     {
         if (captureBusy) { ShowError("录制中，暂不可回放"); return; }
         var id = file.IsVideo ? ExtensionId.VideoPlayer : ExtensionId.AudioPlayer;
-        if (!plugins.Installed(id))
+        if (!plugins.Enabled(id))
         {
             Nav.SelectedItem = PluginsItem;
-            ShowError("请先安装" + PluginCatalog.Name(id));
+            ShowError("请先安装并启用" + PluginCatalog.Name(id));
             return;
         }
         try
@@ -254,14 +341,14 @@ public sealed partial class MainWindow
 
     private void UpdateModelStatus()
     {
-        bool installed = plugins.Installed(ExtensionId.AI);
-        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅本地转写" : "已安装" : "未安装插件";
+        bool installed = plugins.Enabled(ExtensionId.AI);
+        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅本地转写" : "已安装" : plugins.Installed(ExtensionId.AI) ? "已禁用" : "未安装插件";
         AiWelcome.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void LoadAi()
     {
-        if (ai != null || !plugins.Installed(ExtensionId.AI)) return;
+        if (ai != null || !plugins.Enabled(ExtensionId.AI)) return;
         try
         {
             var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI);
@@ -280,7 +367,7 @@ public sealed partial class MainWindow
 
     private async void ConfigureModel(object sender, RoutedEventArgs args)
     {
-        if (!plugins.Installed(ExtensionId.AI)) { Nav.SelectedItem = PluginsItem; return; }
+        if (!plugins.Enabled(ExtensionId.AI)) { Nav.SelectedItem = PluginsItem; return; }
         Nav.SelectedItem = AiItem;
         if (ai != null) await ai.ConfigureAsync();
     }

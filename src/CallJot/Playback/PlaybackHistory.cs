@@ -1,13 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CallJot.Plugins;
 using CallJot.Settings;
 using CallJot.Storage;
 using Microsoft.Data.Sqlite;
 
 namespace CallJot.Playback;
 
-internal sealed class PlaybackHistory
+internal sealed class PlaybackHistory : IPlaybackHistory
 {
     private sealed record State(TimeSpan Resume, List<TimeSpan>? Bookmarks);
 

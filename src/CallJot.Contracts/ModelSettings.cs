@@ -5,9 +5,9 @@ using System.Text.Json.Serialization;
 namespace CallJot.Settings;
 
 [JsonConverter(typeof(JsonStringEnumConverter<ModelMode>))]
-internal enum ModelMode { Local, Chat, Audio }
+public enum ModelMode { Local, Chat, Audio }
 
-internal sealed record ModelSettings
+public sealed record ModelSettings
 {
     public ModelMode Mode { get; init; }
     public string Url { get; init; } = "";
@@ -17,7 +17,7 @@ internal sealed record ModelSettings
     public Dictionary<string, string>? SummaryTemplates { get; init; }
 
     private const string DefaultPreset = "通话要点";
-    internal static IReadOnlyDictionary<string, string> Presets { get; } = new Dictionary<string, string>
+    public static IReadOnlyDictionary<string, string> Presets { get; } = new Dictionary<string, string>
     {
         [DefaultPreset] = "请用简体中文整理通话，简明列出主要内容、结论和待办，保留关键时间、数字和人名。",
         ["会议纪要"] = "按议题整理会议纪要，区分已确认的决议、仍有分歧的问题和后续行动，注明负责人和期限。",
@@ -26,11 +26,12 @@ internal sealed record ModelSettings
         ["自定义"] = "按时间顺序整理通话，在每个关键事件前标出原文时间。"
     };
 
-    internal string ActivePreset => SummaryPreset != null && Presets.ContainsKey(SummaryPreset) ? SummaryPreset : DefaultPreset;
-    internal string TemplateFor(string preset) => SummaryTemplates?.TryGetValue(preset, out var text) == true && !string.IsNullOrWhiteSpace(text)
+    [JsonIgnore]
+    public string ActivePreset => SummaryPreset != null && Presets.ContainsKey(SummaryPreset) ? SummaryPreset : DefaultPreset;
+    public string TemplateFor(string preset) => SummaryTemplates?.TryGetValue(preset, out var text) == true && !string.IsNullOrWhiteSpace(text)
         ? text : Presets[preset];
 
-    internal Uri Endpoint()
+    public Uri Endpoint()
     {
         if (!Uri.TryCreate(Url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) ||
             (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
@@ -50,7 +51,7 @@ internal sealed record ModelSettings
         return new Uri(uri.GetLeftPart(UriPartial.Authority) + path);
     }
 
-    internal ModelSettings Edit(ModelMode mode, string url, string model, string key, bool remove)
+    public ModelSettings Edit(ModelMode mode, string url, string model, string key, bool remove)
     {
         var value = this with { Mode = mode, Url = url.Trim(), Model = model.Trim() };
         if (mode == ModelMode.Local) return this with { Mode = mode, EncryptedKey = remove ? null : EncryptedKey };
@@ -77,7 +78,7 @@ internal sealed record ModelSettings
 
     private static byte[] Entropy(Uri endpoint) => Encoding.UTF8.GetBytes("WeChatCallRecorder/" + endpoint.GetLeftPart(UriPartial.Authority));
 
-    internal string? ReadKey()
+    public string? ReadKey()
     {
         if (EncryptedKey == null) return null;
         try

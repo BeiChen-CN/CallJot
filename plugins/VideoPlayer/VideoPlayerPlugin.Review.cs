@@ -24,7 +24,7 @@ internal sealed partial class VideoPlayerPlugin
         markList.Opening += (_, _) => ShowBookmarks();
         bookmarks.Flyout = markList;
 
-        var jump = new Button { Content = "跳转", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var jump = new Button { Content = "跳转", Style = PluginUi.Style("AccentButtonStyle") };
         jump.Click += (_, _) => GoToTime();
         input.KeyDown += (_, args) =>
         {
@@ -217,7 +217,7 @@ internal sealed partial class VideoPlayerPlugin
         if (pins.ActualWidth <= 0 || review.Duration <= TimeSpan.Zero) return;
         void Pin(TimeSpan time, double width, double height, string brush)
         {
-            var pin = new Border { Width = width, Height = height, Background = (Brush)Application.Current.Resources[brush] };
+            var pin = new Border { Width = width, Height = height, Background = PluginUi.Brush(brush) };
             Canvas.SetLeft(pin, pins.ActualWidth * time.TotalSeconds / review.Duration.TotalSeconds - width / 2);
             Canvas.SetTop(pin, 32 - height);
             pins.Children.Add(pin);

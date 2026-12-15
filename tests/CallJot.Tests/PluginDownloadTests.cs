@@ -21,15 +21,18 @@ public class PluginDownloadTests
     }
 
     private readonly DirectoryInfo home = Directory.CreateTempSubdirectory();
-    private readonly byte[] bytes = new byte[165000];
+    private readonly SignedFixture signer = new();
+    private readonly byte[] bytes = SignedFixture.Package(Id);
+    private ReleaseIndex index = null!;
     private const ExtensionId Id = ExtensionId.VideoPlayer;
     private PluginCatalog CreateCatalog()
     {
         string manifest = Path.Combine(home.FullName, "plugins.sha256");
         File.WriteAllText(manifest, $"{Convert.ToHexString(SHA256.HashData(bytes))}  CallJot.VideoPlayer.zip");
-        return new PluginCatalog(home.FullName, manifest);
+        index = signer.Index(bytes);
+        return new PluginCatalog(home.FullName, manifest, signer.Trust);
     }
-    [TestCleanup] public void Clean() => home.Delete(true);
+    [TestCleanup] public void Clean() { signer.Dispose(); home.Delete(true); }
 
     [TestMethod]
     public async Task VersionSpecificDownloadIsOnlyVisibleWhenComplete()
@@ -46,7 +49,7 @@ public class PluginDownloadTests
         {
             Assert.AreEqual(p == 100, catalog.Installed(Id));
             events.Add(p);
-        }), default, http);
+        }), default, http, index);
         Assert.AreEqual(100, events.Last());
         CollectionAssert.AreEqual(bytes, File.ReadAllBytes(Path.Combine(home.FullName, PluginCatalog.Package(Id))));
         Assert.IsEmpty(home.GetFiles("*.tmp"));
@@ -61,10 +64,10 @@ public class PluginDownloadTests
         File.WriteAllText(installed, "previous");
         using var http = new HttpClient(new Response(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }));
         await Assert.ThrowsAsync<OperationCanceledException>(() => catalog.DownloadAsync(Id,
-            new Callback(_ => cancellation.Cancel()), cancellation.Token, http));
+            new Callback(_ => cancellation.Cancel()), cancellation.Token, http, index));
         Assert.AreEqual("previous", File.ReadAllText(installed));
         bytes[0]++;
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => catalog.DownloadAsync(Id, new Progress<int>(), default, http));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => catalog.DownloadAsync(Id, new Progress<int>(), default, http, index));
         Assert.AreEqual("previous", File.ReadAllText(installed));
         Assert.IsEmpty(home.GetFiles("*.tmp"));
     }
@@ -74,7 +77,7 @@ public class PluginDownloadTests
     {
         var catalog = CreateCatalog();
         using var http = new HttpClient(new Response(_ => new(HttpStatusCode.NotFound)));
-        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => catalog.DownloadAsync(Id, new Progress<int>(), default, http));
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => catalog.DownloadAsync(Id, new Progress<int>(), default, http, index));
         Assert.Contains("离线安装", error.Message);
         Assert.IsFalse(catalog.Installed(Id));
     }

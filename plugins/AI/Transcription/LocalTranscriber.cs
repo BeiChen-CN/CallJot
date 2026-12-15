@@ -6,7 +6,7 @@ using static CallJot.Transcription.TranscriptionAudio;
 
 namespace CallJot.Transcription;
 
-internal sealed class LocalTranscriber
+internal sealed class LocalTranscriber(ModelLibrary? models = null)
 {
     internal async Task<string> TranscribeAsync(string path, IProgress<int> progress, CancellationToken cancellationToken,
         string? prompt = null)
@@ -15,7 +15,7 @@ internal sealed class LocalTranscriber
         progress.Report(0);
         using var reader = Open(path);
         var source = SpeechSamples(reader);
-        await using var factory = new LazyFactory(prompt);
+        await using var factory = new LazyFactory(models, prompt);
 
         var transcript = new StringBuilder();
         var estimatedSamples = EstimatedSamples(reader);
@@ -93,14 +93,14 @@ internal sealed class LocalTranscriber
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class LazyFactory(string? prompt) : IAsyncDisposable
+    private sealed class LazyFactory(ModelLibrary? library, string? prompt) : IAsyncDisposable
     {
         private WhisperFactory? factory;
         private WhisperProcessor? processor;
         internal async ValueTask<WhisperProcessor> GetProcessorAsync(CancellationToken token)
         {
             if (processor != null) return processor;
-            var library = ModelLibrary.Local;
+            if (library == null) throw new InvalidOperationException("请先选择本地转写模型。");
             var path = await library.VerifiedPathAsync(library.Selected, token);
             token.ThrowIfCancellationRequested();
             // Prefer the native runtime extracted from the same verified plugin archive.

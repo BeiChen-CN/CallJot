@@ -120,6 +120,8 @@ public sealed partial class MainWindow : Window
     internal async void Initialize(string? warning)
     {
         Render(current);
+        InitializeHostUpdate();
+        if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
         if (warning != null) ShowError(warning);
         var devices = new List<Device> { new(null, "系统默认输入") };
@@ -676,7 +678,8 @@ public sealed partial class MainWindow : Window
         foreach (var cancellation in installationTokens.Values.ToArray()) cancellation.Cancel();
         var stopTrial = deviceWindow?.StopTrialAsync() ?? Task.CompletedTask;
         deviceWindow?.Close();
-        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial));
+        batchUpdate?.Cancel();
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

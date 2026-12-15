@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using CallJot.Shell;
+using CallJot.Plugins;
 
 namespace CallJot.Settings;
 
@@ -14,8 +14,8 @@ internal sealed class ModelDialog : ContentDialog
     private readonly ComboBox preset = new() { Header = "摘要模板", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox template = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 88, MaxHeight = 160 };
     private readonly Button reset = new() { Content = "恢复当前模板" };
-    private readonly TextBlock hint = new() { TextWrapping = TextWrapping.Wrap, Foreground = DesktopWindow.Brush("Subtle"), FontSize = 13 };
-    private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, Foreground = DesktopWindow.Brush("Danger") };
+    private readonly TextBlock hint = new() { TextWrapping = TextWrapping.Wrap, Foreground = PluginUi.Brush("Subtle"), FontSize = 13 };
+    private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, Foreground = PluginUi.Brush("Danger") };
     internal ModelSettings Value { get; private set; }
 
     internal ModelDialog(ModelSettings settings)

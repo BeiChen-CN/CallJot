@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using CallJot.Playback;
 using CallJot.Storage;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -30,7 +29,8 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(4) };
     private MediaPlayer? player;
     private RecordingFile? file;
-    private PlaybackHistory? history;
+    private readonly IPluginServices services;
+    private IPlaybackHistory? history;
     private VideoReview review = new(TimeSpan.Zero);
     private TimeSpan position;
     private double audibleVolume = 80;
@@ -44,8 +44,9 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
     private T Find<T>(string name) where T : FrameworkElement => View.FindName(name) as T
         ?? throw new InvalidOperationException($"找不到视频播放器控件 {name}。");
 
-    public VideoPlayerPlugin()
+    public VideoPlayerPlugin(IPluginServices services)
     {
+        this.services = services;
         using var stream = typeof(VideoPlayerPlugin).Assembly.GetManifestResourceStream("CallJot.Plugins.VideoPlayer.xaml")
             ?? throw new InvalidOperationException("视频播放器界面资源缺失。");
         using var reader = new StreamReader(stream);
@@ -177,7 +178,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         Find<TextBlock>("Metadata").Text = $"{recording.Format}{size}  ·  {recording.Size}";
         if (session.CanSeek && review.Duration > TimeSpan.Zero)
         {
-            try { history = PlaybackHistory.Load(recording, review.Duration); }
+            try { history = services.LoadHistory(recording, review.Duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 ShowNotice("无法读取视频书签 · " + ex.Message);

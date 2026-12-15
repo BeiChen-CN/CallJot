@@ -296,7 +296,10 @@
                     </Grid>
                     <ScrollViewer x:Name="PluginsPage" Grid.Row="1" Visibility="Collapsed">
                         <StackPanel Spacing="12" Padding="0,0,8,10">
-                            <TextBlock Text="从 GitHub 下载当前版本的插件，安装前自动校验。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock x:Name="PluginHint" Text="只安装通过签名与兼容性验证的更新。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                <Button Grid.Column="1" x:Name="UpdatePlugins" Content="更新全部插件" Click="UpdateAllPlugins" />
+                            </Grid>
                             <StackPanel x:Name="PluginRows" Spacing="10" />
                         </StackPanel>
                     </ScrollViewer>
@@ -317,6 +320,18 @@
                                     <HyperlinkButton Content="查看发布页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases/latest" />
                                 </InfoBar.ActionButton>
                             </InfoBar>
+                            <Border x:Name="HostReleaseCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel Spacing="10">
+                                    <TextBlock x:Name="HostReleaseTitle" Style="{StaticResource SectionHeading}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="HostReleaseNotes" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <ProgressBar x:Name="HostProgress" Visibility="Collapsed" AutomationProperties.Name="主程序更新进度" />
+                                    <TextBlock x:Name="HostReleaseStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button x:Name="HostAction" Click="AdvanceHostUpdate" Style="{StaticResource AccentButtonStyle}" Content="下载更新" />
+                                        <Button x:Name="HostCancel" Click="CancelHostUpdate" Content="取消" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                 <Border Style="{StaticResource Card}" Padding="18,16">
                                     <StackPanel Spacing="9">

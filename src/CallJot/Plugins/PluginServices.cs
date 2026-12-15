@@ -1,0 +1,26 @@
+using CallJot.Playback;
+using CallJot.Settings;
+using CallJot.Shell;
+using CallJot.Storage;
+using Microsoft.UI.Xaml.Controls;
+
+namespace CallJot.Plugins;
+
+internal sealed class PluginServices : IPluginServices
+{
+    internal static PluginServices Instance { get; } = new();
+
+    public string DataDirectory => UserPaths.Data;
+    public bool AnimationsEnabled => Appearance.Animations;
+    public event Action? AppearanceChanged
+    {
+        add => Appearance.Changed += value;
+        remove => Appearance.Changed -= value;
+    }
+
+    public void CopySuccess(Button button) => Motion.CopySuccess(button);
+    public IPlaybackHistory LoadHistory(RecordingFile file, TimeSpan duration) => PlaybackHistory.Load(file, duration);
+    public Task SaveTextAsync(RecordingFile file, string transcript, string? summary) => file.Database is { } database
+        ? Task.Run(() => database.SaveText(file.RecordingId, transcript, summary))
+        : Task.CompletedTask;
+}

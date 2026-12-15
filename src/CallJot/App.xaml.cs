@@ -53,6 +53,7 @@ public partial class App : Application
         coordinator = new(null, store, settings);
         window = new(coordinator, store, detector);
         tray = new(window.ToggleTrayPanel, window.OpenFromTray, window.SetAutomatic, ExitRecorder);
+        window.ExitForUpdate += ExitRecorder;
         window.HiddenToTray += tray.Hint;
         window.TrayChanged += tray.Update;
         var queue = window.DispatcherQueue;
