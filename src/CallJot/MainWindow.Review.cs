@@ -1,0 +1,248 @@
+using CallJot.Plugins;
+using CallJot.Settings;
+using CallJot.Storage;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace CallJot;
+
+public sealed partial class MainWindow
+{
+    private CancellationTokenSource? reviewQuery;
+    private async void EditChapters(object sender, RoutedEventArgs args)
+    {
+        if (version is not { } draft || transcriptFile == null || Database is not { } db) return;
+        try
+        {
+            var chapters = db.Chapters(draft).ToList();
+            if (chapters.Count == 0) { ShowError("需要逐句起止时间才能分章。"); return; }
+            var list = new ListView { MaxHeight = 175 };
+            var title = new TextBox { Header = "章节名称", MaxLength = 100 };
+            var lines = draft.Lines.Where(l => l.Precision == TimingPrecision.Segment).OrderBy(l => l.StartMs).ToArray();
+            var starts = new ComboBox { Header = "在此句前拆分", ItemsSource = lines.Select(l => $"{RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(l.StartMs))} · {l.Text}").ToArray(), HorizontalAlignment = HorizontalAlignment.Stretch };
+            var split = new Button { Content = "拆分" };
+            var merge = new Button { Content = "并入上一章" };
+            var apply = new Button { Content = "更新名称" };
+            var marks = new CheckBox { Content = "采纳章首和结论句书签（自动去重）" };
+            void Refresh(int index)
+            {
+                list.ItemsSource = chapters.Select((chapter, i) => $"{chapter} · 至 {RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(i + 1 < chapters.Count ? chapters[i + 1].First.StartMs : lines.Max(l => l.EndMs)))}").ToArray();
+                list.SelectedIndex = index;
+            }
+            list.SelectionChanged += (_, _) =>
+            {
+                merge.IsEnabled = list.SelectedIndex > 0;
+                if (list.SelectedIndex >= 0) title.Text = chapters[list.SelectedIndex].Title;
+            };
+            Refresh(0);
+            split.Click += (_, _) =>
+            {
+                if (starts.SelectedIndex < 0) return;
+                var line = lines[starts.SelectedIndex];
+                int index = chapters.FindLastIndex(c => c.First.StartMs <= line.StartMs);
+                if (index < 0 || chapters[index].First.StartMs == line.StartMs) return;
+                chapters.Insert(index + 1, new(line, string.Concat(line.Text.EnumerateRunes().Take(18))));
+                Refresh(index + 1);
+            };
+            merge.Click += (_, _) => { int index = list.SelectedIndex; if (index > 0) { chapters.RemoveAt(index); Refresh(index - 1); } };
+            apply.Click += (_, _) =>
+            {
+                int index = list.SelectedIndex;
+                if (index < 0 || string.IsNullOrWhiteSpace(title.Text)) return;
+                chapters[index] = chapters[index] with { Title = title.Text.Trim() };
+                Refresh(index);
+            };
+            var panel = new StackPanel { Width = 390, Spacing = 8, Children = { list, title, starts,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { split, merge, apply } }, marks,
+                LibraryText("本机按关键词和停顿建议章节。勾选后，含“确认”“决定”“结论”的分句也将加入书签。") } };
+            var answer = await ShowDialogAsync(new ContentDialog { Title = "章节与建议书签", Content = new ScrollViewer { MaxHeight = 425, Content = panel },
+                PrimaryButtonText = "保存", SecondaryButtonText = "跳转播放", CloseButtonText = "取消" });
+            if (exiting || shielded || version != draft) return;
+            if (answer == ContentDialogResult.Secondary && list.SelectedIndex >= 0) PlayAt(chapters[list.SelectedIndex].First.StartMs);
+            if (answer != ContentDialogResult.Primary) return;
+            bool adopt = marks.IsChecked == true;
+            if (adopt) DetachPlayer();
+            await WriteLibrary(() => Task.Run(() => db.SaveChapters(draft, chapters, adopt)));
+            ReloadList();
+            ShowError("已保存章节" + (adopt ? "和建议书签" : ""));
+        }
+        catch (Exception e) when (LibraryError(e)) { ShowError("章节处理失败 · " + e.Message); }
+    }
+
+    private async Task PairProfilesAsync(ContactProfile profile, LibraryDatabase db)
+    {
+        var options = current.Settings.Contacts.Where(p => p.Enabled && p.Source == (profile.Source == "QQ" ? "微信" : "QQ")).ToArray();
+        var previous = db.Partner(profile.Id);
+        var list = new ComboBox { Header = "选择另一平台的联系人", ItemsSource = options.Select(p => p.ToString()).ToArray(),
+            SelectedIndex = Array.FindIndex(options, p => p.Id == previous), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var dialog = new ContentDialog { Title = "跨应用关联", Content = new StackPanel { Width = 370, Spacing = 12, Children =
+            { LibraryText(profile.ToString()), list, LibraryText("合并查看历史，不改变原来源、账号或录制偏好。请核实对方身份。") } },
+            PrimaryButtonText = "确认关联", IsPrimaryButtonEnabled = list.SelectedIndex >= 0, SecondaryButtonText = previous == null ? "" : "解除关联", CloseButtonText = "取消" };
+        list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
+        var result = await ShowDialogAsync(dialog);
+        if (exiting || shielded || result == ContentDialogResult.None) return;
+        var partner = result == ContentDialogResult.Primary ? options[list.SelectedIndex] : null;
+        await WriteLibrary(() => Task.Run(() => db.Pair(profile, partner)));
+    }
+
+    private async Task CrossCallReviewAsync(LibraryDatabase db, ContactProfile? contact = null)
+    {
+        if (reviewQuery != null) return;
+        using var cancel = reviewQuery = new();
+        try
+        {
+            var available = db.Query().Where(f => !f.Protected && f.OriginalPath == null).DistinctBy(f => f.RecordingId).ToArray();
+            var profiles = current.Settings.Contacts.Where(p => p.Enabled).ToArray();
+            var person = new ComboBox { Header = "联系人范围", ItemsSource = new[] { "不限定联系人" }.Concat(profiles.Select(p => p.ToString())).ToArray(),
+                SelectedIndex = Array.FindIndex(profiles, p => p.Id == contact?.Id) + 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var linked = new CheckBox { Content = "包含已确认关联的其他平台账号" };
+            var from = new CalendarDatePicker { Header = "从", Date = DateTimeOffset.Now.AddDays(-30), Width = 192 };
+            var to = new CalendarDatePicker { Header = "到", Date = DateTimeOffset.Now, Width = 192 };
+            var choices = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 178 };
+            var selectAll = new Button { Content = "全选当前范围" };
+            var operation = new ComboBox { Header = "操作", ItemsSource = new[] { "频率与时长", "跨通话问答", "每日报告", "每周报告", "记忆卡片", "追踪承诺", "关键数字变化" }, SelectedIndex = 0 };
+            var body = new StackPanel { Width = 405, Spacing = 9, Children = { person, linked,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { from, to } }, selectAll, choices, operation,
+                LibraryText("只使用勾选的录制，已排除保护项目与回收站。每次重建结果，不缓存跨通话原文。") } };
+            var dialog = new ContentDialog { Title = "跨通话回顾", PrimaryButtonText = "查看", CloseButtonText = "关闭", IsPrimaryButtonEnabled = false,
+                Content = new ScrollViewer { MaxHeight = 450, Content = body } };
+            RecordingFile[] rows = [];
+            DateOnly Date(CalendarDatePicker picker) => DateOnly.FromDateTime(picker.Date!.Value.Date);
+            void Refresh()
+            {
+                dialog.IsPrimaryButtonEnabled = false;
+                var profile = person.SelectedIndex > 0 ? profiles[person.SelectedIndex - 1] : null;
+                var partner = profile == null ? null : db.Partner(profile.Id);
+                linked.IsEnabled = partner != null && profiles.Any(p => p.Id == partner);
+                rows = from.Date == null || to.Date == null ? [] : available.Where(f =>
+                    (profile == null || f.ContactProfileId == profile.Id || linked.IsEnabled && linked.IsChecked == true && f.ContactProfileId == partner) &&
+                    CallReview.Date(f.Created, TimeZoneInfo.Local) <= Date(to) && CallReview.Date(f.Created + (f.Length ?? TimeSpan.Zero), TimeZoneInfo.Local) >= Date(from)).ToArray();
+                choices.ItemsSource = rows.Select(f => $"{f.Created.ToLocalTime():MM-dd HH:mm} · {f.Source} · {f.DisplayTitle}").ToArray();
+                selectAll.Content = $"全选当前范围（{rows.Length} 次）";
+            }
+            person.SelectionChanged += (_, _) => { linked.IsChecked = false; Refresh(); };
+            linked.Click += (_, _) => Refresh();
+            from.DateChanged += (_, _) => Refresh();
+            to.DateChanged += (_, _) => Refresh();
+            selectAll.Click += (_, _) => choices.SelectAll();
+            choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedItems.Count > 0;
+            Refresh();
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || shielded || exiting) return;
+            var selection = choices.SelectedRanges.SelectMany(r => Enumerable.Range(r.FirstIndex, (int)r.Length)).Select(i => rows[i].RecordingId).ToHashSet();
+            var scope = new ReviewScope(selection, Date(from), Date(to), TimeZoneInfo.Local);
+            int action = operation.SelectedIndex;
+            var calls = await Task.Run(() => db.Review(scope, action == 4), cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            if (calls.Length == 0) { ShowError("所选范围内没有可回顾的录制。"); return; }
+            if (action == 0)
+            {
+                await ReadReviewAsync("通话频率与有效时长", string.Join("\n", CallReview.Daily(calls, scope).Select(d =>
+                    $"{d.Date:yyyy-MM-dd} · {d.Source} · 新通话 {d.Calls} 次 · {RecordingFile.FormatDuration(d.Duration)}")));
+                return;
+            }
+            if (action is 2 or 3)
+            {
+                var now = DateTimeOffset.Now;
+                var periods = CallReview.Daily(calls, scope).Select(d => action == 2 ? d.Date : d.Date.AddDays(-(((int)d.Date.DayOfWeek + 6) % 7))).Distinct();
+                var report = string.Join("\n\n", periods.Select(day =>
+                {
+                    var end = day.AddDays(action == 2 ? 0 : 6);
+                    var period = scope with { From = day < scope.From ? scope.From : day, To = end > scope.To ? scope.To : end };
+                    return CallReview.Report(calls.Where(c => c.File.Created < CallReview.Midnight(period.To.AddDays(1), scope.Zone) &&
+                        c.File.Created + (c.File.Length ?? TimeSpan.Zero) >= CallReview.Midnight(period.From, scope.Zone)), period, now);
+                }));
+                await ReadReviewAsync(action == 2 ? "每日报告" : "每周报告", report);
+                return;
+            }
+            if (action == 4) { await CardAsync(db, calls); return; }
+            if (action == 5) { await TrackAsync(db, calls); return; }
+            ReviewCitation[] citations;
+            if (action == 6) citations = CallReview.Metrics(calls).ToArray();
+            else
+            {
+                var question = new TextBox { Header = "问题或关键词", MaxLength = 220 };
+                var semantic = new CheckBox { Content = "使用本机 Ollama 嵌入模型", IsEnabled = !NetworkPolicy.Offline };
+                var model = new TextBox { Header = "本机已安装的模型", Text = "bge-m3", IsEnabled = false };
+                semantic.Click += (_, _) => model.IsEnabled = semantic.IsChecked == true;
+                if (await ShowDialogAsync(new ContentDialog { Title = "询问所选通话", Content = new StackPanel { Width = 380, Spacing = 10,
+                    Children = { question, semantic, model, LibraryText("语义模式会把问题和所选转写分句发送至 127.0.0.1:11434。请确认模型在本机运行。向量仅用于本次查询。模型不可用时改用关键词。") } },
+                    PrimaryButtonText = "检索", CloseButtonText = "取消" }) != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(question.Text)) return;
+                string search = question.Text;
+                try
+                {
+                    citations = semantic.IsChecked == true ? await LocalReviewIndex.AskAsync(calls, search, model.Text.Trim(), cancel.Token)
+                        : await Task.Run(() => CallReview.Ask(calls, search), cancel.Token);
+                }
+                catch (Exception e) when (e is HttpRequestException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException ||
+                    e is OperationCanceledException && !cancel.IsCancellationRequested)
+                {
+                    ShowError("本机嵌入模型不可用，已改用关键词。");
+                    citations = CallReview.Ask(calls, search);
+                }
+            }
+            cancel.Token.ThrowIfCancellationRequested();
+            if (citations.Length == 0) { ShowError("当前范围内没有足够依据。"); return; }
+            var list = new ListView { ItemsSource = citations.Select(c => c.ToString()).ToArray(), SelectedIndex = 0, MaxHeight = 405 };
+            if (await ShowDialogAsync(new ContentDialog { Title = action == 6 ? "同指标、同单位对比" : "相关原句 · 请选择来源复核", Content = list,
+                PrimaryButtonText = "定位原句", CloseButtonText = "关闭" }) != ContentDialogResult.Primary || list.SelectedIndex < 0) return;
+            var chosen = citations[list.SelectedIndex];
+            await OpenTranscriptAsync(chosen.Call.File, chosen.Call.Draft!.Id, chosen.Line.Precision == TimingPrecision.Unknown ? null : chosen.Line.StartMs, chosen.Line.Text);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        finally { reviewQuery = null; }
+    }
+
+    private async Task ReadReviewAsync(string title, string text)
+    {
+        var block = LibraryText(text);
+        block.IsTextSelectionEnabled = true;
+        await ShowDialogAsync(new ContentDialog { Title = title, Content = new ScrollViewer { MaxHeight = 420, Width = 405, Content = block }, CloseButtonText = "关闭" });
+    }
+
+    private async Task CardAsync(LibraryDatabase db, ReviewCall[] calls)
+    {
+        var pick = new ComboBox { Header = "通话", ItemsSource = calls.Select(c => c.File.DisplayTitle).ToArray(), SelectedIndex = 0 };
+        var card = new TextBox { Header = "记忆卡片", MaxLength = 8000, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 150, MaxHeight = 260 };
+        var hide = new CheckBox { Content = "不用于跨通话回顾与报告" };
+        void Load()
+        {
+            var call = calls[pick.SelectedIndex];
+            card.Text = call.Card ?? string.Join("\n", new[] { call.File.Title, call.Draft?.Summary }.Concat(call.Tasks.Select(t => t.Title)).Where(s => !string.IsNullOrWhiteSpace(s)));
+            hide.IsChecked = call.Hidden;
+        }
+        pick.SelectionChanged += (_, _) => Load();
+        Load();
+        var result = await ShowDialogAsync(new ContentDialog { Title = "记忆卡片", Content = new StackPanel { Width = 395, Spacing = 10, Children = { pick, card, hide } },
+            PrimaryButtonText = "保存", SecondaryButtonText = "返回原稿", CloseButtonText = "取消" });
+        var selected = calls[pick.SelectedIndex];
+        if (result == ContentDialogResult.Secondary) await OpenTranscriptAsync(selected.File, selected.Draft?.Id);
+        if (result == ContentDialogResult.Primary) db.SaveCard(selected, card.Text, hide.IsChecked == true);
+    }
+
+    private async Task TrackAsync(LibraryDatabase db, ReviewCall[] calls)
+    {
+        var rows = calls.SelectMany(call => call.Tasks.Select(task => (Call: call, Task: task, Topic: db.PromiseTopic(task))))
+            .OrderBy(r => r.Topic).ThenBy(r => r.Call.File.Created).ToArray();
+        if (rows.Length == 0) { ShowError("请先确认至少一条待办。"); return; }
+        var list = new ListView { MaxHeight = 220, ItemsSource = rows.Select(r => $"{r.Topic} · {r.Call.File.Created:MM-dd} · {r.Task}").ToArray(), SelectedIndex = 0 };
+        var topic = new TextBox { Header = "填入相同主题串联证据，清空可解除", MaxLength = 120 };
+        var quote = LibraryText("");
+        void Load()
+        {
+            if (list.SelectedIndex < 0) return;
+            var item = rows[list.SelectedIndex];
+            topic.Text = item.Topic;
+            var related = rows.Where(r => r.Topic == item.Topic).Select(r => (r.Task.Due, r.Task.Done)).Distinct();
+            quote.Text = item.Task.Quote + (item.Topic.Length > 0 && related.Skip(1).Any() ? "\n状态或期限存在变化，请核对各条证据。" : "");
+        }
+        Load();
+        list.SelectionChanged += (_, _) => Load();
+        var result = await ShowDialogAsync(new ContentDialog { Title = "跨次追踪承诺", Content = new StackPanel { Width = 390, Spacing = 10, Children = { list, quote, topic } },
+            PrimaryButtonText = "保存主题", SecondaryButtonText = "查看证据", CloseButtonText = "取消" });
+        if (list.SelectedIndex < 0) return;
+        var chosen = rows[list.SelectedIndex].Task;
+        if (result == ContentDialogResult.Primary) db.TrackPromise(chosen, topic.Text);
+        if (result == ContentDialogResult.Secondary && recordings.FirstOrDefault(f => f.MediaId == chosen.MediaId) is { } source)
+            await OpenTranscriptAsync(source, chosen.VersionId, chosen.Milliseconds, chosen.Quote);
+    }
+}

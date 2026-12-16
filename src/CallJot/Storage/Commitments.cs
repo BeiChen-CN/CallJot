@@ -63,6 +63,12 @@ internal sealed partial class LibraryDatabase
         lock (Gate)
         {
             using var db = Open();
+            return ReadTasks(db, mediaId, contactId);
+        }
+    }
+
+    private static Commitment[] ReadTasks(Microsoft.Data.Sqlite.SqliteConnection db, Guid? mediaId, Guid? contactId)
+    {
             using var cmd = Sql(db, null, """
                 SELECT m.id,v.id,t.line_id,line.value->>'Text',CASE WHEN line.value->>'Precision'<>2 THEN line.value->>'StartMs' END,
                        t.title,t.owner,t.due,t.done FROM commitments t JOIN transcript_versions v ON t.version_id=v.id
@@ -77,6 +83,5 @@ internal sealed partial class LibraryDatabase
             while (rows.Read()) output.Add(new(Guid.Parse(rows.GetString(0)), Guid.Parse(rows.GetString(1)), Guid.Parse(rows.GetString(2)),
                 rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetString(5), rows.GetString(6), rows.GetString(7), rows.GetBoolean(8), true));
             return output.ToArray();
-        }
     }
 }

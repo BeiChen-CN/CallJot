@@ -240,6 +240,7 @@
                                     <MenuFlyoutItem Text="用插件整理空格" Click="ProcessTranscript" />
                                     <MenuFlyoutItem Text="摘要版本与比较" Click="ManageSummaries" />
                                     <MenuFlyoutItem Text="建议复听" Click="ReviewCandidates" />
+                                    <MenuFlyoutItem Text="章节与建议书签" Click="EditChapters" />
                                     <MenuFlyoutItem Text="自定义工作流" Click="RunWorkflow" />
                                     <MenuFlyoutItem Text="本机说话人分组（试验）" Click="GroupSpeakers" />
                                 </MenuFlyout></DropDownButton.Flyout>

@@ -1,0 +1,102 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using CallJot.Plugins;
+
+namespace CallJot.Storage;
+
+internal sealed record ReviewScope(IReadOnlySet<Guid> Selected, DateOnly From, DateOnly To, TimeZoneInfo Zone);
+internal sealed record ReviewCall(RecordingFile File, TranscriptVersion? Draft, Commitment[] Tasks, string? Card, bool Hidden);
+internal sealed record ReviewCitation(ReviewCall Call, TranscriptLine Line, string Detail)
+{
+    public override string ToString() => $"{Call.File.Created.ToLocalTime():yyyy-MM-dd} · {Call.File.Source} · {Detail}\n{Line.Text}";
+}
+internal sealed record DayUsage(DateOnly Date, string Source, int Calls, TimeSpan Duration);
+
+internal static partial class CallReview
+{
+    internal static DateOnly Date(DateTimeOffset value, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, zone).Date);
+    internal static DateTimeOffset Midnight(DateOnly date, TimeZoneInfo zone)
+    {
+        var local = date.ToDateTime(TimeOnly.MinValue);
+        while (zone.IsInvalidTime(local)) local = local.AddMinutes(1);
+        return new(local, zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local));
+    }
+
+    internal static IEnumerable<DayUsage> Daily(IEnumerable<ReviewCall> calls, ReviewScope scope)
+    {
+        var days = new Dictionary<(DateOnly, string), (int Count, TimeSpan Length)>();
+        foreach (var call in calls.DistinctBy(c => c.File.RecordingId))
+        {
+            var file = call.File;
+            if (file.Protected || file.OriginalPath != null || !scope.Selected.Contains(file.RecordingId)) continue;
+            var start = file.Created;
+            var end = start + (file.Length ?? TimeSpan.Zero);
+            var first = Date(start, scope.Zone);
+            var day = first < scope.From ? scope.From : first;
+            for (; day <= scope.To; day = day.AddDays(1))
+            {
+                var midnight = Midnight(day, scope.Zone);
+                if (midnight >= end && day != first) break;
+                var next = Midnight(day.AddDays(1), scope.Zone);
+                var part = (end < next ? end : next) - (start > midnight ? start : midnight);
+                var key = (day, file.Source);
+                var old = days.GetValueOrDefault(key);
+                days[key] = (old.Count + (day == first ? 1 : 0), old.Length + (part > TimeSpan.Zero ? part : TimeSpan.Zero));
+                if (next >= end) break;
+            }
+        }
+        return days.OrderBy(p => p.Key.Item1).ThenBy(p => p.Key.Item2).Select(p => new DayUsage(p.Key.Item1, p.Key.Item2, p.Value.Count, p.Value.Length));
+    }
+
+    internal static ReviewCitation[] Ask(IEnumerable<ReviewCall> calls, string question) => calls
+        .Where(call => !call.Hidden && call.Draft != null && !call.File.Protected && call.File.OriginalPath == null)
+        .SelectMany(call => CallEvidence.Find(call.Draft!, question).Take(3).Select(line => new ReviewCitation(call, line,
+            line.Precision == TimingPrecision.Unknown ? "无时码" : RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs)))))
+        .OrderByDescending(hit => hit.Call.File.Created).Take(50).ToArray();
+
+    [GeneratedRegex(@"(?<topic>预算|报价|费用|成本|金额|数量|单价|收入|工期|周期|时长|折扣|价格|总价|需求量|交付量)[为是约共计：: \t]*(?<currency>[$¥￥])?(?<value>\d{1,14}(?:\.\d{1,6})?)(?<unit>万美元|万元|美元|欧元|人民币|元|小时|分钟|天|件|份|个|台|%)?(?![\d.])", RegexOptions.CultureInvariant)]
+    private static partial Regex MetricExpression();
+
+    internal static IEnumerable<ReviewCitation> Metrics(IEnumerable<ReviewCall> calls)
+    {
+        var last = new Dictionary<(string Topic, string Unit), (Guid Id, decimal Value)>();
+        foreach (var call in calls.Where(c => !c.Hidden && c.Draft != null && !c.File.Protected && c.File.OriginalPath == null).OrderBy(c => c.File.Created))
+        foreach (var line in call.Draft!.Lines)
+        foreach (Match match in MetricExpression().Matches(line.Text))
+        {
+            string unit = match.Groups["unit"].Value;
+            string prefix = match.Groups["currency"].Value;
+            var amount = decimal.Parse(match.Groups["value"].Value, CultureInfo.InvariantCulture);
+            if (unit is "万元" or "万美元") { amount *= 10000; unit = unit[1..]; }
+            if (unit == "人民币") unit = "元";
+            if (prefix != "")
+            {
+                string expected = prefix == "$" ? "美元" : "元";
+                if (unit != "" && unit != expected) continue;
+                unit = expected;
+            }
+            string topic = match.Groups["topic"].Value;
+            if (unit.Length == 0) { yield return new(call, line, topic + " · 单位待确认"); continue; }
+            var key = (topic, unit);
+            string change = last.TryGetValue(key, out var prior) && prior.Id != call.File.RecordingId
+                ? $" · 较上次 {amount - prior.Value:+0.######;-0.######;0}{unit}" : "";
+            last[key] = (call.File.RecordingId, amount);
+            yield return new(call, line, $"{topic} {amount:G29}{unit}{change}");
+        }
+    }
+
+    internal static string Report(IEnumerable<ReviewCall> calls, ReviewScope scope, DateTimeOffset generated)
+    {
+        var entries = calls.Where(c => scope.Selected.Contains(c.File.RecordingId) && !c.File.Protected && !c.Hidden && c.File.OriginalPath == null).ToArray();
+        var output = new StringBuilder($"{scope.From:yyyy-MM-dd} 至 {scope.To:yyyy-MM-dd} · {scope.Zone.Id}\n生成时间 {generated:O}\n");
+        foreach (var day in Daily(entries, scope)) output.AppendLine($"{day.Date:MM-dd} · {day.Source} · {day.Calls} 次开始 · {RecordingFile.FormatDuration(day.Duration)}");
+        foreach (var call in entries)
+        {
+            output.AppendLine().AppendLine($"{call.File.Created.ToOffset(scope.Zone.GetUtcOffset(call.File.Created)):g} · {call.File.Source} · {call.File.Title ?? call.File.Name}");
+            if ((call.Card ?? call.Draft?.Summary) is { } summary) output.AppendLine(summary);
+            foreach (var task in call.Tasks) output.AppendLine(task.ToString());
+        }
+        return output.ToString();
+    }
+}

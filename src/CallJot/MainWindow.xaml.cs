@@ -254,7 +254,8 @@ public sealed partial class MainWindow : Window
             finally { trialStopping = false; }
         }, snapshot.Settings, MicrophoneLabel());
         prompt.Activate();
-        if (Database is { } db && ContactProfile.Resolve(snapshot.Settings, pending.Id, pending.Details) is { } profile)
+        if (Database is { } db && ContactProfile.Resolve(snapshot.Settings, pending.Id, pending.Details) is { AllowRecall: true } profile &&
+            profile.Name == pending.Details?.Contact)
             _ = RecallAsync(db, profile.Id, prompt);
     }
 
@@ -326,7 +327,12 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var notes = await Task.Run(() => db.Tasks(contactId: profile).Where(t => !t.Done).Take(2).Select(t => t.Title).ToArray());
+            var notes = await Task.Run(() =>
+            {
+                var scope = new ReviewScope(db.Query().Where(f => f.ContactProfileId == profile).Select(f => f.RecordingId).ToHashSet(),
+                    new DateOnly(1970, 1, 1), DateOnly.FromDateTime(DateTime.Today), TimeZoneInfo.Local);
+                return db.Review(scope).SelectMany(c => c.Tasks.Where(t => !t.Done).Select(t => $"{c.File.Created:MM-dd} {t.Title}")).Take(2).ToArray();
+            });
             if (!shielded && !exiting && target == prompt && notes.Length > 0) target.ShowRecall(notes);
         }
         catch (Exception e) when (LibraryError(e)) { if (!exiting && target == prompt) ShowError("未能读取历史承诺"); }
@@ -985,6 +991,7 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        reviewQuery?.Cancel();
         siyuanSync?.Cancel();
         StopCaptions();
         reviewFlow?.Cancel();

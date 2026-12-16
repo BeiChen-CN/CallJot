@@ -1,0 +1,127 @@
+using System.Net;
+using System.Net.Http.Json;
+using CallJot.Plugins;
+using CallJot.Settings;
+using CallJot.Storage;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public class CallReviewTests
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
+    private readonly DateTimeOffset start = new(2026, 12, 31, 23, 59, 30, TimeSpan.Zero);
+    [TestCleanup] public void Cleanup() => folder.Delete(true);
+    private ReviewCall Sample(string text, int minutes = 0)
+    {
+        string path = Path.Combine(folder.FullName, $"{minutes}.wav");
+        using (var wav = new NAudio.Wave.WaveFileWriter(path, new NAudio.Wave.WaveFormat(8000, 16, 1)))
+            wav.Write(new byte[90 * 16000]);
+        var file = RecordingStore.Read(new FileInfo(path)) with { Created = start.AddMinutes(minutes), Source = "微信" };
+        var draft = new TranscriptVersion(Guid.NewGuid(), file.RecordingId, file.MediaId, start, "Base", text,
+            [new(0, 600, text, SpeechChannel.Remote, TimingPrecision.Segment), new(25000, 26000, "确认交付时间", SpeechChannel.Microphone, TimingPrecision.Segment)]);
+        return new(file, draft, [], null, false);
+    }
+    private static ReviewScope Scope(params ReviewCall[] calls) => new(calls.Select(c => c.File.RecordingId).ToHashSet(), new(2026,12,31), new(2027,1,2), TimeZoneInfo.Utc);
+
+    [TestMethod]
+    public void MidnightAndTwoFilesDoNotDoubleCountDurationOrCallStarts()
+    {
+        var call = Sample("测试");
+        var info = CallReview.Daily(new[] { call, call with { File = call.File with { MediaId = Guid.NewGuid() } } }, Scope(call)).ToArray();
+        Assert.HasCount(2, info);
+        Assert.AreEqual(1, info.Sum(d => d.Calls));
+        Assert.AreEqual(TimeSpan.FromSeconds(30), info[0].Duration);
+        Assert.AreEqual(TimeSpan.FromSeconds(60), info[1].Duration);
+        Assert.IsEmpty(CallReview.Daily(new[] { call }, Scope()));
+    }
+
+    [TestMethod]
+    public void OriginalSourcesRemainSeparateAndWithdrawalExcludesEvidenceAndCards()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var wx = new ContactProfile { Name = "同名" };
+        var qq = new ContactProfile { Name = "同名", Source = "QQ" };
+        Assert.IsNull(db.Partner(wx.Id));
+        db.Pair(wx, qq);
+        Assert.AreEqual(wx.Id, db.Partner(qq.Id));
+        db.Pair(qq, null);
+        Assert.IsNull(db.Partner(wx.Id));
+        var call = Sample("报价为2万元");
+        db.Import(call.File);
+        db.LinkContact(call.File, wx);
+        db.SaveVersion(call.Draft!);
+        db.SaveCard(call, "报价记录", false);
+        var results = db.Review(Scope(call));
+        Assert.AreEqual(wx.Id, results.Single().File.ContactProfileId);
+        Assert.AreEqual(call.Draft!.Id, CallReview.Ask(results, "报价多少").Single().Call.Draft!.Id);
+        Assert.Contains("报价记录", CallReview.Report(results, Scope(call), start));
+        Assert.IsEmpty(db.Review(Scope()));
+        db.SaveCard(call, "报价记录", true);
+        Assert.IsEmpty(db.Review(Scope(call)));
+        Assert.IsTrue(db.Review(Scope(call), true).Single().Hidden);
+        db.SaveCard(call, null, false);
+        db.SetProtection(call.File, true);
+        Assert.IsEmpty(db.Review(Scope(call)));
+        db.SetProtection(call.File, false);
+        db.Recycle(db.Query().Single());
+        Assert.IsEmpty(db.Review(Scope(call)));
+        db.Purge(db.Query(true).Single());
+        Assert.IsEmpty(db.Review(Scope(call)));
+    }
+
+    [TestMethod]
+    public void MetricsNeverMixCurrenciesTopicsOrUnits()
+    {
+        var hits = CallReview.Metrics(new[] { Sample("预算2万元"), Sample("预算100美元", 2), Sample("报价300元", 4), Sample("预算21000元", 6) }).ToArray();
+        Assert.HasCount(4, hits);
+        Assert.DoesNotContain("较上次", hits[1].Detail);
+        Assert.DoesNotContain("较上次", hits[2].Detail);
+        Assert.Contains("+1000元", hits[^1].Detail);
+        Assert.AreEqual("预算21000元", hits[^1].Line.Text);
+    }
+
+    [TestMethod]
+    public void ManualChapterChangesPersistAndRepeatedApprovalNeverReplacesUserBookmarks()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var call = Sample("讨论费用");
+        db.Import(call.File);
+        var draft = call.Draft!;
+        db.SaveVersion(draft);
+        var chapters = db.Chapters(draft);
+        Assert.HasCount(2, chapters);
+        db.SaveHistory(call.File.MediaId, TimeSpan.Zero, new[] { TimeSpan.FromMilliseconds(100) });
+        db.SaveBookmarkNote(call.File.MediaId, TimeSpan.FromMilliseconds(100), "手动");
+        db.SaveChapters(draft, chapters[..1], false);
+        Assert.HasCount(1, db.Chapters(draft));
+        Assert.HasCount(1, db.LoadHistory(call.File.MediaId).Bookmarks);
+        db.SaveChapters(draft, chapters, true);
+        db.SaveChapters(draft, chapters, true);
+        var marks = db.BookmarkNotes(call.File.MediaId);
+        Assert.HasCount(2, marks);
+        Assert.AreEqual("手动", marks[TimeSpan.FromMilliseconds(100)]);
+        Assert.Contains("自动建议", marks[TimeSpan.FromSeconds(25)]);
+    }
+
+    private sealed class Embeddings : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual("http://127.0.0.1:11434/api/embed", request.RequestUri!.AbsoluteUri);
+            string text = await request.Content!.ReadAsStringAsync(token);
+            Assert.DoesNotContain("BLOCKED", text);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { embeddings = new float[][] { [1, 0], [1, 0], [0, 1] } }) };
+        }
+    }
+
+    [TestMethod]
+    public async Task SemanticSearchNeverReceivesHiddenOrProtectedSamples()
+    {
+        var call = Sample("项目进展");
+        var other = Sample("BLOCKED", 2);
+        using var client = new HttpClient(new Embeddings());
+        var hits = await LocalReviewIndex.AskAsync(new[] { call, other with { Hidden = true }, other with { File = other.File with { Protected = true } } }, "进度", "embed", default, client);
+        Assert.AreEqual("项目进展", hits.Single().Line.Text);
+    }
+}

@@ -31,6 +31,13 @@ public sealed partial class MainWindow
             Guid? review = null;
             var tasks = new Button { Content = "联系人历史承诺", IsEnabled = false };
             content.Children.Add(tasks);
+            var pair = new Button { Content = "跨应用关联", IsEnabled = false };
+            var history = new Button { Content = "历史回顾", IsEnabled = false };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pair, history } };
+            content.Children.Add(actions);
+            ContactProfile? pairProfile = null, reviewProfile = null;
+            pair.Click += (_, _) => { pairProfile = list.SelectedItem as ContactProfile; dialog.Hide(); };
+            history.Click += (_, _) => { reviewProfile = list.SelectedItem as ContactProfile; dialog.Hide(); };
             tasks.Click += (_, _) => { review = (list.SelectedItem as ContactProfile)?.Id; dialog.Hide(); };
             bool create = false;
             RecordingFile? selectedFile = null;
@@ -46,6 +53,8 @@ public sealed partial class MainWindow
                 var p = list.SelectedItem as ContactProfile;
                 edit.IsEnabled = p != null;
                 tasks.IsEnabled = p != null;
+                pair.IsEnabled = p?.Source is "微信" or "QQ";
+                history.IsEnabled = p?.Enabled == true;
                 dialog.IsPrimaryButtonEnabled = p?.Enabled == true;
                 calls = p == null ? [] : recordings.Where(f => f.ContactProfileId == p.Id && f.Source == p.Source).OrderByDescending(f => f.Created).ToArray();
                 timeline.Items.Clear();
@@ -74,6 +83,8 @@ public sealed partial class MainWindow
             var result = await ShowDialogAsync(dialog);
             if (exiting) return;
             if (review.HasValue) { await ManageCommitments(db, null, review); return; }
+            if (pairProfile != null) { await PairProfilesAsync(pairProfile, db); continue; }
+            if (reviewProfile != null) { await CrossCallReviewAsync(db, reviewProfile); return; }
             if (create || changing != null)
             {
                 await EditProfileAsync(changing ?? new() { Name = file?.Contact ?? "", Source = file?.Source ?? (filter.SelectedIndex > 0 ? (string)filter.SelectedItem : sources[0]) }, sources, !create || file != null);
@@ -97,6 +108,8 @@ public sealed partial class MainWindow
         var enabled = new CheckBox { Content = "启用此联系人偏好", IsChecked = profile.Enabled };
         panel.Children.Add(source);
         panel.Children.Add(enabled);
+        var allowRecall = new CheckBox { Content = "身份匹配时在录制确认窗显示本人未决事项", IsChecked = profile.AllowRecall };
+        panel.Children.Add(allowRecall);
         TextBox Field(string label, string value, int limit)
         {
             var box = new TextBox { Header = label, Text = value, MaxLength = limit, AcceptsReturn = limit >= 512, TextWrapping = TextWrapping.Wrap, MaxHeight = 120 };
@@ -105,6 +118,7 @@ public sealed partial class MainWindow
         }
         var name = Field("显示名称", profile.Name, 64);
         var account = Field("微信原始 ID 或 QQ 号 · 留空仅手动关联", profile.Account, 128);
+        if (!string.IsNullOrEmpty(profile.Account)) account.IsReadOnly = true;
         var tags = Field("标签", profile.Tags, 256);
         var note = Field("备注", profile.Note, 2048);
         var avatar = Field("本机头像路径 · 清空移除", profile.Avatar, 480);
@@ -134,6 +148,7 @@ public sealed partial class MainWindow
         {
             var next = profile with { Name = name.Text.Trim(), Source = (string)source.SelectedItem, Enabled = enabled.IsChecked == true,
                 Account = account.Text.Trim(), Avatar = avatar.Text.Trim(), Tags = tags.Text.Trim(), Note = note.Text.Trim(), Folder = folder.Text.Trim(),
+                AllowRecall = allowRecall.IsChecked == true && account.Text.Trim().Length > 0 && (profile.Account.Length == 0 || account.Text.Trim() == profile.Account),
                 Vocabulary = vocabulary.Text.Trim(), Template = template.Text.Trim(), Audio = audio.SelectedIndex > 0 ? (AudioFormat)(audio.SelectedIndex - 1) : null,
                 Video = video.SelectedIndex > 0 ? (VideoFormat)(video.SelectedIndex - 1) : null };
             updated = [.. current.Settings.Contacts.Where(p => p.Id != profile.Id), next];

@@ -37,6 +37,7 @@ public sealed partial class MainWindow
         SetMode(DesktopMode.Standard);
         siyuanSync?.Cancel();
         shielded = true;
+        reviewQuery?.Cancel();
         reviewFlow?.Cancel();
         grouping?.Cancel();
         inactivity.Stop();

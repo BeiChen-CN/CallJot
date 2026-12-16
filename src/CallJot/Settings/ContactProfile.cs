@@ -22,6 +22,7 @@ internal sealed record ContactProfile
     public string Account { get; init; } = "";
     public string Name { get; init; } = "";
     public bool Enabled { get; init; } = true;
+    public bool AllowRecall { get; init; }
     public string Tags { get; init; } = "";
     public string Note { get; init; } = "";
     public string Avatar { get; init; } = "";
