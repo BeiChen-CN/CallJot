@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CallJot.Settings;
+using CallJot.Plugins;
 
 namespace CallJot.Detection;
 
@@ -85,8 +86,57 @@ internal sealed class DetectionRules
         return false;
     }
 
-    internal static DetectionRules Load() => Load(Path.Combine(AppContext.BaseDirectory, "Detection", FileName),
-        Path.Combine(UserPaths.Data, FileName));
+    internal static string SignedPath => Path.Combine(UserPaths.Data, "weixin.signed.json");
+    internal static Version? RunningVersion()
+    {
+        var processes = System.Diagnostics.Process.GetProcessesByName("Weixin");
+        try
+        {
+            Version? version = null;
+            foreach (var process in processes)
+            {
+                if (!Version.TryParse(process.MainModule?.FileVersionInfo.FileVersion, out var next) || version != null && next != version) return null;
+                version = next;
+            }
+            return version;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    internal static DetectionRules FromSigned(byte[] proof, Version? client, Func<string,string>? trust = null)
+    {
+        var release = ReleaseFeed.Verify(proof, trust);
+        if (client == null || release.WeixinClient != client || release.WeixinRules is not { } rules)
+            throw new InvalidDataException("没有匹配当前微信版本的规则。请启动微信后再试。");
+        if (rules.GetRawText().Length > 16384 || rules.Deserialize<Definition>(Options) is not { } value || !value.IsValid())
+            throw new InvalidDataException("识别规则无效。");
+        return new(value, $"签名规则 v{release.Version} · 微信 {client}");
+    }
+
+    internal string Difference(DetectionRules other)
+    {
+        var before = JsonSerializer.SerializeToElement(definition, Options);
+        var after = JsonSerializer.SerializeToElement(other.definition, Options);
+        var changes = after.EnumerateObject().Where(p => !JsonElement.DeepEquals(before.GetProperty(p.Name), p.Value))
+            .Select(p => $"{p.Name}\n{before.GetProperty(p.Name)} → {p.Value}");
+        return string.Join("\n", changes.DefaultIfEmpty("规则内容相同"));
+    }
+
+    internal static DetectionRules Load()
+    {
+        var user = Path.Combine(UserPaths.Data, FileName);
+        if (!File.Exists(user) && File.Exists(SignedPath))
+        {
+            try
+            {
+                if (new FileInfo(SignedPath).Length <= 256 * 1024) return FromSigned(File.ReadAllBytes(SignedPath), RunningVersion());
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            { /* The packaged rules remain available offline. */ }
+        }
+        return Load(Path.Combine(AppContext.BaseDirectory, "Detection", FileName), user);
+    }
 
     internal static DetectionRules Load(string bundledPath, string userPath)
     {

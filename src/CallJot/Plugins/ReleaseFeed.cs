@@ -9,6 +9,8 @@ internal sealed record ReleaseAsset(string Name, long Size, string Sha256, strin
 internal sealed record ReleaseIndex(Version Version, string Notes, ReleaseAsset[] Assets)
 {
     [System.Text.Json.Serialization.JsonIgnore] internal byte[] Proof { get; init; } = [];
+    public Version? WeixinClient { get; init; }
+    public JsonElement? WeixinRules { get; init; }
 }
 internal sealed record SignedIndex(string Key, string Payload, string Signature);
 

@@ -40,6 +40,21 @@ internal sealed class SignedFixture : IDisposable
 public class ReleaseSignatureTests
 {
     [TestMethod]
+    public void RulesRequireSignatureAndExactClientBuild()
+    {
+        using var signer = new SignedFixture();
+        var client = new Version(4, 2, 1, 52);
+        var rules = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Detection", "weixin.rules.json")));
+        var release = new ReleaseIndex(Updates.Current, "", []) { WeixinClient = client, WeixinRules = rules };
+        var proof = signer.Envelope(release);
+        var accepted = Detection.DetectionRules.FromSigned(proof, client, signer.Trust);
+        StringAssert.Contains(accepted.Status, "4.2.1.52");
+        Assert.ThrowsExactly<InvalidDataException>(() => Detection.DetectionRules.FromSigned(proof, new(4,2,1,53), signer.Trust));
+        Assert.ThrowsExactly<InvalidDataException>(() => Detection.DetectionRules.FromSigned(proof, null, signer.Trust));
+        Assert.ThrowsExactly<InvalidDataException>(() => Detection.DetectionRules.FromSigned(proof, client));
+    }
+
+    [TestMethod]
     public void RejectsWrongSignerUnknownIdentityChangedPayloadAndUnsupportedArchitecture()
     {
         using var signer = new SignedFixture();

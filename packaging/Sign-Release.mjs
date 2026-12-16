@@ -23,7 +23,8 @@ for (const row of manifest.split(/\r?\n/)) {
 }
 if (Assets.length !== 7 || Assets.filter(asset => asset.PluginVersion).length !== 3) throw Error('Incomplete release');
 const notes = await readFile(new URL('release-notes.md', import.meta.url), 'utf8');
-const payload = Buffer.from(JSON.stringify({Version: tag.slice(1), Notes: notes.trim(), Assets}));
+const WeixinRules = JSON.parse(await readFile(new URL('../src/CallJot/Detection/weixin.rules.json', import.meta.url), 'utf8'));
+const payload = Buffer.from(JSON.stringify({Version: tag.slice(1), Notes: notes.trim(), Assets, WeixinClient: '4.2.1.52', WeixinRules}));
 const signature = sign('sha256', payload, key);
 if (!verify('sha256', payload, pinned, signature)) throw Error('Signing key does not match public key');
 const envelope = JSON.stringify({Key:'v1',Payload:payload.toString('base64'),Signature:signature.toString('base64')});

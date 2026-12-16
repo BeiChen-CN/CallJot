@@ -388,6 +388,13 @@
                                     <HyperlinkButton Content="查看发布页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases/latest" />
                                 </InfoBar.ActionButton>
                             </InfoBar>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <TextBlock Text="微信通话识别规则" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Button x:Name="CheckRules" Grid.Column="1" Content="检查规则" Click="UpdateRules" />
+                                    <Button x:Name="ResetRules" Grid.Column="2" Content="回退随附规则" Click="UpdateRules" />
+                                </Grid>
+                            </Border>
                             <Border x:Name="HostReleaseCard" Style="{StaticResource Card}" Visibility="Collapsed">
                                 <StackPanel Spacing="10">
                                     <TextBlock x:Name="HostReleaseTitle" Style="{StaticResource SectionHeading}" TextWrapping="Wrap" />

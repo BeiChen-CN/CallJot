@@ -19,6 +19,7 @@ public sealed partial class MainWindow
     private void InitializeHostUpdate()
     {
         networkControls.Add(RefreshHostControls);
+        RefreshHostControls();
         try
         {
             var receipt = HostUpdate.ReceiptPath(AppContext.BaseDirectory, UserPaths.Data);
@@ -40,9 +41,45 @@ public sealed partial class MainWindow
         or InvalidOperationException or InvalidDataException or CryptographicException or TimeoutException or Win32Exception
         or ArgumentException or NotSupportedException or COMException or System.Security.SecurityException or System.Text.Json.JsonException;
 
+    private async void UpdateRules(object sender, RoutedEventArgs args)
+    {
+        bool reset = ReferenceEquals(sender, ResetRules);
+        string path = Detection.DetectionRules.SignedPath;
+        CheckRules.IsEnabled = ResetRules.IsEnabled = false;
+        try
+        {
+            byte[]? proof = null;
+            string message = "删除已下载规则，保留本地覆盖。";
+            if (!reset)
+            {
+                var index = await ReleaseFeed.LatestAsync(CancellationToken.None);
+                proof = index.Proof;
+                var candidate = Detection.DetectionRules.FromSigned(proof, Detection.DetectionRules.RunningVersion());
+                message = candidate.Status + "\n" + detector.Rules.Difference(candidate) + "\n本地自定义规则仍优先。";
+            }
+            if (exiting || await ShowDialogAsync(new ContentDialog { Title = reset ? "回退识别规则？" : "更新识别规则？",
+                Content = new ScrollViewer { MaxHeight = 320, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap } },
+                PrimaryButtonText = reset ? "回退" : "保存", CloseButtonText = "取消" }) != ContentDialogResult.Primary || exiting) return;
+            if (proof == null) File.Delete(path);
+            else
+            {
+                Directory.CreateDirectory(UserPaths.Data);
+                string temp = path + Guid.NewGuid().ToString("N");
+                try { File.WriteAllBytes(temp, proof); File.Move(temp, path, true); }
+                finally { File.Delete(temp); }
+            }
+            ShowUpdateBanner("规则已保存。请先启动微信，再重启声笺。", InfoBarSeverity.Success);
+        }
+        catch (Exception e) when (UpdateError(e) || e is OperationCanceledException)
+        { if (!exiting) ShowUpdateBanner(e.Message, InfoBarSeverity.Warning); }
+        finally { if (!exiting) RefreshHostControls(); }
+    }
+
     private void RefreshHostControls()
     {
         bool running = hostOperation != null;
+        CheckRules.IsEnabled = !NetworkPolicy.Offline;
+        ResetRules.IsEnabled = File.Exists(Detection.DetectionRules.SignedPath);
         bool downloaded = hostUpdate?.Downloaded == true;
         CheckUpdates.IsEnabled = !NetworkPolicy.Offline && !running && hostUpdate == null;
         HostReleaseCard.Visibility = hostUpdate == null ? Visibility.Collapsed : Visibility.Visible;
