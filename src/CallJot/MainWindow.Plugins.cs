@@ -76,6 +76,7 @@ public sealed partial class MainWindow
     private async Task ReleasePlugin(ExtensionId id)
     {
         if (id == ExtensionId.StatusAdapter) diagnostics?.Close();
+        if (id is ExtensionId.Notion or ExtensionId.FeishuNotes) cloudWrite?.Cancel();
         if (id == ExtensionId.AI && ai != null)
         {
             await ai.ShutdownAsync();
@@ -218,6 +219,7 @@ public sealed partial class MainWindow
                 ExtensionId.VideoPlayer => ("\uE714", "回放视频、定位片段与书签"),
                 ExtensionId.StatusAdapter => ("\uE9D9", "诊断页显示脱敏通话状态，不读取联系人或录音"),
                 ExtensionId.TextCleanup => ("\uE8A5", "逐字稿中手动整理多余空格，核对后另存版本"),
+                ExtensionId.Notion or ExtensionId.FeishuNotes => ("\uE70B", "手动预览、确认后追加到指定文档，令牌只用于本次操作"),
                 _ => ("\uE8D2", "多模型本地识别、远程转写与通话整理")
             };
             var row = new Grid { ColumnSpacing = 16 };

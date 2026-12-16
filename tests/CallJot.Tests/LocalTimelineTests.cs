@@ -185,6 +185,18 @@ public class LocalTimelineTests
         Assert.IsFalse(result.ContainsKey(named.Id));
     }
 
+    [TestMethod]
+    public async Task EnglishTranslationPreservesOriginalSpeakerTimingAndSilentIntervals()
+    {
+        string path = Stereo(16000, i => i < 16000 ? 10000 : 0, _ => 0);
+        var engine = new LocalTranscriber(backends: new Factory((_, _) => new[] { Segment("Meeting", 0, 150) }));
+        var original = new TranscriptLine(0, 1000, "会议", SpeechChannel.Remote, TimingPrecision.Segment) { DisplayName = "小林" };
+        var silent = original with { Id = Guid.NewGuid(), StartMs = 1000, EndMs = 2000 };
+        var translated = await engine.TranslateIntervalsAsync(path, [original, silent], default);
+        Assert.AreEqual(original with { Text = "会议\nMeeting" }, translated[0]);
+        Assert.AreEqual(silent with { Text = "会议\n（未识别译文）" }, translated[1]);
+    }
+
     private sealed class Captions : IProgress<string>
     {
         internal List<string> Values { get; } = [];

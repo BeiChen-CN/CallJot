@@ -11,6 +11,7 @@ internal sealed class MeetingAdapter(CallSource source) : ICallAdapter
             title is "腾讯会议" or "腾讯会议 - 会议中",
         CallSource.Feishu => cls == "Chrome_WidgetWin_1" && title is "飞书会议" or "飞书视频会议" or "飞书语音通话" or "飞书视频通话",
         CallSource.DingTalk => DingTalkWindow.Candidate(cls, title),
+        CallSource.Discord or CallSource.Teams => new ConferenceWindow(source).Candidate(cls, title),
         _ => false
     };
 
@@ -18,6 +19,7 @@ internal sealed class MeetingAdapter(CallSource source) : ICallAdapter
     {
         var cls = window.Current.ClassName;
         if (source == CallSource.DingTalk) return DingTalkWindow.Inspect(window, cls, pid, visible);
+        if (source is CallSource.Discord or CallSource.Teams) return new ConferenceWindow(source).Inspect(window, cls, pid, visible);
         var title = window.Current.Name;
         if (!Candidate(source, cls, title)) return null;
         if (!visible) return new(true, false, false, cls);

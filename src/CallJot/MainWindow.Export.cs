@@ -77,6 +77,7 @@ public sealed partial class MainWindow
     private async Task<bool> ExportDraftAsync(RecordingFile file, TranscriptVersion selected, string extension)
     {
         if (extension == "siyuan") return await SyncSiyuanAsync(file, selected);
+        if (extension is "notion" or "feishu") return await AppendCloudNote(extension == "notion" ? ExtensionId.Notion : ExtensionId.FeishuNotes, file, selected);
         bool structured = extension is ".json" or ".csv";
         bool vault = extension == "vault";
         string format = vault ? ".md" : extension;

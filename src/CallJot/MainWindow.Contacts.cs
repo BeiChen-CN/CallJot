@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     private async Task ManageContacts(RecordingFile? file)
     {
         if (Database is not { } db) return;
-        string[] sources = ["微信", "QQ", "腾讯会议", "飞书", "钉钉", "本地"];
+        string[] sources = ["微信", "QQ", "腾讯会议", "飞书", "钉钉", "Discord", "Teams", "本地"];
         while (!exiting)
         {
             var search = new TextBox { PlaceholderText = "搜索昵称、账号、备注、标签" };

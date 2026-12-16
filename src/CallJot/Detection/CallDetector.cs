@@ -118,7 +118,7 @@ internal sealed class CallDetector
     {
         CallSource.Weixin => new WeixinAdapter(rules),
         CallSource.QQ => new QqAdapter(),
-        CallSource.TencentMeeting or CallSource.Feishu or CallSource.DingTalk => new MeetingAdapter(source),
+        CallSource.TencentMeeting or CallSource.Feishu or CallSource.DingTalk or CallSource.Discord or CallSource.Teams => new MeetingAdapter(source),
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
@@ -127,7 +127,7 @@ internal sealed class CallDetector
     {
         var enabled = new SourceSettings { Weixin = id.Source == CallSource.Weixin, QQ = id.Source == CallSource.QQ,
             TencentMeeting = id.Source == CallSource.TencentMeeting, Feishu = id.Source == CallSource.Feishu,
-            DingTalk = id.Source == CallSource.DingTalk };
+            DingTalk = id.Source == CallSource.DingTalk, Discord = id.Source == CallSource.Discord, Teams = id.Source == CallSource.Teams };
         var root = new ProcessRoot(id.RootProcessId, id.RootStartedUtc, id.Source);
         var windows = WindowsByRoot(enabled, out var owners, out _);
         if (windows.TryGetValue(root, out var handles) && handles.Contains(expected.Window))
@@ -213,7 +213,7 @@ internal sealed class CallDetector
         out Dictionary<int, ProcessRoot> processRoots, out HashSet<int>? inaccessible)
     {
         inaccessible = null;
-        if (!options.Weixin && !options.QQ && !options.TencentMeeting && !options.Feishu && !options.DingTalk)
+        if (!options.AnyEnabled)
         {
             processRoots = [];
             return [];

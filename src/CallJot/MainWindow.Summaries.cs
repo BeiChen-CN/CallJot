@@ -9,6 +9,39 @@ namespace CallJot;
 public sealed partial class MainWindow
 {
     private CancellationTokenSource? grouping;
+    private async void TranslateDraft(object sender, RoutedEventArgs args)
+    {
+        if (grouping != null || captureBusy || shielded || version is not { } draft || transcriptFile is not { } file) return;
+        if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
+        if (ai is not ITranscriptTranslator translator) { ShowError("请安装新版 AI 插件"); return; }
+        using var cancel = grouping = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+        try
+        {
+            var lines = await translator.TranslateAsync(file, draft, cancel.Token);
+            if (lines == null || cancel.IsCancellationRequested || version != draft || activePage != TranscriptPage) return;
+            if (lines.Length != draft.Lines.Length || lines.Where((line, i) => line.Id != draft.Lines[i].Id ||
+                !line.Text.StartsWith(draft.Lines[i].Text + "\n", StringComparison.Ordinal)).Any()) throw new InvalidDataException("译文与原句不匹配");
+            var select = new ComboBox { Header = "原句与时间", ItemsSource = draft.Lines.Select(line =>
+                $"{RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs))} · {line.Text}").ToArray(), SelectedIndex = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch };
+            var source = LibraryText(draft.Lines[0].Text);
+            var translation = new TextBox { Header = "译文（可修改）", MinHeight = 110, MaxHeight = 205, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+            int index = 0;
+            void Load() { source.Text = draft.Lines[index].Text; translation.Text = lines[index].Text[(source.Text.Length + 1)..]; }
+            void Save() => lines[index] = draft.Lines[index] with { Text = draft.Lines[index].Text + "\n" + translation.Text.Trim() };
+            Load();
+            select.SelectionChanged += (_, _) => { if (select.SelectedIndex >= 0) { Save(); index = select.SelectedIndex; Load(); } };
+            var preview = new ContentDialog { Title = "核对双语稿", Content = new ScrollViewer { MaxHeight = 410, Content = new StackPanel
+                { Width = 410, Spacing = 10, Children = { LibraryText("译文可能不准确，请逐句核对时间、金额和否定词。"), select, source, translation } } },
+                PrimaryButtonText = "保存新版本", CloseButtonText = "取消" };
+            if (await ShowDialogAsync(preview) != ContentDialogResult.Primary || version != draft || exiting || shielded) return;
+            Save();
+            await SaveRevisionAsync(TranscriptRevision.Revise(draft, lines, file.Contact, "双语稿"), null);
+        }
+        catch (Exception e) when (LibraryError(e) || e is HttpRequestException or OperationCanceledException or TimeoutException)
+        { if (!shielded && !exiting) ShowError("翻译未完成，原文已保留 · " + e.Message); }
+        finally { grouping = null; }
+    }
     private async void GroupSpeakers(object sender, RoutedEventArgs args)
     {
         if (grouping != null || version is not { } draft || transcriptFile is not { Playable: true } file || captureBusy) return;

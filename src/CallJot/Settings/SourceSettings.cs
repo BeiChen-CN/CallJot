@@ -21,11 +21,14 @@ internal sealed record SourceSettings
     public bool TencentMeeting { get; init; }
     public bool Feishu { get; init; }
     public bool DingTalk { get; init; }
+    public bool Discord { get; init; }
+    public bool Teams { get; init; }
+    internal bool AnyEnabled => Weixin || QQ || TencentMeeting || Feishu || DingTalk || Discord || Teams;
     public IgnoreRule[] Rules { get; init; } = [];
 
     public bool Equals(SourceSettings? other) => ReferenceEquals(this, other) ||
         other != null && Weixin == other.Weixin && QQ == other.QQ && TencentMeeting == other.TencentMeeting &&
-        Feishu == other.Feishu && DingTalk == other.DingTalk && Rules.AsSpan().SequenceEqual(other.Rules);
+        Feishu == other.Feishu && DingTalk == other.DingTalk && Discord == other.Discord && Teams == other.Teams && Rules.AsSpan().SequenceEqual(other.Rules);
 
     public override int GetHashCode()
     {
@@ -35,6 +38,8 @@ internal sealed record SourceSettings
         hash.Add(TencentMeeting);
         hash.Add(Feishu);
         hash.Add(DingTalk);
+        hash.Add(Discord);
+        hash.Add(Teams);
         foreach (var rule in Rules) hash.Add(rule);
         return hash.ToHashCode();
     }
@@ -56,6 +61,8 @@ internal sealed record SourceSettings
         CallSource.TencentMeeting => TencentMeeting,
         CallSource.Feishu => Feishu,
         CallSource.DingTalk => DingTalk,
+        CallSource.Discord => Discord,
+        CallSource.Teams => Teams,
         _ => false
     };
 

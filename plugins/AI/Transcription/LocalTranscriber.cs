@@ -9,9 +9,28 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
 {
     internal async Task<string> RecognizeIntervalAsync(string path, TranscriptLine line, CancellationToken token)
     {
+        await using var session = new InferenceSession(models, backends, null, null);
+        using var reader = Open(path);
+        return await ReadIntervalAsync(reader, session, line, token);
+    }
+
+    internal async Task<TranscriptLine[]> TranslateIntervalsAsync(string path, TranscriptLine[] lines, CancellationToken token)
+    {
+        await using var session = new InferenceSession(models, backends, null, null, true);
+        using var reader = Open(path);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            string text = await ReadIntervalAsync(reader, session, lines[i], token);
+            lines[i] = lines[i] with { Text = lines[i].Text + "\n" + (text.Length == 0 ? "（未识别译文）" : text) };
+        }
+        return lines;
+    }
+
+    private static async Task<string> ReadIntervalAsync(NAudio.Wave.WaveStream reader, InferenceSession session, TranscriptLine line, CancellationToken token)
+    {
         if (line.Precision != TimingPrecision.Segment || line.StartMs < 0 || line.EndMs <= line.StartMs || line.EndMs - line.StartMs > 90000)
             throw new InvalidDataException("需要不超过 90 秒且有准确时间范围的分句。");
-        using var reader = Open(path);
         reader.CurrentTime = TimeSpan.FromMilliseconds(line.StartMs);
         var input = SpeechSamples(reader, line.Channel);
         var samples = new float[(line.EndMs - line.StartMs) * 16];
@@ -24,7 +43,6 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
             read += count;
         }
         if (!samples.AsSpan().ContainsAnyExcept(0f)) return "";
-        await using var session = new InferenceSession(models, backends, null, null);
         async Task<string> Recognize()
         {
             var processor = await session.GetProcessorAsync(token);

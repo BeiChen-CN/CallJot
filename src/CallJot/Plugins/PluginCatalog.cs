@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace CallJot.Plugins;
 
-internal enum ExtensionId { AudioPlayer, VideoPlayer, AI, StatusAdapter, TextCleanup }
+internal enum ExtensionId { AudioPlayer, VideoPlayer, AI, StatusAdapter, TextCleanup, Notion, FeishuNotes }
 
 internal sealed class PluginCatalog
 {
@@ -59,6 +59,7 @@ internal sealed class PluginCatalog
     {
         ExtensionId.AudioPlayer => PluginApi.AudioPlayback, ExtensionId.VideoPlayer => PluginApi.VideoPlayback,
         ExtensionId.AI => PluginApi.Transcription, ExtensionId.StatusAdapter => PluginApi.SignalAdapter,
+        ExtensionId.Notion => PluginApi.Notion, ExtensionId.FeishuNotes => PluginApi.Feishu,
         ExtensionId.TextCleanup => PluginApi.TextProcessor, _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
 
@@ -75,7 +76,8 @@ internal sealed class PluginCatalog
     internal static string Name(ExtensionId id) => id switch
     {
         ExtensionId.AudioPlayer => "音频播放器", ExtensionId.VideoPlayer => "视频播放器", ExtensionId.AI => "AI 转写",
-        ExtensionId.StatusAdapter => "状态适配器", ExtensionId.TextCleanup => "逐字稿空格整理", _ => throw new ArgumentOutOfRangeException(nameof(id))
+        ExtensionId.StatusAdapter => "状态适配器", ExtensionId.TextCleanup => "逐字稿空格整理",
+        ExtensionId.Notion => "Notion 笔记", ExtensionId.FeishuNotes => "飞书笔记", _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
     private string ExpectedDigest(ExtensionId id)
     {
@@ -243,14 +245,14 @@ internal sealed class PluginCatalog
         var context = new PluginContext(folder);
         string path = Path.Combine(folder, $"CallJot.{id}.dll");
         Assembly assembly;
-        if (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup)
+        if (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup or ExtensionId.Notion or ExtensionId.FeishuNotes)
         {
             using var module = File.OpenRead(path);
             assembly = context.LoadFromStream(module);
         }
         else assembly = context.LoadFromAssemblyPath(path);
         var type = assembly.GetType($"CallJot.Plugins.{id}Plugin", true)!;
-        var plugin = (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup
+        var plugin = (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup or ExtensionId.Notion or ExtensionId.FeishuNotes
             ? Activator.CreateInstance(type) : Activator.CreateInstance(type, services ?? PluginServices.Instance)) as T
             ?? throw new InvalidDataException("插件接口不兼容");
         instances.Add(id, plugin);

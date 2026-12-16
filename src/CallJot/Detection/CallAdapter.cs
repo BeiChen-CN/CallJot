@@ -2,7 +2,7 @@ using System.Windows.Automation;
 
 namespace CallJot.Detection;
 
-internal enum CallSource { Weixin, QQ, TencentMeeting, Feishu, DingTalk }
+internal enum CallSource { Weixin, QQ, TencentMeeting, Feishu, DingTalk, Discord, Teams }
 
 internal static class SourceLabel
 {
@@ -10,6 +10,7 @@ internal static class SourceLabel
     {
         CallSource.Weixin => "微信", CallSource.QQ => "QQ", CallSource.TencentMeeting => "腾讯会议", CallSource.Feishu => "飞书",
         CallSource.DingTalk => "钉钉",
+        CallSource.Discord => "Discord", CallSource.Teams => "Teams",
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
     internal static bool ValidAccount(this CallSource source, string? key) => source switch
@@ -24,6 +25,7 @@ internal static class SourceLabel
     {
         CallSource.Weixin => "Weixin.exe", CallSource.QQ => "QQ.exe", CallSource.TencentMeeting => "wemeetapp.exe", CallSource.Feishu => "Feishu.exe",
         CallSource.DingTalk => "DingTalk.exe",
+        CallSource.Discord => "Discord.exe", CallSource.Teams => "ms-teams.exe",
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 }

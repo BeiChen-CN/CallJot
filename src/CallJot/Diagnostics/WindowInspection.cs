@@ -35,6 +35,12 @@ internal static class WindowInspection
                         if (CallDetector.GetWindowThreadProcessId(hwnd, out int owner) == 0 || window.Cached.ProcessId != owner) continue;
                         var cls = window.Cached.ClassName;
                         result.Append($"HWND=0x{hwnd:X} ");
+                        if (root.Source is CallSource.Discord or CallSource.Teams)
+                        {
+                            var signals = new ConferenceWindow(root.Source).Inspect(window, cls, owner, !window.Cached.IsOffscreen);
+                            result.AppendLine(signals == null ? "未匹配独立通话窗口" : $"{root.Source.Label()} · Ready={signals.Ready} Video={signals.Video}");
+                            continue;
+                        }
                         if (root.Source == CallSource.DingTalk)
                         {
                             // Do not dump a participant list or dynamic identifiers, even for local inspection.

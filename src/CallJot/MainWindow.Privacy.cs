@@ -36,6 +36,7 @@ public sealed partial class MainWindow
         if (shielded || exiting) return;
         SetMode(DesktopMode.Standard);
         siyuanSync?.Cancel();
+        cloudWrite?.Cancel();
         shielded = true;
         reviewQuery?.Cancel();
         reviewFlow?.Cancel();

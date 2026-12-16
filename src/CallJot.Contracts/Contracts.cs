@@ -14,9 +14,11 @@ public static class PluginApi
     public const string Transcription = "ai.transcription";
     public const string SignalAdapter = "call.signal";
     public const string TextProcessor = "transcript.process";
+    public const string Notion = "notes.notion";
+    public const string Feishu = "notes.feishu";
 
     public static bool Supports(int min, int max, string capability) => min > 0 && min <= Version && Version <= max &&
-        capability is AudioPlayback or VideoPlayback or Transcription or SignalAdapter or TextProcessor;
+        capability is AudioPlayback or VideoPlayback or Transcription or SignalAdapter or TextProcessor or Notion or Feishu;
 }
 
 public interface IPlaybackHistory

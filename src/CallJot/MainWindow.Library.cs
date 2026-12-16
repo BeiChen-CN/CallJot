@@ -111,7 +111,7 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async Task EditBookmarkNotes(LibraryDatabase db, RecordingFile file)
+    private async Task EditBookmarkNotes(LibraryDatabase db, RecordingFile file, long? initialMs = null)
     {
         var marks = db.LoadHistory(file.MediaId).Bookmarks;
         if (marks.Length == 0) { ShowError("请先在播放器或录制时添加书签。"); return; }
@@ -123,15 +123,27 @@ public sealed partial class MainWindow
         var body = new StackPanel { Spacing = 10, MinWidth = 320 };
         body.Children.Add(select);
         body.Children.Add(note);
-        int index = 0;
+        int index = Math.Max(0, Array.FindIndex(marks, m => m.Ticks / TimeSpan.TicksPerMillisecond == initialMs));
+        select.SelectedIndex = index;
+        note.Text = notes.GetValueOrDefault(marks[index]) ?? "";
         var image = new Image { MaxWidth = 340, MaxHeight = 185 };
+        var recognize = new Button { Content = "本机识字" };
+        var words = new TextBox { Header = "截图文字 · 保存后可检索", TextWrapping = TextWrapping.Wrap, MaxHeight = 120, AcceptsReturn = true };
+        using var cancel = new CancellationTokenSource();
+        var recognized = new Dictionary<TimeSpan, (byte[] Image, string Text)>();
+        void RememberText()
+        {
+            if (recognized.TryGetValue(marks[index], out var previous)) recognized[marks[index]] = (previous.Image, words.Text);
+        }
         var toggle = new Button();
         var playback = new Button { Content = "从书签回放", IsEnabled = file.Playable && !captureBusy };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         controls.Children.Add(playback);
         controls.Children.Add(toggle);
+        controls.Children.Add(recognize);
         body.Children.Add(image);
         body.Children.Add(controls);
+        body.Children.Add(words);
         var hidden = new Dictionary<TimeSpan, bool>();
         void RefreshPicture()
         {
@@ -142,6 +154,10 @@ public sealed partial class MainWindow
             toggle.Content = hide ? "恢复截帧" : "删除截帧";
             image.Source = null;
             image.Visibility = Visibility.Collapsed;
+            recognize.Visibility = hide || picture.Image == null ? Visibility.Collapsed : Visibility.Visible;
+            words.Text = recognized.TryGetValue(time, out var pending) ? pending.Text : db.OcrText(file.MediaId, time) ?? "";
+            words.IsReadOnly = !recognized.ContainsKey(time);
+            words.Visibility = words.Text.Length > 0 && !hide ? Visibility.Visible : Visibility.Collapsed;
             if (hide || picture.Image == null) return;
             var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
             using var stream = new MemoryStream(picture.Image).AsRandomAccessStream();
@@ -149,6 +165,22 @@ public sealed partial class MainWindow
             image.Source = bitmap;
             image.Visibility = Visibility.Visible;
         }
+        recognize.Click += async (_, _) =>
+        {
+            recognize.IsEnabled = select.IsEnabled = toggle.IsEnabled = false;
+            try
+            {
+                if (db.BookmarkImage(file.MediaId, marks[index]).Image is not { } png) return;
+                var text = await BookmarkOcr.RecognizeAsync(png, cancel.Token);
+                if (exiting || shielded || cancel.IsCancellationRequested) return;
+                if (text.Length == 0) { recognize.Content = "未识别 · 重试"; return; }
+                recognized[marks[index]] = (png, text);
+                RefreshPicture();
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            catch (Exception e) when (LibraryError(e)) { words.Text = e.Message; words.IsReadOnly = true; words.Visibility = Visibility.Visible; }
+            finally { recognize.IsEnabled = select.IsEnabled = toggle.IsEnabled = true; }
+        };
         RefreshPicture();
         toggle.Click += (_, _) =>
         {
@@ -157,7 +189,7 @@ public sealed partial class MainWindow
         };
         playback.Click += (_, _) => OpenMedia(file, marks[index]);
         var edits = new Dictionary<TimeSpan, string>();
-        void Capture() => edits[marks[index]] = note.Text.Trim();
+        void Capture() { edits[marks[index]] = note.Text.Trim(); RememberText(); }
         select.SelectionChanged += (_, _) =>
         {
             if (select.SelectedIndex < 0) return;
@@ -166,12 +198,15 @@ public sealed partial class MainWindow
             note.Text = edits.GetValueOrDefault(marks[index]) ?? notes.GetValueOrDefault(marks[index]) ?? "";
             RefreshPicture();
         };
-        if (await ShowDialogAsync(new ContentDialog { Title = "书签备注", Content = body, PrimaryButtonText = "保存", CloseButtonText = "取消" })
-            != ContentDialogResult.Primary || exiting) return;
+        var choice = await ShowDialogAsync(new ContentDialog { Title = "书签备注", Content = new ScrollViewer { Content = body, MaxHeight = 450 }, PrimaryButtonText = "保存", CloseButtonText = "取消" });
+        cancel.Cancel();
+        if (choice != ContentDialogResult.Primary || exiting || shielded) return;
         Capture();
         await WriteLibrary(() => Task.Run(() =>
         {
             foreach (var (time, hide) in hidden) db.HideBookmarkImage(file.MediaId, time, hide);
+            foreach (var (time, value) in recognized)
+                if (!hidden.GetValueOrDefault(time) && !string.IsNullOrWhiteSpace(value.Text)) db.SaveOcr(file.MediaId, time, value.Image, value.Text);
             foreach (var (time, value) in edits)
                 if (value != (notes.GetValueOrDefault(time) ?? "")) db.SaveBookmarkNote(file.MediaId, time, value);
         }));

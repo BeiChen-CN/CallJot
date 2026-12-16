@@ -60,7 +60,14 @@ public sealed partial class MainWindow
 
     private async void OpenSearchHit(object sender, ItemClickEventArgs args)
     {
-        if (args.ClickedItem is SearchRow row) await OpenTranscriptAsync(row.File, row.Hit.VersionId, row.Hit.StartMs, Search.Text.Trim());
+        if (args.ClickedItem is not SearchRow row) return;
+        if (row.Hit.Field == "截图" && row.Hit.StartMs is long ms && Database is { } db)
+        {
+            try { await EditBookmarkNotes(db, row.File, ms); }
+            catch (Exception e) when (LibraryError(e)) { ShowError(e.Message); }
+            return;
+        }
+        await OpenTranscriptAsync(row.File, row.Hit.VersionId, row.Hit.StartMs, Search.Text.Trim());
     }
 
     private async Task OpenTranscriptAsync(RecordingFile file, Guid? versionId = null, long? start = null, string query = "")

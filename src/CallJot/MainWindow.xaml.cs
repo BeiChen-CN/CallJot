@@ -993,6 +993,7 @@ public sealed partial class MainWindow : Window
         exiting = true;
         reviewQuery?.Cancel();
         siyuanSync?.Cancel();
+        cloudWrite?.Cancel();
         StopCaptions();
         reviewFlow?.Cancel();
         grouping?.Cancel();

@@ -22,7 +22,7 @@ for (const row of manifest.split(/\r?\n/)) {
     const entry = plugins.find(plugin => plugin.Name === Name);
     Assets.push({...entry, Name, Size: (await stat(path)).size, Sha256: hex, Architecture: 'x64'});
 }
-if (Assets.length !== 9 || Assets.filter(asset => asset.PluginVersion).length !== 5) throw Error('Incomplete release');
+if (Assets.length !== 11 || Assets.filter(asset => asset.PluginVersion).length !== 7) throw Error('Incomplete release');
 const notes = await readFile(new URL('release-notes.md', import.meta.url), 'utf8');
 const WeixinRules = JSON.parse(await readFile(new URL('../src/CallJot/Detection/weixin.rules.json', import.meta.url), 'utf8'));
 const payload = Buffer.from(JSON.stringify({Version: tag.slice(1).replace(/-preview$/, ''), Preview, Notes: notes.trim(), Assets, WeixinClient: '4.2.1.52', WeixinRules}));

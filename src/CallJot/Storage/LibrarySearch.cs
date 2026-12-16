@@ -93,6 +93,8 @@ internal sealed partial class LibraryDatabase
                 b.ticks/{TimeSpan.TicksPerMinute}%60,b.ticks/{TimeSpan.TicksPerSecond}%60,
                 b.ticks/{TimeSpan.TicksPerMillisecond}%1000),b.ticks/{TimeSpan.TicksPerMillisecond},NULL
             FROM live l JOIN bookmarks b ON b.media_id=l.id
+        UNION ALL SELECT l.id,'截图',o.body,o.ticks/{TimeSpan.TicksPerMillisecond},NULL
+            FROM live l JOIN bookmark_ocr o ON o.media_id=l.id
         UNION ALL SELECT l.id,'备注',b.note,b.ticks/{TimeSpan.TicksPerMillisecond},NULL
             FROM live l JOIN bookmarks b ON b.media_id=l.id
             WHERE b.note<>'';

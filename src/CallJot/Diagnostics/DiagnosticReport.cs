@@ -63,7 +63,7 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRule
         _ => null
     };
 
-    private string? QqHint => sample.Status.Root.Source is CallSource.Feishu or CallSource.TencentMeeting
+    private string? QqHint => sample.Status.Root.Source is CallSource.Feishu or CallSource.TencentMeeting or CallSource.Discord or CallSource.Teams
         ? Observation.DurationReady ? null : $"无法确认{App}通话，请只保留一个独立通话窗口，并显示计时、麦克风和离开按钮。"
         : Observation.QqEvidence switch
     {

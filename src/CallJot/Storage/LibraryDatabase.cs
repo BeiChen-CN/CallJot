@@ -46,7 +46,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
             start_ms INTEGER NOT NULL, end_ms INTEGER, PRIMARY KEY(media_id,ordinal));
         CREATE TABLE IF NOT EXISTS legacy_imports(history_name TEXT PRIMARY KEY, outcome TEXT NOT NULL);
-        """ + TranscriptSchema + SearchChanges + ReviewSchema + """
+        """ + TranscriptSchema + SearchChanges + ReviewSchema + OcrSchema + """
         CREATE TABLE IF NOT EXISTS queue_order(ordinal INTEGER PRIMARY KEY, job_id TEXT UNIQUE NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE);
         PRAGMA user_version=3;
         """;

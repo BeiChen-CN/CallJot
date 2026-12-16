@@ -32,7 +32,7 @@ public sealed partial class ConfirmationWindow : Window
         options = profile?.Options(settings.Recording) ?? settings.Recording;
         Microphone.Text = microphoneLabel;
         DirectoryPath.Text = profile?.Folder is { Length: > 0 } folder ? folder : settings.OutputDirectory;
-        bool noContact = call?.Id.Source == CallSource.DingTalk;
+        bool noContact = call?.Id.Source is CallSource.DingTalk or CallSource.Discord or CallSource.Teams;
         if (noContact) Contact.Visibility = ContactLabel.Visibility = Visibility.Collapsed;
         Processing.Text = (noContact ? "识别时不读取联系人姓名。" : options.Template.Contains("{联系人}", StringComparison.Ordinal)
             ? "联系人会写入文件名和本机资料库。" : "联系人会记入本机资料库。") +
@@ -83,7 +83,8 @@ public sealed partial class ConfirmationWindow : Window
             Root.Language = "en-US";
             Title = Caption.Text = preview ? "Recording preview" : "Record a call";
             string app = call?.Id.Source switch { CallSource.QQ => "QQ", CallSource.Feishu => "Feishu",
-                CallSource.TencentMeeting => "Tencent Meeting", CallSource.DingTalk => "DingTalk", _ => "WeChat" };
+                CallSource.TencentMeeting => "Tencent Meeting", CallSource.DingTalk => "DingTalk", CallSource.Teams => "Teams",
+                CallSource.Discord => "Discord", _ => "WeChat" };
             bool video = call?.Details?.IsVideo == true;
             CallState.Text = preview ? "Preview only" : !Accept.IsEnabled ? "Call unavailable" : video ? $"{app} video call connected" : $"{app} call connected";
             Question.Text = preview ? "Recording scope" : !Accept.IsEnabled ? "Restore the call window" : video ? "Choose what to record" : "Record this call?";
