@@ -30,6 +30,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal RecordingStatus Status = new(id, RecordingState.Idle, true, false, 0, null, null);
         internal SegmentedSession? Session;
         internal List<TimeSpan>? Marks;
+        internal Dictionary<TimeSpan, string>? Notes;
+        internal Dictionary<TimeSpan, byte[]>? Pictures;
         internal int Attempt;
         internal readonly Guid RecordingId = Guid.NewGuid();
         internal DateTimeOffset Created;
@@ -215,16 +217,24 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             (started == null || entry.Status.Started == started)) await Stop(entry, RecordingState.Suppressed);
     });
 
-    internal async Task<bool> MarkAsync(CallIdentity id, long started, TimeSpan elapsed)
+    internal async Task<bool> MarkAsync(CallIdentity id, long started, TimeSpan elapsed, string? note = null, byte[]? picture = null)
     {
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (exiting || !entries.TryGetValue(id, out var entry) || entry.Status.State != RecordingState.Recording ||
                 entry.Status.Started != started || elapsed < TimeSpan.Zero) return false;
+            if ((note != null || picture != null) && entry.Database == null) return false;
+            if (picture != null && (entry.Pictures?.Values.Sum(p => (long)p.Length) ?? 0) + picture.Length > 64L * 1024 * 1024) return false;
             var marks = entry.Marks ??= [];
-            if (marks.Count > 0 && elapsed - marks[^1] < PlaybackHistory.MinimumGap) return false;
-            marks.Add(elapsed);
+            int at = marks.BinarySearch(elapsed);
+            if (at >= 0) return false;
+            at = ~at;
+            if (at > 0 && elapsed - marks[at - 1] < PlaybackHistory.MinimumGap ||
+                at < marks.Count && marks[at] - elapsed < PlaybackHistory.MinimumGap) return false;
+            marks.Insert(at, elapsed);
+            if (note != null) (entry.Notes ??= [])[elapsed] = note;
+            if (picture != null) (entry.Pictures ??= [])[elapsed] = picture;
             try { entry.Session!.Mark(marks); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -309,6 +319,18 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         }
         Publish();
     });
+
+    internal async Task<Windows.Graphics.Imaging.SoftwareBitmap?> PreviewAsync(RecordingStatus expected, bool fullSize = false)
+    {
+        VideoSession? video = null;
+        await Serialize(() =>
+        {
+            if (entries.TryGetValue(expected.Id, out var entry) && entry.Status.Request == expected.Request &&
+                entry.Status is { Video: true, Active: true, Stale: false, State: RecordingState.Recording }) video = entry.Session?.ActiveVideo;
+            return Task.CompletedTask;
+        });
+        return video == null || video.IsMinimized ? null : await video.PreviewAsync(fullSize);
+    }
 
     internal Task SwitchMicrophoneAsync(RecordingStatus expected, string deviceId) => Serialize(async () =>
     {
@@ -419,7 +441,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         {
             try
             {
-                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label());
+                entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks,
+                    durations, entry.Status.Id.Source.Label(), entry.Notes, entry.Pictures);
                 if (error == null && entry.AutoTranscribe && settings.Ai.AutoTranscribe && durations is { Count: > 0 })
                     RecordingSaved?.Invoke(entry.RecordingId, finalized);
                 entry.Marks = null;
@@ -429,7 +452,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                 store.Fallback("资料库写入失败，已使用文件夹模式 · " + e.Message);
                 result = store.LibraryWarning;
             }
-            finally { entry.Database = null; }
+            finally { entry.Database = null; entry.Notes = null; entry.Pictures = null; }
         }
         if (entry.Marks is { Count: > 0 } marks)
         {

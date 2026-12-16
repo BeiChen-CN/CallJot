@@ -16,6 +16,10 @@
                         </LinearGradientBrush>
                     </Rectangle.Fill>
                 </Rectangle>
+                <Grid Grid.Column="2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Image x:Name="LivePreview" Width="224" Height="126" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.Name="正在录制的通话窗口" />
+                    <ToggleButton x:Name="PreviewToggle" Content="预览画面" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" />
+                </Grid>
                 <StackPanel x:Name="Readout" Grid.ColumnSpan="2" Margin="28,16" VerticalAlignment="Center" Spacing="5">
                     <Border x:Name="StatusBadge" HorizontalAlignment="Left" CornerRadius="14" Padding="11,4" BorderBrush="{StaticResource Line}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" Spacing="8">

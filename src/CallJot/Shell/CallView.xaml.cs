@@ -73,6 +73,51 @@ public sealed partial class CallView : UserControl
     internal static string TimeText(RecordingStatus? s) => s != null && (ShowPause(s.State) || s.State == RecordingState.Stopping)
         ? Storage.RecordingFile.FormatDuration(s.Elapsed) : "00:00:00";
 
+    private void EnablePreview(RecordingStatus status, MainWindow owner)
+    {
+        PreviewToggle.Visibility = Visibility.Visible;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        bool loading = false;
+        async void Refresh(object? sender, object args)
+        {
+            if (loading || !timer.IsEnabled) return;
+            loading = true;
+            try
+            {
+                using var frame = await owner.PreviewFrameAsync(status);
+                if (!timer.IsEnabled) return;
+                if (frame == null)
+                {
+                    (LivePreview.Source as Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource)?.Dispose();
+                    LivePreview.Source = null;
+                    PreviewToggle.Content = "暂无画面 · 关闭";
+                    return;
+                }
+                var image = new Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource();
+                await image.SetBitmapAsync(frame);
+                if (!timer.IsEnabled) { image.Dispose(); return; }
+                var previous = LivePreview.Source as Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource;
+                LivePreview.Source = image;
+                previous?.Dispose();
+                PreviewToggle.Content = "关闭预览";
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or System.Runtime.InteropServices.COMException)
+            { PreviewToggle.IsChecked = false; owner.ShowError("预览不可用 · " + e.Message); }
+            finally { loading = false; }
+        }
+        timer.Tick += Refresh;
+        PreviewToggle.Checked += (_, _) => { LivePreview.Visibility = Visibility.Visible; timer.Start(); Refresh(null, EventArgs.Empty); };
+        PreviewToggle.Unchecked += (_, _) =>
+        {
+            timer.Stop();
+            (LivePreview.Source as Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource)?.Dispose();
+            LivePreview.Source = null;
+            LivePreview.Visibility = Visibility.Collapsed;
+            PreviewToggle.Content = "预览画面";
+        };
+        Unloaded += (_, _) => PreviewToggle.IsChecked = false;
+    }
+
     internal void Bind(RecordingStatus? s, bool multiple, MainWindow owner, string idle)
     {
         Summary.Text = s == null ? idle : $"{s.Id.Source.Label()} · {Label(s)}";
@@ -96,6 +141,7 @@ public sealed partial class CallView : UserControl
         }
         Tick(s);
         if (!s.Active) return;
+        if (recording && s.Video && !s.Stale) EnablePreview(s, owner);
         if (ShowPause(s.State))
         {
             InputButton.Content = "切换麦克风";

@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private int recoveryScan;
 
     internal Task ToggleMuteAsync(RecordingStatus call) => coordinator.ToggleMuteAsync(call);
+    internal Task<Windows.Graphics.Imaging.SoftwareBitmap?> PreviewFrameAsync(RecordingStatus call) => coordinator.PreviewAsync(call);
 
     internal async void TogglePause(RecordingStatus call)
     {
@@ -27,6 +28,48 @@ public sealed partial class MainWindow
         pauseTarget = call.Id;
         lastPause = now;
         await Task.Run(() => coordinator.TogglePauseAsync(call));
+    }
+
+    private bool marking;
+    private async void AddIslandBookmark(bool capture)
+    {
+        if (marking || exiting || islandCall is not { State: RecordingState.Recording } call) return;
+        var time = call.Elapsed;
+        marking = true;
+        try
+        {
+            string? note = null;
+            byte[]? png = null;
+            if (capture)
+            {
+                using var frame = await coordinator.PreviewAsync(call, true);
+                if (frame == null) { island.Feedback("暂无画面"); return; }
+                using var output = new MemoryStream();
+                using var stream = output.AsRandomAccessStream();
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+                encoder.SetSoftwareBitmap(frame);
+                await encoder.FlushAsync();
+                png = output.ToArray();
+            }
+            else
+            {
+                OpenFromTray(TrayTarget.Home);
+                var input = new TextBox { Header = Storage.RecordingFile.FormatDuration(time), MaxLength = 2048, AcceptsReturn = true,
+                    MinWidth = 300, MinHeight = 90, TextWrapping = TextWrapping.Wrap };
+                var dialog = new ContentDialog { Title = "添加通话备注", Content = input, PrimaryButtonText = "添加书签", CloseButtonText = "取消" };
+                dialog.Opened += (_, _) => input.Focus(FocusState.Keyboard);
+                if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(input.Text)) return;
+                note = input.Text.Trim();
+            }
+            if (exiting) return;
+            bool added = await coordinator.MarkAsync(call.Id, call.Started, time, note, png);
+            if (exiting) return;
+            if (!added) ShowError("添加失败，请检查录制状态、资料库、书签间隔及截帧容量。");
+            island.Feedback(added ? capture ? "已截帧" : "已备注" : "未添加");
+        }
+        catch (Exception e) when (LibraryError(e) || e is InvalidOperationException)
+        { if (!exiting) ShowError("添加失败 · " + e.Message); }
+        finally { marking = false; }
     }
 
     private void HandleShortcut(ShortcutAction action)

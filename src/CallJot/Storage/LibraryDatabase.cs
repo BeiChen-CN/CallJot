@@ -28,6 +28,9 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS bookmarks(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL, note TEXT,
             PRIMARY KEY(media_id,ticks));
+        CREATE TABLE IF NOT EXISTS bookmark_images(
+            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL,
+            png BLOB NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(media_id,ticks));
         CREATE TABLE IF NOT EXISTS segments(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
             start_ms INTEGER NOT NULL, end_ms INTEGER, PRIMARY KEY(media_id,ordinal));
@@ -75,7 +78,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         return cmd;
     }
 
-    private static int Execute(SqliteConnection db, SqliteTransaction tx, string text, params object?[] values)
+    private static int Execute(SqliteConnection db, SqliteTransaction? tx, string text, params object?[] values)
     {
         using var command = Sql(db, tx, text, values);
         return command.ExecuteNonQuery();
@@ -157,7 +160,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
     internal void BeginCapture(string path) { lock (Gate) writing.Add(path); }
 
     internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created,
-        IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null, string source = "微信")
+        IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null, string source = "微信",
+        IReadOnlyDictionary<TimeSpan, string>? notes = null, IReadOnlyDictionary<TimeSpan, byte[]>? pictures = null)
     {
         lock (Gate)
         {
@@ -166,13 +170,24 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             if (!info.Exists || info.Length == 0) return;
             var file = RecordingStore.Read(info);
             var history = PlaybackHistory.Empty(file.Length ?? TimeSpan.Zero);
+            Dictionary<long, string>? normalized = null;
+            Dictionary<long, byte[]>? frames = null;
             if (marks != null && file.Length is { } length)
-                foreach (var mark in marks) history.Add(mark < length ? mark : length - TimeSpan.FromTicks(1));
+                foreach (var mark in marks)
+                {
+                    var position = mark < length ? mark : length - TimeSpan.FromTicks(1);
+                    if (!history.Add(position)) continue;
+                    if (notes?.TryGetValue(mark, out var text) == true) (normalized ??= [])[position.Ticks] = text;
+                    if (pictures?.TryGetValue(mark, out var image) == true) (frames ??= [])[position.Ticks] = image;
+                }
             using var db = Open();
             using var tx = db.BeginTransaction();
             Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
             Insert(db, tx, file with { RecordingId = recordingId, Source = source, Contact = contact,
-                SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() });
+                SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() }, normalized);
+            if (frames != null)
+                foreach (var (ticks, png) in frames)
+                    Execute(db, tx, "INSERT INTO bookmark_images(media_id,ticks,png) VALUES(@p0,@p1,@p2)", file.MediaId.ToString("N"), ticks, png);
             if (durations is { Count: > 1 })
             {
                 string id = file.MediaId.ToString("N");
@@ -267,6 +282,26 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             legacyChecked = true;
             MigrationReport = $"资料库 {result.Length} 项 · 本次导入 {imported} · 缺失 {result.Count(f => f.Missing)} · 书签 {result.Sum(f => f.Bookmarks.Length)}\n旧版媒体和播放记录保留原位，完整备份请使用“备份”。\n" + legacyReport;
             return result;
+        }
+    }
+
+    internal (byte[]? Image, bool Hidden) BookmarkImage(Guid id, TimeSpan time)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            using var query = Sql(db, null, "SELECT CASE WHEN hidden=0 THEN png END,hidden FROM bookmark_images WHERE media_id=@p0 AND ticks=@p1", id.ToString("N"), time.Ticks);
+            using var result = query.ExecuteReader();
+            return result.Read() ? (result.IsDBNull(0) ? null : (byte[])result[0], result.GetBoolean(1)) : default;
+        }
+    }
+
+    internal void HideBookmarkImage(Guid id, TimeSpan time, bool hide)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            Execute(db, null, "UPDATE bookmark_images SET hidden=@p2 WHERE media_id=@p0 AND ticks=@p1", id.ToString("N"), time.Ticks, hide);
         }
     }
 

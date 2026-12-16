@@ -64,6 +64,12 @@
                         <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE80F;" FontSize="16" /><TextBlock Text="主窗口" /></StackPanel>
                     </Button>
                 </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Button x:Name="RecentPlay" Click="OpenRecent" HorizontalAlignment="Stretch" AutomationProperties.Name="播放最近录制">
+                        <TextBlock x:Name="RecentLabel" Text="暂无录制" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                    <Button x:Name="SourceControl" Grid.Column="1" Content="通话来源" Click="ChangeInput" />
+                </Grid>
             </StackPanel>
         </ScrollViewer>
     </Border>

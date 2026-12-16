@@ -24,6 +24,24 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
     private Picture? current;
     private readonly Stack<VideoFrame> available = [];
     private bool disposed;
+    internal async Task<SoftwareBitmap?> PreviewAsync(bool fullSize = false)
+    {
+        Picture? picture;
+        lock (available)
+        {
+            if (closed || disposed || current == null || current.SourceSize.Width != size.Width || current.SourceSize.Height != size.Height) return null;
+            picture = current;
+            picture.Retain();
+        }
+        try
+        {
+            CheckOwner();
+            using var thumbnail = new VideoFrame(BitmapPixelFormat.Bgra8, fullSize ? width : 320, fullSize ? height : 180, BitmapAlphaMode.Premultiplied);
+            await picture.CopyToAsync(thumbnail);
+            return closed ? null : SoftwareBitmap.Copy(thumbnail.SoftwareBitmap);
+        }
+        finally { picture.Release(); }
+    }
 
     internal bool Closed => closed;
     internal VideoFrameMeter Meter { get; } = new();
@@ -67,9 +85,12 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
 
     internal void StopAcquisition()
     {
-        closed = true;
-        session?.Dispose();
-        session = null;
+        lock (available)
+        {
+            closed = true;
+            session?.Dispose();
+            session = null;
+        }
     }
 
     // The capture item is immutable. Never retarget a recording if the HWND is destroyed or reused.
@@ -113,16 +134,26 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
                     await source.CopyToAsync(target, null, bounds);
                 }
                 catch { target.Dispose(); throw; }
-                current?.Release();
-                current = new Picture(this, target, size);
+                lock (available)
+                {
+                    current?.Release();
+                    current = new Picture(this, target, size);
+                }
                 Meter.NewPicture();
                 return;
             }
         }
         // A resized frame can contain a cropped image or undefined pixels. Discard it before recreating the pool.
-        pool.Recreate(device, Format, 2, next);
         lock (available)
         {
+            if (closed) return;
+            CheckOwner();
+            session?.Dispose();
+            pool.Dispose();
+            pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 2, next);
+            session = pool.CreateCaptureSession(item);
+            session.IsCursorCaptureEnabled = false;
+            session.StartCapture();
             size = next;
             while (available.TryPop(out var old)) old.Dispose();
         }
@@ -139,6 +170,9 @@ internal sealed class WindowFrames(nint hwnd, int windowPid, int width, int heig
     private sealed class Picture(WindowFrames owner, VideoFrame frame, SizeInt32 sourceSize)
     {
         private int references = 1;
+        internal SizeInt32 SourceSize => sourceSize;
+        internal void Retain() => Interlocked.Increment(ref references);
+        internal async Task CopyToAsync(VideoFrame target) => await frame.CopyToAsync(target);
 
         internal MediaStreamSample Sample(TimeSpan time, TimeSpan duration)
         {

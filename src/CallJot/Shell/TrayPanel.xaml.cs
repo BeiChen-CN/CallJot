@@ -68,7 +68,7 @@ public sealed partial class TrayPanel : Window
         double scale = DesktopWindow.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
         int gap = (int)Math.Round(12 * scale);
         int width = Math.Min(work.Width - gap * 2, (int)Math.Round(372 * scale));
-        int height = Math.Min(work.Height - gap * 2, (int)Math.Round((sessions.Length > 1 ? 424 : 408) * scale));
+        int height = Math.Min(work.Height - gap * 2, (int)Math.Round((sessions.Length > 1 ? 474 : 458) * scale));
         AppWindow.MoveAndResize(new(work.Right - width - gap, work.Bottom - height - gap, width, height));
         Appearance.ShowArtwork(Art, Appearance.CurrentScene);
         AppWindow.Show();
@@ -101,12 +101,38 @@ public sealed partial class TrayPanel : Window
         if (selected == null && result == null) Info.Text = savedFiles;
     }
 
+    private Storage.RecordingFile? recent;
+    internal void Recent(Storage.RecordingFile[] files)
+    {
+        recent = Array.Find(files, f => f.Playable && !Settings.NetworkPolicy.IsNetworkPath(f.Path) && File.Exists(f.Path));
+        RecentLabel.Text = recent == null ? "暂无本机录制" : "播放 · " + recent.Name;
+        RecentPlay.IsEnabled = recent != null && !sessions.Any(s => s.Busy);
+    }
+
+    private void OpenRecent(object sender, RoutedEventArgs e)
+    {
+        if (recent == null || sessions.Any(s => s.Busy)) return;
+        Hide();
+        owner.PlayRecent(recent);
+    }
+
+    private void ChangeInput(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        owner.OpenFromTray(TrayTarget.Settings);
+        if (selected is { State: RecordingState.Recording }) owner.SwitchInput(selected);
+        else if (!sessions.Any(s => s.Busy)) owner.OpenSources();
+    }
+
     private void Select(RecordingStatus? session)
     {
         if (selected?.Id != session?.Id || session?.State != RecordingState.Recording)
             Voice.Value = Mic.Value = 0;
         bool changed = selected?.State != session?.State || selected?.Id != session?.Id;
         selected = session;
+        RecentPlay.IsEnabled = recent != null && !sessions.Any(s => s.Busy);
+        SourceControl.Content = session?.State == RecordingState.Recording ? "切换麦克风" : "通话来源";
+        SourceControl.IsEnabled = !sessions.Any(s => s.Busy) || session?.State == RecordingState.Recording;
         var state = session?.State;
         Status.Text = session == null ? idle : $"{session.Id.Source.Label()} · {CallView.Label(session)}";
         Dot.Fill = DesktopWindow.Brush(state is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");

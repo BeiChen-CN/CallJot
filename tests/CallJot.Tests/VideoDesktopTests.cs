@@ -41,6 +41,33 @@ public class VideoDesktopTests
         public ValueTask DisposeAsync() { cancel.Dispose(); return ValueTask.CompletedTask; }
     }
 
+    private static async Task VerifyResizeAsync(VideoSession video, Form form)
+    {
+        using var first = await video.PreviewAsync();
+        Assert.IsNotNull(first);
+        Assert.AreEqual(320, first.PixelWidth);
+        Assert.AreEqual(180, first.PixelHeight);
+        form.BackColor = Color.Navy;
+        form.ClientSize = new(450, 330);
+        await Task.Delay(720);
+        using var second = await video.PreviewAsync();
+        Assert.IsNotNull(second);
+        var pixels = new Windows.Storage.Streams.Buffer(320 * 180 * 4);
+        second.CopyToBuffer(pixels);
+        using var bytes = Windows.Storage.Streams.DataReader.FromBuffer(pixels);
+        var data = new byte[pixels.Length];
+        bytes.ReadBytes(data);
+        int center = (90 * 320 + 160) * 4;
+        Assert.IsGreaterThan((byte)80, data[center]);
+        Assert.IsLessThan((byte)40, data[center + 1]);
+        using var still = await video.PreviewAsync(true);
+        Assert.IsNotNull(still);
+        Assert.AreEqual(640, still.PixelWidth);
+        Assert.AreEqual(360, still.PixelHeight);
+        await video.StopAsync();
+        Assert.IsNull(await video.PreviewAsync());
+    }
+
     internal static async Task CaptureAsync(string path, int fps)
     {
         var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -55,10 +82,7 @@ public class VideoDesktopTests
                     await using var video = new VideoSession(form.Handle, Environment.ProcessId, 640, 360, fps, new Tone());
                     await video.StartAsync(Environment.ProcessId, null, path, default);
                     await Task.Delay(550);
-                    form.BackColor = Color.Navy;
-                    form.ClientSize = new(450, 330);
-                    await Task.Delay(720);
-                    await video.StopAsync();
+                    await VerifyResizeAsync(video, form);
                     result.SetResult();
                 }
                 catch (Exception ex) { result.TrySetException(ex); }

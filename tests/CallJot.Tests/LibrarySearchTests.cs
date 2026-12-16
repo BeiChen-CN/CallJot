@@ -25,6 +25,25 @@ public sealed class LibrarySearchTests
     [TestCleanup] public void Cleanup() => root.Delete(true);
 
     [TestMethod]
+    public void CaptureBookmarksKeepNotesAndRecoverDeletedFrames()
+    {
+        var db = Open();
+        var path = Path.Combine(root.FullName, "sample.wav");
+        using (var pcm = new Audio.PcmOutput(File.Create(path))) pcm.Write(new float[96000], 96000);
+        byte[] png = [137, 80, 78, 71];
+        var mark = TimeSpan.FromMilliseconds(500);
+        db.EndCapture(path, Guid.NewGuid(), null, true, DateTimeOffset.Now, new[] { mark },
+            notes: new Dictionary<TimeSpan, string> { [mark] = "确认日期" }, pictures: new Dictionary<TimeSpan, byte[]> { [mark] = png });
+        var id = db.Query().Single().MediaId;
+        Assert.AreEqual(500L, db.Search("确认日期").Single().StartMs);
+        CollectionAssert.AreEqual(png, db.BookmarkImage(id, mark).Image!);
+        db.HideBookmarkImage(id, mark, true);
+        Assert.IsNull(db.BookmarkImage(id, mark).Image);
+        db.HideBookmarkImage(id, mark, false);
+        CollectionAssert.AreEqual(png, db.BookmarkImage(id, mark).Image!);
+    }
+
+    [TestMethod]
     public void LiteralTermsIncludeShortChineseSupplementaryCharactersAndFtsSyntax()
     {
         var library = Open();

@@ -124,6 +124,8 @@ public sealed partial class MainWindow : Window
         island.ShowPanel += () => ShowPanel(true);
         island.StopRequested += () => { if (islandCall != null) ControlCall(islandCall); };
         island.MarkRequested += () => { if (islandCall != null) MarkCall(islandCall); };
+        island.NoteRequested += () => AddIslandBookmark(false);
+        island.SnapshotRequested += () => AddIslandBookmark(true);
         island.PauseRequested += () => { if (islandCall != null) TogglePause(islandCall); };
         clock.Tick += (_, _) => UpdateTime();
     }
@@ -260,6 +262,7 @@ public sealed partial class MainWindow : Window
         islandCall = count == 1 && visible?.State is RecordingState.Recording or RecordingState.Paused ? visible : null;
         var warning = CaptureAlert.None;
         foreach (var s in current.Sessions) if (s.Alert > warning) warning = s.Alert;
+        island.SnapshotEnabled = islandCall is { Video: true, Stale: false, State: RecordingState.Recording } && Database != null;
         island.Update(visible == null ? null : count > 1 ? $"{count} 路通话" : CallView.Label(visible), elapsed, islandCall != null,
             islandCall?.State == RecordingState.Paused, islandCall?.CanResume == true, warning.Short());
     }
@@ -510,6 +513,7 @@ public sealed partial class MainWindow : Window
         recordings = files;
         RecentCount.Text = failed ? "—" : $"共 {files.Length:N0} 条";
         panel?.UpdateFiles(files.Length, files.FirstOrDefault()?.Duration, failed);
+        panel?.Recent(files);
         Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
         ai?.SetFiles(files);
         if (automaticTranscripts.Count != 0 && !failed)
@@ -776,6 +780,18 @@ public sealed partial class MainWindow : Window
     {
         if (((Button)sender).DataContext is RecordingFile file) Launch(new("explorer.exe", $"/select,\"{file.Path}\""));
     }
+    internal void PlayRecent(RecordingFile file)
+    {
+        if (exiting || captureBusy) return;
+        OpenFromTray(TrayTarget.Library);
+        OpenMedia(file);
+    }
+
+    internal void OpenSources()
+    {
+        if (!exiting && !captureBusy) EditSources(SourceButton, new RoutedEventArgs());
+    }
+
     private async void EditSources(object sender, RoutedEventArgs args)
     {
         var dialog = new SourcesDialog(current.Settings.Sources);
@@ -819,6 +835,7 @@ public sealed partial class MainWindow : Window
         {
             panel = new TrayPanel(this);
             panel.UpdateFiles(recordings.Length, recordings.FirstOrDefault()?.Duration, directoryFailed);
+            panel.Recent(recordings);
             panel.Refresh(current, idle);
         }
         panel.Toggle(fromIsland);

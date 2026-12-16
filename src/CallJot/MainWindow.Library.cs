@@ -66,6 +66,38 @@ public sealed partial class MainWindow
         body.Children.Add(select);
         body.Children.Add(note);
         int index = 0;
+        var image = new Image { MaxWidth = 340, MaxHeight = 185 };
+        var toggle = new Button();
+        var playback = new Button { Content = "从书签回放", IsEnabled = file.Playable && !captureBusy };
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        controls.Children.Add(playback);
+        controls.Children.Add(toggle);
+        body.Children.Add(image);
+        body.Children.Add(controls);
+        var hidden = new Dictionary<TimeSpan, bool>();
+        void RefreshPicture()
+        {
+            var time = marks[index];
+            var picture = db.BookmarkImage(file.MediaId, time);
+            bool hide = hidden.GetValueOrDefault(time, picture.Hidden);
+            toggle.Visibility = picture.Image != null || picture.Hidden ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Content = hide ? "恢复截帧" : "删除截帧";
+            image.Source = null;
+            image.Visibility = Visibility.Collapsed;
+            if (hide || picture.Image == null) return;
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            using var stream = new MemoryStream(picture.Image).AsRandomAccessStream();
+            bitmap.SetSource(stream);
+            image.Source = bitmap;
+            image.Visibility = Visibility.Visible;
+        }
+        RefreshPicture();
+        toggle.Click += (_, _) =>
+        {
+            hidden[marks[index]] = !hidden.GetValueOrDefault(marks[index], db.BookmarkImage(file.MediaId, marks[index]).Hidden);
+            RefreshPicture();
+        };
+        playback.Click += (_, _) => OpenMedia(file, marks[index]);
         var edits = new Dictionary<TimeSpan, string>();
         void Capture() => edits[marks[index]] = note.Text.Trim();
         select.SelectionChanged += (_, _) =>
@@ -74,12 +106,14 @@ public sealed partial class MainWindow
             Capture();
             index = select.SelectedIndex;
             note.Text = edits.GetValueOrDefault(marks[index]) ?? notes.GetValueOrDefault(marks[index]) ?? "";
+            RefreshPicture();
         };
         if (await ShowDialogAsync(new ContentDialog { Title = "书签备注", Content = body, PrimaryButtonText = "保存", CloseButtonText = "取消" })
             != ContentDialogResult.Primary || exiting) return;
         Capture();
         await WriteLibrary(() => Task.Run(() =>
         {
+            foreach (var (time, hide) in hidden) db.HideBookmarkImage(file.MediaId, time, hide);
             foreach (var (time, value) in edits)
                 if (value != (notes.GetValueOrDefault(time) ?? "")) db.SaveBookmarkNote(file.MediaId, time, value);
         }));

@@ -11,6 +11,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private readonly IRecordingSession? testAudio;
     private IRecordingSession? audio;
     internal CallAudioSession? Capture => audio as CallAudioSession;
+    internal Task<Windows.Graphics.Imaging.SoftwareBitmap?> PreviewAsync(bool fullSize = false) => frames.PreviewAsync(fullSize);
     internal Settings.VideoQuality Preset { get; set; } = Settings.VideoQuality.Balanced;
     internal Action<CallAudioSession>? ConfigureAudio { get; set; }
     private LiveMovie? movie;
