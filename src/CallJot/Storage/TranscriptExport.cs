@@ -30,6 +30,7 @@ internal static class TranscriptExport
         string text = extension.ToLowerInvariant() switch
         {
             ".md" or ".docx" or ".pdf" => Markdown(file, selected, notes, options, mask, images, loadImage),
+            ".json" or ".csv" => StructuredExport.Format(file, selected, extension),
             ".vtt" => Subtitles(file, selected, true),
             ".srt" => Subtitles(file, selected, false),
             _ => throw new ArgumentException("不支持的导出格式。", nameof(extension))

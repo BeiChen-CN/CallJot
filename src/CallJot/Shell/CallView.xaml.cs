@@ -32,17 +32,40 @@ public sealed partial class CallView : UserControl
         StatusBadge.Background = compact ? null : new SolidColorBrush(Appearance.Rgb(Appearance.Dark ? 0x0C1018 : 0xFFFFFF, 160));
         StatusBadge.Padding = compact ? new(0) : new(11, 4, 11, 4);
         StatusBadge.BorderThickness = compact ? new(0) : new(1);
-        Banner.MinHeight = compact ? 96 : 178;
+        ApplySize();
         Grid.SetColumnSpan(Readout, compact ? 3 : 2);
-        Readout.Margin = compact ? new(22, 12, 22, 10) : new(28, 16, 12, 16);
-        Meters.Padding = compact ? new(22, 12, 22, 14) : new(28, 18, 28, 18);
-        Timer.FontSize = compact ? 36 : 48;
         Timer.FontFamily = new FontFamily(style switch
         {
             VisualStyle.Vinyl or VisualStyle.Minimal or VisualStyle.Tape => "Consolas",
             VisualStyle.Dawn or VisualStyle.Sakura => "Georgia",
             _ => "Segoe UI"
         });
+    }
+    internal void SetLayout(WorkspaceSettings layout, bool small)
+    {
+        SceneArt.Visibility = layout.ShowDecorations && !small && !Appearance.HighContrast ? Visibility.Visible : Visibility.Collapsed;
+        ArtFade.Visibility = SceneArt.Visibility == Visibility.Visible && Appearance.Current.Style != VisualStyle.Minimal ? Visibility.Visible : Visibility.Collapsed;
+        VoicePanel.Visibility = MicPanel.Visibility = layout.ShowLevels && !small ? Visibility.Visible : Visibility.Collapsed;
+        if (small)
+        {
+            Banner.MinHeight = 110;
+            Readout.Margin = new(14, 10, 10, 10);
+            Timer.FontSize = 30;
+            Meters.Padding = new(10);
+        }
+        else ApplySize();
+        Grid.SetColumn(CallActions, VoicePanel.Visibility == Visibility.Visible ? 2 : 0);
+        Grid.SetColumnSpan(CallActions, VoicePanel.Visibility == Visibility.Visible ? 1 : 3);
+        CallActions.HorizontalAlignment = HorizontalAlignment.Right;
+        Meters.Visibility = VoicePanel.Visibility == Visibility.Visible || ActionButton.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void ApplySize()
+    {
+        bool compact = Appearance.Current.Style == VisualStyle.Minimal;
+        Banner.MinHeight = compact ? 96 : 178;
+        Readout.Margin = compact ? new(22, 12, 22, 10) : new(28, 16, 12, 16);
+        Meters.Padding = compact ? new(22, 12, 22, 14) : new(28, 18, 28, 18);
+        Timer.FontSize = compact ? 36 : 48;
     }
     internal static string Label(RecordingStatus s) => s.State switch
     {

@@ -25,7 +25,7 @@ internal static class DesktopWindow
         }
     }
 
-    internal static void SetMinimumSize(Window window, int width, int height)
+    internal static void SetMinimumSize(Window window, int width, int height, Func<(int Width, int Height)>? dynamicSize = null)
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         window.AppWindow.Changed += (app, e) =>
@@ -34,8 +34,9 @@ internal static class DesktopWindow
                 app.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
             var work = DisplayArea.GetFromWindowId(app.Id, DisplayAreaFallback.Primary).WorkArea;
             double scale = GetDpiForWindow(hwnd) / 96d;
-            int w = Math.Min(work.Width, (int)Math.Round(width * scale));
-            int h = Math.Min(work.Height, (int)Math.Round(height * scale));
+            var min = dynamicSize?.Invoke() ?? (width, height);
+            int w = Math.Min(work.Width, (int)Math.Round(min.Item1 * scale));
+            int h = Math.Min(work.Height, (int)Math.Round(min.Item2 * scale));
             if (app.Size.Width < w || app.Size.Height < h)
                 app.Resize(new(Math.Max(w, app.Size.Width), Math.Max(h, app.Size.Height)));
         };

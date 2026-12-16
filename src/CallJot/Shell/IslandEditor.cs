@@ -16,6 +16,8 @@ internal sealed class IslandEditor : StackPanel
     private readonly Slider horizontal = new() { Minimum = 0, Maximum = 100, StepFrequency = 1 };
     private readonly Slider vertical = new() { Minimum = 0, Maximum = 100, StepFrequency = 1 };
     private readonly TextBlock scaleText = new(), xText = new(), yText = new();
+    private readonly CheckBox snap = new() { Content = "拖动时吸附到屏幕边缘" };
+    private readonly CheckBox hide = new() { Content = "贴边后自动收起，悬停展开" };
     private bool loading;
     internal IslandSettings Value { get; private set; }
     internal event Action<IslandSettings>? PreviewChanged;
@@ -68,6 +70,13 @@ internal sealed class IslandEditor : StackPanel
             anchors.Children.Add(button);
         }
         Children.Add(anchors);
+        snap.Click += (_, _) => LoadValue(Value with { SnapToEdge = snap.IsChecked == true,
+            HideAtEdge = snap.IsChecked == true && Value.HideAtEdge });
+        hide.Click += (_, _) => LoadValue(Value with { HideAtEdge = hide.IsChecked == true });
+        Children.Add(snap);
+        Children.Add(hide);
+        Children.Add(new TextBlock { Text = "收起时保留录制红点。有警告、显示字幕或编辑位置时保持展开。",
+            TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Hint"] });
         var footer = new Grid();
         footer.Children.Add(new TextBlock { Text = "可直接拖动灵动岛", Style = (Style)Application.Current.Resources["Hint"] });
         var reset = new Button { Content = "恢复默认", HorizontalAlignment = HorizontalAlignment.Right };
@@ -107,6 +116,9 @@ internal sealed class IslandEditor : StackPanel
             if (animate || !IsLoaded) Motion.SelectChip(button, chosen, animate);
         }
         if (screens.Length > 1) display.SelectedIndex = Array.FindIndex(screens, s => s.DeviceName == next.Monitor) + 1;
+        snap.IsChecked = next.SnapToEdge;
+        hide.IsEnabled = next.SnapToEdge;
+        hide.IsChecked = next.SnapToEdge && next.HideAtEdge;
         scale.Value = next.Scale;
         horizontal.Value = Math.Round(next.Horizontal / 100d);
         vertical.Value = Math.Round(next.Vertical / 100d);

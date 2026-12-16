@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
         shortcuts = new(HandleShortcut);
         InitializeTranscript();
         Root.PreviewKeyDown += PaletteKeyDown;
+        Root.PreviewKeyDown += WorkspaceKey;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitle);
         DesktopWindow.Center(this, 1080, 780);
@@ -76,7 +77,7 @@ public sealed partial class MainWindow : Window
         Motion.TraceBorder(AllRecordings, Outline);
         Motion.Press(AllRecordings);
         Look.Owner = this;
-        Studio.SizeChanged += (_, e) => SessionList.MaxHeight = Math.Clamp(e.NewSize.Height - 145, 150, 324);
+        Studio.SizeChanged += (_, _) => ApplyStudio();
         Root.AddHandler(UIElement.PreviewKeyDownEvent, (Microsoft.UI.Xaml.Input.KeyEventHandler)((sender, e) => activePlayer?.HandleKey(sender, e)), false);
         activePage = Studio;
         Appearance.Changed += RefreshAppearance;
@@ -91,7 +92,10 @@ public sealed partial class MainWindow : Window
         Root.AddHandler(UIElement.PointerMovedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)MoveReflection, true);
         RefreshAppearance();
         Recent.SizeChanged += (_, _) => RefreshEmptyArtwork();
-        DesktopWindow.SetMinimumSize(this, 800, 640);
+        DesktopWindow.SetMinimumSize(this, 800, 640, () => desktopMode switch
+        {
+            DesktopMode.Mini => (458, 410), DesktopMode.Compact => (690, 535), _ => (800, 640)
+        });
         AppWindow.Closing += (_, e) =>
         {
             if (exiting) return;
@@ -226,6 +230,7 @@ public sealed partial class MainWindow : Window
         views.Clear();
         if (sessions.Length == 0) AddCall(null, idle);
         foreach (var s in sessions) AddCall(s, idle);
+        ApplyStudio();
         if (busy) clock.Start(); else clock.Stop();
         UpdateTime();
         if (reload) ReloadList();
@@ -396,6 +401,7 @@ public sealed partial class MainWindow : Window
         ((RadioMenuFlyoutItem)StyleMenu.Items[(int)settings.Style]).IsChecked = true;
         Backdrop.Refresh();
         foreach (CallView call in Calls.Children) call.ApplyStyle();
+        ApplyStudio();
         RefreshEmptyArtwork();
         bool tiles = settings.LibraryTiles;
         SetSearchLayout(SearchResults.Visibility == Visibility.Visible, tiles);
@@ -474,8 +480,9 @@ public sealed partial class MainWindow : Window
     private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (PageTitle == null || args.SelectedItem is not NavigationViewItem item) return;
+        if (item != HomeItem && desktopMode is DesktopMode.Compact or DesktopMode.Mini) SetMode(DesktopMode.Standard);
         PageTitle.Text = item.Content.ToString();
-        Reminder.Visibility = item == HomeItem ? Visibility.Visible : Visibility.Collapsed;
+        Reminder.Visibility = item == HomeItem && desktopMode is DesktopMode.Standard or DesktopMode.Borderless ? Visibility.Visible : Visibility.Collapsed;
         FrameworkElement next = item == HomeItem ? Studio : item == LibraryItem ? Library :
             item == AiItem ? AiPage : item == AppearanceItem ? LookPage : item == PluginsItem ? PluginsPage :
             item == AboutItem ? AboutPage : Preferences;
@@ -978,6 +985,7 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        siyuanSync?.Cancel();
         StopCaptions();
         reviewFlow?.Cancel();
         grouping?.Cancel();

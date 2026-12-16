@@ -38,6 +38,8 @@ internal sealed class RecordingIsland : IDisposable
 {
     private readonly IslandWindow window;
     private readonly Forms.Timer timer = new() { Interval = 15 };
+    private readonly Forms.Timer edgeDelay = new() { Interval = 1500 };
+    private bool tucked;
     private Surface? surface;
     private string? status;
     private string elapsed = "";
@@ -62,9 +64,11 @@ internal sealed class RecordingIsland : IDisposable
     private bool tracking;
     private IslandSettings options = new();
     private Forms.Screen? display;
+    private uint displayDpi;
     private bool designing, showingPreview, dragging;
     private Point? pressed;
-    private Point grab;
+    private PointF grab;
+    private Point dragCursor;
     private IslandAction ripple;
     private PointF ripplePoint;
     private long rippleStart;
@@ -76,13 +80,29 @@ internal sealed class RecordingIsland : IDisposable
     internal event Action? NoteRequested;
     internal event Action? SnapshotRequested;
     internal bool SnapshotEnabled { get; set; }
-    internal string? Caption { get; set; }
+    internal string? Caption
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Render();
+        }
+    }
     internal event Action? CaptionRequested;
 
     internal RecordingIsland()
     {
         window = new IslandWindow(this);
         timer.Tick += (_, _) => Render();
+        edgeDelay.Tick += (_, _) =>
+        {
+            edgeDelay.Stop();
+            // A stationary pointer can already be over a newly shown or moved island.
+            if (surface != null && !surface.Contains(Forms.Cursor.Position)) tucked = true;
+            Render();
+        };
         preview.Tick += (_, _) =>
         {
             if (!designing && !pressed.HasValue && --previewRemaining <= 0) { EndPreview(); return; }
@@ -98,19 +118,22 @@ internal sealed class RecordingIsland : IDisposable
         if (options == value) return;
         if (value.Monitor != options.Monitor) display = null;
         options = value;
+        ResetEdge();
         if (status != null) Render();
     }
 
     internal void BeginDesign()
     {
         designing = true;
-        Preview();
+        if (status != null && !hiding) Render();
+        else Preview();
     }
 
     internal void EndDesign()
     {
         designing = false;
-        EndPreview();
+        if (showingPreview) EndPreview();
+        else Render();
     }
 
     private void EndPreview()
@@ -146,7 +169,7 @@ internal sealed class RecordingIsland : IDisposable
         if (voice == remote && mic == local) return;
         voice = remote;
         mic = local;
-        if (!timer.Enabled) { lastFrame = Environment.TickCount64 - 16; Render(); }
+        if (!tucked && !timer.Enabled) { lastFrame = Environment.TickCount64 - 16; Render(); }
     }
 
     internal void Feedback(string message)
@@ -231,9 +254,20 @@ internal sealed class RecordingIsland : IDisposable
         fadeStarted = Stopwatch.GetTimestamp();
     }
 
+    private void ResetEdge()
+    {
+        edgeDelay.Stop();
+        tucked = false;
+    }
+
+    internal static bool CanAutoHide(IslandSettings settings, bool recording, bool warning,
+        bool editing, bool interacting, bool showingText) => settings.AtEdge && settings.HideAtEdge &&
+        recording && !warning && !editing && !interacting && !showingText;
+
     private void Hide()
     {
         timer.Stop();
+        ResetEdge();
         status = null;
         started = fadeStarted = null;
         expanded = hiding = false;
@@ -251,14 +285,18 @@ internal sealed class RecordingIsland : IDisposable
         preview.Dispose();
         feedback.Dispose();
         Hide();
+        edgeDelay.Dispose();
         timer.Dispose();
     }
 
     private void Down()
     {
         if (hiding || surface == null) return;
+        if (tucked) { ResetEdge(); Render(); return; }
+        edgeDelay.Stop();
         pressed = Forms.Cursor.Position;
-        grab = Point.Subtract(pressed.Value, (Size)surface.TopLeft);
+        grab = new((pressed.Value.X - surface.TopLeft.X) / (float)surface.Bubble.Width,
+            (pressed.Value.Y - surface.TopLeft.Y) / (float)surface.Bubble.Height);
         dragging = false;
         SetCapture(window.Handle);
     }
@@ -269,10 +307,7 @@ internal sealed class RecordingIsland : IDisposable
         var cursor = Forms.Cursor.Position;
         if (!dragging && Math.Abs(cursor.X - down.X) + Math.Abs(cursor.Y - down.Y) < 5) return;
         dragging = true;
-        var screen = Forms.Screen.FromPoint(cursor);
-        if (screen.DeviceName != display?.DeviceName) display = screen;
-        options = options.MoveTo(screen.WorkingArea, surface.Bubble, surface.Inset,
-            Point.Subtract(cursor, (Size)grab), screen.DeviceName);
+        dragCursor = cursor;
         Render();
     }
 
@@ -284,7 +319,11 @@ internal sealed class RecordingIsland : IDisposable
         dragging = false;
         ReleaseCapture();
         if (showingPreview) previewRemaining = 6;
-        if (moved) Moved?.Invoke(options);
+        if (moved)
+        {
+            Moved?.Invoke(options);
+            if (options.HideAtEdge) Render();
+        }
         else if (surface != null && surface.Contains(Point.Add(client, (Size)surface.Origin))) Click(client);
     }
 
@@ -406,11 +445,24 @@ internal sealed class RecordingIsland : IDisposable
         if (now - rippleStart >= 800 || !animate) ripple = IslandAction.None;
         timer.Enabled = started.HasValue || fadeStarted.HasValue || feedbackProgress < 1 || shownVoice != voice || shownMic != mic || ripple != IslandAction.None;
         tap *= .95 + .05 * visibility;
-        display ??= (options.Monitor == null ? null : Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == options.Monitor))
+        if (!CanAutoHide(options, recording: canControl && !paused, warning: warning != null,
+            editing: designing || showingPreview || pressed.HasValue || dragging,
+            interacting: tracking || expanded || started.HasValue || hiding || fadeStarted.HasValue,
+            showingText: notice != null || Caption != null)) ResetEdge();
+        else if (!tucked && !edgeDelay.Enabled) edgeDelay.Start();
+
+        var screen = dragging ? Forms.Screen.FromPoint(dragCursor) : display ??
+            (options.Monitor == null ? null : Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == options.Monitor))
             ?? Forms.Screen.PrimaryScreen!;
-        var work = display.WorkingArea;
-        uint dpi = GetDpiForWindow(window.Handle);
-        float factor = Math.Min(dpi / 96f * options.Scale / 100, Math.Min(work.Width / 396f, work.Height / 148f));
+        var work = screen.WorkingArea;
+        if (display?.DeviceName != screen.DeviceName)
+        {
+            // The layered HWND may still be on the previous monitor when the cursor crosses a seam.
+            display = screen;
+            if (GetDpiForMonitor(MonitorFromPoint(work.Location, 2), 0, out displayDpi, out _) != 0)
+                displayDpi = GetDpiForWindow(window.Handle);
+        }
+        float factor = Math.Min(displayDpi / 96f * options.Scale / 100, Math.Min(work.Width / 396f, work.Height / 148f));
         if (surface == null || surface.Scale != factor || surface.Style != options.Style)
         {
             surface?.Dispose();
@@ -419,6 +471,13 @@ internal sealed class RecordingIsland : IDisposable
         bool mini = options.Style == IslandStyle.Compact;
         var width = mini ? 132 + 216 * progress : 192 + 156 * progress;
         var height = mini ? 32 + 80 * progress : 40 + 72 * progress;
+        if (dragging)
+        {
+            var bubble = Size.Round(new SizeF((float)(width * tap) * factor, (float)(height * tap) * factor));
+            var point = new Point(dragCursor.X - (int)Math.Round(grab.X * bubble.Width),
+                dragCursor.Y - (int)Math.Round(grab.Y * bubble.Height));
+            options = options.MoveTo(work, bubble, surface.Inset, point, screen.DeviceName);
+        }
         surface.Draw(window.Handle, (float)(width * tap), (float)(height * tap), (float)tap, (float)opacity,
             (byte)Math.Round(255 * visibility), this, work);
     }
@@ -438,12 +497,14 @@ internal sealed class RecordingIsland : IDisposable
 
     private void Hover(Point client)
     {
-        if (!expanded || surface == null || started.HasValue || hiding) return;
+        if (surface == null || hiding || (!expanded && !(options.AtEdge && options.HideAtEdge))) return;
         if (!tracking)
         {
             var request = new MouseTracking { Size = (uint)Marshal.SizeOf<MouseTracking>(), Flags = 2, Window = window.Handle };
             tracking = TrackMouseEvent(ref request);
         }
+        if (tucked) { ResetEdge(); Render(); return; }
+        if (!expanded || started.HasValue) return;
         var hit = surface.ActionAt(client);
         if (hit == hovered) return;
         hovered = hit;
@@ -478,7 +539,11 @@ internal sealed class RecordingIsland : IDisposable
                     return;
                 case 0x02a3: // WM_MOUSELEAVE
                     owner.tracking = false;
-                    if (owner.hovered != IslandAction.None) { owner.hovered = IslandAction.None; owner.Render(); }
+                    if (owner.hovered != IslandAction.None || owner.options.HideAtEdge)
+                    {
+                        owner.hovered = IslandAction.None;
+                        owner.Render();
+                    }
                     return;
                 case 0x0201: // WM_LBUTTONDOWN
                 case 0x0203: // WM_LBUTTONDBLCLK
@@ -488,6 +553,7 @@ internal sealed class RecordingIsland : IDisposable
                     owner.Up(new Point(unchecked((int)m.LParam)));
                     return;
                 case 0x0215: // WM_CAPTURECHANGED
+                    if (owner.pressed.HasValue && owner.options.HideAtEdge) owner.timer.Start();
                     owner.pressed = null;
                     owner.dragging = false;
                     return;
@@ -625,6 +691,8 @@ internal sealed class RecordingIsland : IDisposable
 
         internal void Draw(nint hwnd, float width, float height, float tap, float open, byte visibility, RecordingIsland model, Rectangle work)
         {
+            var fullSize = Size.Round(new SizeF(width * scale, height * scale));
+            if (model.tucked) width = height = 26;
             if (width != Width || height != Height)
             {
                 pill.Reset();
@@ -659,12 +727,16 @@ internal sealed class RecordingIsland : IDisposable
                 g.CompositingMode = CompositingMode.SourceOver;
                 Center(g);
                 g.SetClip(pill);
-                g.ResetTransform();
-                DrawContent(g, false, 1 - open, tap, model);
-                DrawContent(g, true, open, tap, model);
+                if (model.tucked) Indicator(g, model, 0, 0);
+                else
+                {
+                    g.ResetTransform();
+                    DrawContent(g, false, 1 - open, tap, model);
+                    DrawContent(g, true, open, tap, model);
+                }
             }
-            Bubble = Size.Round(new SizeF(width * scale, height * scale));
-            TopLeft = model.options.Place(work, Bubble, Inset);
+            Bubble = model.tucked ? Size.Round(new SizeF(width * scale, height * scale)) : fullSize;
+            TopLeft = model.tucked ? model.options.TabPosition(work, fullSize, Bubble) : model.options.Place(work, Bubble, Inset);
             origin = new Point(TopLeft.X - (size.Width - Bubble.Width) / 2, TopLeft.Y - Inset);
             Point source = default;
             uint blend = 0x01000000 | (uint)visibility << 16;
@@ -714,7 +786,9 @@ internal sealed class RecordingIsland : IDisposable
             g.ScaleTransform(tap, tap);
             if (model.Caption is { } caption && model.warning == null && model.notice == null)
             {
-                float width = open ? 294 : Style == IslandStyle.Compact ? 108 : 168;
+                float width = open ? 270 : Style == IslandStyle.Compact ? 90 : 148;
+                Indicator(g, model, open ? -146 : Style == IslandStyle.Compact ? -50 : -80, 0);
+                g.TranslateTransform(8, 0);
                 int newline = caption.IndexOf('\n');
                 if (newline < 0) g.DrawString(caption, label, Ink, new RectangleF(-width / 2, open ? -41 : -15, width, open ? 40 : 30), align);
                 else
@@ -724,6 +798,7 @@ internal sealed class RecordingIsland : IDisposable
                     g.DrawString(caption[(newline + 1)..], label, secondary, new RectangleF(-width / 2, top + 17, width, 17), align);
                 }
                 if (!open) return;
+                g.TranslateTransform(-8, 0);
                 PaintButtons(g, model);
                 return;
             }
@@ -842,6 +917,8 @@ internal sealed class RecordingIsland : IDisposable
     [DllImport("user32.dll")] private static extern nint GetCapture();
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Point point, uint flags);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int command);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetWindowTextW(nint hwnd, string text);
     [StructLayout(LayoutKind.Sequential)]

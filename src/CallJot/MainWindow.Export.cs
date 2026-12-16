@@ -76,6 +76,8 @@ public sealed partial class MainWindow
 
     private async Task<bool> ExportDraftAsync(RecordingFile file, TranscriptVersion selected, string extension)
     {
+        if (extension == "siyuan") return await SyncSiyuanAsync(file, selected);
+        bool structured = extension is ".json" or ".csv";
         bool vault = extension == "vault";
         string format = vault ? ".md" : extension;
         bool subtitles = format is ".srt" or ".vtt";
@@ -100,8 +102,9 @@ public sealed partial class MainWindow
         var notes = Add("批注与备注");
         var bookmarks = Add("时间书签");
         var images = Add("附带书签截图（需单独核对画面）", vault && target.IncludeImages);
-        if (subtitles)
-            foreach (var box in new[] { meta, summary, transcript, notes, bookmarks, images }) box.Visibility = Visibility.Collapsed;
+        if (subtitles || structured)
+            foreach (var box in new[] { meta, summary, transcript, bookmarks, images }) box.Visibility = Visibility.Collapsed;
+        if (subtitles) notes.Visibility = Visibility.Collapsed;
         images.IsEnabled = bookmarks.IsChecked == true;
         bookmarks.Click += (_, _) => images.IsEnabled = bookmarks.IsChecked == true;
         var from = new NumberBox { Header = "开始（秒）", Minimum = 0, Value = 0, Width = 180 };
@@ -126,7 +129,8 @@ public sealed partial class MainWindow
             var selection = new ExportOptions
             {
                 Metadata = meta.IsChecked == true, IncludeSummary = summary.IsChecked == true, IncludeNotes = notes.IsChecked == true,
-                Transcript = transcript.IsChecked == true, SpeakerLabels = labels.IsChecked == true, IncludeBookmarks = bookmarks.IsChecked == true,
+                Transcript = transcript.IsChecked == true, SpeakerLabels = labels.IsChecked == true,
+                IncludeBookmarks = !subtitles && !structured && bookmarks.IsChecked == true,
                 IncludeImages = bookmarks.IsChecked == true && images.IsChecked == true, MaskNumbers = numbers.IsChecked == true,
                 CustomWords = custom.Text, FromMs = double.IsFinite(from.Value) ? (long)Math.Round(from.Value * 1000) : 0,
                 ToMs = double.IsFinite(until.Value) ? (long)Math.Round(until.Value * 1000) : null,
@@ -137,9 +141,11 @@ public sealed partial class MainWindow
             var editor = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 282, Text = draft.Text, IsSpellCheckEnabled = false };
             if (editor.Text.ReplaceLineEndings("\n") != draft.Text.ReplaceLineEndings("\n"))
                 throw new InvalidDataException("预览无法完整显示文本，请缩小区间。未写入文件。");
+            editor.IsReadOnly = structured;
             AutomationProperties.SetName(editor, "本次导出草稿");
             ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
-            var notice = LibraryText("只修改本次导出。请复核误报和遗漏。" + (draft.Images.Count > 0 ? $"共 {draft.Images.Count} 张截图，图片不脱敏，删除整行图片链接即可排除。" : ""));
+            var notice = LibraryText(structured ? "只读预览。可返回选项调整导出范围和遮蔽词。" :
+                "只修改本次导出。请复核误报和遗漏。" + (draft.Images.Count > 0 ? $"共 {draft.Images.Count} 张截图，图片不脱敏，删除整行图片链接即可排除。" : ""));
             var previewBody = new StackPanel { Width = 410, Spacing = 10, Children = { notice, editor } };
             if (draft.Images.Count > 0)
             {
@@ -163,7 +169,7 @@ public sealed partial class MainWindow
             var decision = await ShowDialogAsync(preview);
             if (decision == ContentDialogResult.Secondary) continue;
             if (decision != ContentDialogResult.Primary || exiting || shielded) return false;
-            var edited = draft.Edited(editor.Text.ReplaceLineEndings("\n"));
+            var edited = structured ? draft : draft.Edited(editor.Text.ReplaceLineEndings("\n"));
             string? saved = null;
             if (vault || format == ".md" && edited.Images.Count > 0)
             {

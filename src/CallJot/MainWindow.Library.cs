@@ -503,7 +503,7 @@ public sealed partial class MainWindow
             var settings = await Task.Run(() => db.Restore(path, folder, password));
             settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources,
                 Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello, Vault = current.Settings.Vault,
-                PreviewPlugins = current.Settings.PreviewPlugins, PreviewAi = current.Settings.PreviewAi };
+                PreviewPlugins = current.Settings.PreviewPlugins, PreviewAi = current.Settings.PreviewAi, Siyuan = current.Settings.Siyuan };
             if (exiting) return;
             var local = current.Settings.Ai;
             settings = settings with { Ai = settings.Ai.RestoreServices(local) };

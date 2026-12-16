@@ -12,6 +12,8 @@ namespace CallJot.Shell;
 internal sealed class Motion
 {
     private Storyboard? transition;
+    private static TimeSpan Duration(double milliseconds) => TimeSpan.FromMilliseconds(milliseconds * 100 / Appearance.Current.MotionSpeed);
+    private static float Amount(double distance) => (float)(distance * Appearance.Current.MotionIntensity / 100);
     private FrameworkElement? leaving;
     private FrameworkElement? arriving;
 
@@ -20,8 +22,8 @@ internal sealed class Motion
     {
         var animation = new DoubleAnimation
         {
-            From = from, To = to, Duration = TimeSpan.FromMilliseconds(milliseconds),
-            BeginTime = TimeSpan.FromMilliseconds(delay), EasingFunction = easing
+            From = from, To = to, Duration = Duration(milliseconds),
+            BeginTime = Duration(delay), EasingFunction = easing
         };
         Storyboard.SetTarget(animation, target);
         Storyboard.SetTargetProperty(animation, property);
@@ -35,8 +37,8 @@ internal sealed class Motion
         var story = new Storyboard();
         var ease = new CubicEase { EasingMode = entering ? EasingMode.EaseOut : EasingMode.EaseInOut };
         int duration = entering ? 320 : 280;
-        double from = entering ? .9 : zoom.ScaleX;
-        double to = entering ? 1 : .9;
+        double from = entering ? 1 - Amount(.1) : zoom.ScaleX;
+        double to = entering ? 1 : 1 - Amount(.1);
         Animate(story, body, "Opacity", entering ? 0 : body.Opacity, entering ? 1 : 0, duration, easing: ease);
         Animate(story, zoom, "ScaleX", from, to, duration, easing: ease);
         Animate(story, zoom, "ScaleY", from, to, duration, easing: ease);
@@ -65,7 +67,7 @@ internal sealed class Motion
         var story = new Storyboard { FillBehavior = FillBehavior.Stop };
         Animate(story, check, "Opacity", selected ? 0 : 1, check.Opacity, 150, easing: ease);
         Animate(story, move, "X", 18 - target, target, 150, easing: ease);
-        var width = new DoubleAnimation { From = 74 - target, To = button.Width, Duration = TimeSpan.FromMilliseconds(150),
+        var width = new DoubleAnimation { From = 74 - target, To = button.Width, Duration = Duration(150),
             EnableDependentAnimation = true, EasingFunction = ease };
         Storyboard.SetTarget(width, button);
         Storyboard.SetTargetProperty(width, "Width");
@@ -98,7 +100,7 @@ internal sealed class Motion
             {
                 var visual = ElementCompositionPreview.GetElementVisual(item);
                 visual.CenterPoint = center;
-                var duration = TimeSpan.FromMilliseconds(1850);
+                var duration = Duration(1850);
                 var scale = compositor.CreateVector3KeyFrameAnimation();
                 scale.Duration = duration;
                 scale.InsertKeyFrame(0, new(start, start, 1));
@@ -123,7 +125,7 @@ internal sealed class Motion
             Transform(text, .8f, 1, 0, 6, new(21, 10, 0));
         }
         else icon.Visibility = Visibility.Collapsed;
-        await Task.Delay(animate ? 1850 : 1500);
+        await Task.Delay(animate ? Duration(1850) : TimeSpan.FromMilliseconds(1500));
         if (ReferenceEquals(button.Content, feedback)) button.Content = original;
     }
 
@@ -153,8 +155,8 @@ internal sealed class Motion
                 int delay = (int)(180 * Math.Max(0, draw ? i - progress : progress - i - 1));
                 var animation = new DoubleAnimationUsingKeyFrames();
                 animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = initial });
-                if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay), Value = initial });
-                animation.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay + 180 * Math.Abs(initial - target)), Value = target });
+                if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = Duration(delay), Value = initial });
+                animation.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = Duration(delay + 180 * Math.Abs(initial - target)), Value = target });
                 Storyboard.SetTarget(animation, edges[i]);
                 Storyboard.SetTargetProperty(animation, horizontal ? "ScaleX" : "ScaleY");
                 story.Children.Add(animation);
@@ -174,7 +176,7 @@ internal sealed class Motion
         var visual = ElementCompositionPreview.GetElementVisual(icon);
         visual.CenterPoint = new((float)icon.ActualWidth / 2, (float)icon.ActualHeight / 2, 0);
         var rotation = visual.Compositor.CreateScalarKeyFrameAnimation();
-        rotation.Duration = TimeSpan.FromMilliseconds(480);
+        rotation.Duration = Duration(480);
         rotation.InsertKeyFrame(0, 0);
         rotation.InsertKeyFrame(1, 360, visual.Compositor.CreateCubicBezierEasingFunction(new(.18f, .7f), new(.25f, 1)));
         visual.StartAnimation("RotationAngleInDegrees", rotation);
@@ -192,14 +194,14 @@ internal sealed class Motion
         {
             var animation = new DoubleAnimationUsingKeyFrames();
             animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = from });
-            if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay), Value = from });
-            animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(700 + delay), Value = to, EasingFunction = ease });
+            if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = Duration(delay), Value = from });
+            animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = Duration(700 + delay), Value = to, EasingFunction = ease });
             Storyboard.SetTarget(animation, target);
             Storyboard.SetTargetProperty(animation, property);
             story.Children.Add(animation);
         }
         Property(card, "Opacity", 0, 1);
-        Property(move, "Y", 28, 0);
+        Property(move, "Y", (int)Amount(28), 0);
         story.Begin();
     }
 
@@ -210,16 +212,16 @@ internal sealed class Motion
         var compositor = visual.Compositor;
         var ease = compositor.CreateCubicBezierEasingFunction(new(.15f, .8f), new(.25f, 1));
         var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.Duration = TimeSpan.FromMilliseconds(215);
-        fade.DelayTime = TimeSpan.FromMilliseconds(delay);
+        fade.Duration = Duration(215);
+        fade.DelayTime = Duration(delay);
         fade.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
         fade.InsertKeyFrame(0, 0);
         fade.InsertKeyFrame(1, 1, ease);
         var slide = compositor.CreateVector3KeyFrameAnimation();
         slide.DelayBehavior = fade.DelayBehavior;
         slide.DelayTime = fade.DelayTime;
-        slide.Duration = TimeSpan.FromMilliseconds(280);
-        slide.InsertKeyFrame(0, new(0, (float)offset, 0));
+        slide.Duration = Duration(280);
+        slide.InsertKeyFrame(0, new(0, Amount(offset), 0));
         slide.InsertKeyFrame(1, Vector3.Zero, ease);
         ElementCompositionPreview.SetIsTranslationEnabled(element, true);
         visual.StartAnimation("Translation", slide);
@@ -233,7 +235,7 @@ internal sealed class Motion
         visual.Opacity = 0;
         if (!active || !Appearance.Animations) return;
         var pulse = visual.Compositor.CreateScalarKeyFrameAnimation();
-        pulse.Duration = TimeSpan.FromMilliseconds(1600);
+        pulse.Duration = Duration(1600);
         pulse.IterationBehavior = AnimationIterationBehavior.Forever;
         pulse.InsertKeyFrame(0, .06f);
         pulse.InsertKeyFrame(.45f, .42f);
@@ -251,15 +253,15 @@ internal sealed class Motion
         if (!Appearance.Animations) { Finish(); return; }
         from.IsHitTestVisible = false;
         var outgoing = new TranslateTransform();
-        var incoming = new TranslateTransform { Y = 8 };
+        var incoming = new TranslateTransform { Y = Amount(8) };
         from.RenderTransform = outgoing;
         to.RenderTransform = incoming;
         to.Opacity = 0;
         var story = transition = new Storyboard();
         Animate(story, from, "Opacity", 1, 0, 200);
-        Animate(story, outgoing, "Y", 0, 8, 200);
+        Animate(story, outgoing, "Y", 0, Amount(8), 200);
         Animate(story, to, "Opacity", 0, 1, 200, 100);
-        Animate(story, incoming, "Y", 8, 0, 200, 100);
+        Animate(story, incoming, "Y", Amount(8), 0, 200, 100);
         story.Completed += (_, _) => { if (transition == story) Finish(); };
         arriving = to;
         story.Begin();
@@ -307,7 +309,7 @@ internal sealed class Motion
             if (!Appearance.Animations) return;
             bool down = button.IsPressed;
             int duration = down ? 100 : 250;
-            double target = down ? .97 : 1;
+            double target = down ? 1 - Amount(.03) : 1;
             var story = new Storyboard { FillBehavior = FillBehavior.Stop };
             var start = scale.ScaleX;
             scale.ScaleX = scale.ScaleY = target;
@@ -318,7 +320,7 @@ internal sealed class Motion
             var compositor = shadow.Compositor;
             var ease = compositor.CreateCubicBezierEasingFunction(new(1f / 3, 1), new(2f / 3, 1));
             var blur = compositor.CreateScalarKeyFrameAnimation();
-            blur.Duration = TimeSpan.FromMilliseconds(duration);
+            blur.Duration = Duration(duration);
             blur.InsertKeyFrame(1, down ? 4 : 14, ease);
             shadow.StartAnimation("BlurRadius", blur);
             var offset = compositor.CreateVector3KeyFrameAnimation();
@@ -345,7 +347,7 @@ internal sealed class Motion
             story.Begin();
             var c = shadow.Compositor;
             var ease = c.CreateCubicBezierEasingFunction(new(1f / 3, 1), new(2f / 3, 1));
-            var duration = TimeSpan.FromMilliseconds(300);
+            var duration = Duration(300);
             void Scalar(string property, float value)
             {
                 var animation = c.CreateScalarKeyFrameAnimation();
@@ -383,13 +385,13 @@ internal sealed class Motion
                 Storyboard.SetTarget(animation, target);
                 Storyboard.SetTargetProperty(animation, property);
                 animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = start });
-                if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay), Value = start });
-                animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(delay + 600), Value = end,
+                if (delay > 0) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = Duration(delay), Value = start });
+                animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = Duration(delay + 600), Value = end,
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
                 story.Children.Add(animation);
             }
             Reveal(card, "Opacity", 0, 1);
-            Reveal(move, "Y", 30, 0);
+            Reveal(move, "Y", (int)Amount(30), 0);
         }
         story.Begin();
     }

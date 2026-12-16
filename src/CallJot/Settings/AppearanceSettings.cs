@@ -25,6 +25,9 @@ internal sealed record AppearanceSettings
     public ThemeMode Mode { get; init; } = ThemeMode.System;
     public VisualStyle Style { get; init; } = VisualStyle.Classic;
     public bool LibraryTiles { get; init; }
+    public bool MotionEnabled { get; init; } = true;
+    public int MotionSpeed { get; init; } = 100;
+    public int MotionIntensity { get; init; } = 100;
     public WindowMaterial Material { get; init; } = WindowMaterial.Mica;
     public SurfaceDensity Density { get; init; } = SurfaceDensity.Standard;
     public AccentTone Accent { get; init; } = AccentTone.Jade;
@@ -37,6 +40,7 @@ internal sealed record AppearanceSettings
 
     internal bool IsValid => Enum.IsDefined(Style) && Enum.IsDefined(Mode) && Enum.IsDefined(Material) && Enum.IsDefined(Density) && Enum.IsDefined(Accent) &&
         Enum.IsDefined(BackgroundFit) && BackgroundOpacity is >= 0 and <= 100 &&
+        MotionSpeed is >= 50 and <= 200 && MotionIntensity is >= 0 and <= 100 &&
         (BackgroundPath == null || IsLocalImagePath(BackgroundPath)) &&
         (CustomRgb is >= 0 and <= 0xFFFFFF || (CustomRgb == null && !UseCustom));
 

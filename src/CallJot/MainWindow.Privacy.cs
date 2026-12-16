@@ -34,6 +34,8 @@ public sealed partial class MainWindow
     private void Shield()
     {
         if (shielded || exiting) return;
+        SetMode(DesktopMode.Standard);
+        siyuanSync?.Cancel();
         shielded = true;
         reviewFlow?.Cancel();
         grouping?.Cancel();

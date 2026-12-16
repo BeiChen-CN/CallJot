@@ -23,6 +23,8 @@ internal sealed record AppSettings
     public RecordingOptions Recording { get; init; } = new();
     public ModelSettings Ai { get; init; } = new();
     public AppearanceSettings Appearance { get; init; } = new();
+    public WorkspaceSettings Workspace { get; init; } = new();
+    public SiyuanSettings Siyuan { get; init; } = new();
     public IslandSettings Island { get; init; } = new();
     internal static string DefaultPath => Path.Combine(UserPaths.Data, "settings.json");
 
@@ -47,6 +49,12 @@ internal sealed record AppSettings
             if (settings.WatchFolder == null || settings.WatchFolder.Length > 0 &&
                 (!Path.IsPathFullyQualified(settings.WatchFolder) || NetworkPolicy.IsNetworkPath(settings.WatchFolder)))
                 settings = settings with { WatchFolder = "" };
+            if (settings.Workspace == null) settings = settings with { Workspace = new() };
+            if (settings.Siyuan is not { Valid: true })
+            {
+                warning = "思源连接配置无效，已撤销授权。";
+                settings = settings with { Siyuan = new() };
+            }
             if (settings.Vault is not { Valid: true })
             {
                 warning = "笔记库目录或模板无效，已关闭自动归档。";

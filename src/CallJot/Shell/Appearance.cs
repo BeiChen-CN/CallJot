@@ -65,7 +65,7 @@ internal static class Appearance
     internal static bool Dark { get; private set; }
     internal static WindowMaterial EffectiveMaterial { get; private set; }
     internal static event Action? Changed;
-    internal static bool Animations => SystemSettings.AnimationsEnabled;
+    internal static bool Animations => Current.MotionEnabled && SystemSettings.AnimationsEnabled && !HighContrast;
     internal static bool HighContrast => System.Windows.Forms.SystemInformation.HighContrast;
     internal static bool SeeThrough => EffectiveMaterial is WindowMaterial.Transparent or WindowMaterial.SemiTransparent;
     internal static bool TransparencyUnavailable { get; private set; }

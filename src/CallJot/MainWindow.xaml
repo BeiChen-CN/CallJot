@@ -160,13 +160,17 @@
                         </Rectangle.Fill>
                     </Rectangle>
                 </Grid>
-                <Grid Padding="30,22,30,16" RowDefinitions="Auto,*,Auto" RowSpacing="16" MaxWidth="1150">
+                <Grid x:Name="ContentFrame" Padding="30,22,30,16" RowDefinitions="Auto,*,Auto" RowSpacing="16" MaxWidth="1150">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <Border Width="5" Height="24" CornerRadius="3" Background="{StaticResource Accent}" VerticalAlignment="Center" />
                             <TextBlock x:Name="PageTitle" Text="录音台" Style="{StaticResource PageHeading}" />
                             <Button x:Name="PaletteButton" Style="{StaticResource QuietButton}" AutomationProperties.Name="命令面板" Click="OpenPalette"><FontIcon Glyph="&#xE721;" FontSize="15" /></Button>
                             <Button x:Name="ShieldButton" Style="{StaticResource QuietButton}" ToolTipService.ToolTip="隐私模式" AutomationProperties.Name="隐私模式" Click="ShieldNow"><FontIcon Glyph="&#xE72E;" FontSize="15" /></Button>
+                            <Button x:Name="WindowModes" Style="{StaticResource QuietButton}" AutomationProperties.Name="窗口模式" ToolTipService.ToolTip="窗口模式" Click="ChooseMode">
+                                <FontIcon Glyph="&#xE7F4;" FontSize="15" />
+                            </Button>
+                            <Button x:Name="RestoreWindow" Visibility="Collapsed" Click="RestoreMode" Content="还原" AutomationProperties.HelpText="Esc" />
                         </StackPanel>
                         <StackPanel x:Name="Reminder" Grid.Column="1" Orientation="Horizontal" Spacing="12">
                             <Button Style="{StaticResource QuietButton}" CornerRadius="16" Background="{StaticResource Mint}" ToolTipService.ToolTip="切换界面风格" AutomationProperties.Name="切换界面风格">
@@ -188,7 +192,7 @@
                         <ScrollViewer x:Name="SessionList" MaxHeight="324" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
                             <StackPanel x:Name="Calls" Spacing="14" AutomationProperties.Name="通话状态" />
                         </ScrollViewer>
-                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+                        <Grid Grid.Row="1" x:Name="RecentHeader" ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <TextBlock Text="最近录制" Style="{StaticResource SectionHeading}" />
                                 <Border CornerRadius="11" VerticalAlignment="Center" Padding="9,2" Background="{StaticResource Mint}">
@@ -213,7 +217,7 @@
                                 </Grid>
                             </Grid>
                         </Grid>
-                        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+                        <Border x:Name="RecentPanel" Grid.Row="2" Style="{StaticResource Card}" Padding="0">
                             <Grid>
                                 <ListView x:Name="Recent" Style="{StaticResource Recordings}" AutomationProperties.Name="最近录制" />
                                 <StackPanel x:Name="NoRecent" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5">
@@ -252,6 +256,9 @@
                                         <MenuFlyoutItem Text="Word 文档" Tag=".docx" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="PDF 报告" Tag=".pdf" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="归档到笔记库" Tag="vault" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="逐字稿 JSON" Tag=".json" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="逐字稿 CSV" Tag=".csv" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="同步到本机思源" Tag="siyuan" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="SRT 字幕" Tag=".srt" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="WebVTT 字幕" Tag=".vtt" Click="ExportTimeline" />
                                     </MenuFlyout>
@@ -483,7 +490,14 @@
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="LookPage" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">
-                        <shell:AppearancePanel x:Name="Look" />
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="布局与动效" Click="EditWorkspace" />
+                                <Button x:Name="ImportTheme" Content="导入主题" Click="ThemeFile" />
+                                <Button Content="导出主题" Click="ThemeFile" />
+                            </StackPanel>
+                            <shell:AppearancePanel x:Name="Look" />
+                        </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="Preferences" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">
                         <StackPanel Spacing="8" Padding="0,0,10,8">

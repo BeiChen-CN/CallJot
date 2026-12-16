@@ -6,6 +6,21 @@ namespace CallJot.Tests;
 public class AppearanceSettingsTests
 {
     [TestMethod]
+    public void PortableThemeExcludesUserPathsAndRejectsUnknownOrUnsafeFields()
+    {
+        var style = new AppearanceSettings { BackgroundPath = @"C:\Personal\avatar.png", MotionSpeed = 130, MotionIntensity = 50, Style = VisualStyle.Orbit };
+        var layout = new WorkspaceSettings { ShowRecent = false, RecentFirst = true };
+        var text = WorkspaceTheme.Export(style, layout);
+        Assert.DoesNotContain("Personal", text);
+        var restored = WorkspaceTheme.Parse(text);
+        Assert.AreEqual(style with { BackgroundPath = null }, restored.Appearance);
+        Assert.AreEqual(layout, restored.Layout);
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceTheme.Parse(text.Replace("130", "500")));
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceTheme.Parse(text.Insert(1, "\"AutoTranscribe\": true,")));
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkspaceTheme.Parse(text.Insert(text.IndexOf("\"MotionSpeed\"", StringComparison.Ordinal), "\"BackgroundPath\": \"C:/private.png\",")));
+    }
+
+    [TestMethod]
     public void PreviousSettingsRetainDeviceAndReminderWhenAppearanceIsAbsentOrUnknown()
     {
         var path = Path.GetTempFileName();

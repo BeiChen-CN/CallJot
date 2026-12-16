@@ -3,7 +3,7 @@
     <Border Style="{StaticResource Card}" Padding="0">
         <Grid RowDefinitions="Auto,Auto,Auto">
             <Grid x:Name="Banner" CornerRadius="11,11,0,0" Background="{StaticResource StudioFill}" ColumnDefinitions="32*,20*,48*">
-                <Rectangle Grid.Column="1" Grid.ColumnSpan="2" IsHitTestVisible="False">
+                <Rectangle x:Name="SceneArt" Grid.Column="1" Grid.ColumnSpan="2" IsHitTestVisible="False">
                     <Rectangle.Fill>
                         <ImageBrush x:Name="Artwork" Stretch="UniformToFill" AlignmentX="Right" />
                     </Rectangle.Fill>
@@ -32,15 +32,15 @@
                 </StackPanel>
             </Grid>
             <Grid x:Name="Meters" Grid.Row="1" ColumnDefinitions="*,*,Auto" ColumnSpacing="28" Padding="26,16">
-                <StackPanel Spacing="10" VerticalAlignment="Center">
+                <StackPanel x:Name="VoicePanel" Spacing="10" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE767;" FontSize="15" Foreground="{StaticResource Accent}" /><TextBlock Text="通话声音" /></StackPanel>
                     <ProgressBar x:Name="Voice" AutomationProperties.Name="通话声音" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="10" VerticalAlignment="Center">
+                <StackPanel x:Name="MicPanel" Grid.Column="1" Spacing="10" VerticalAlignment="Center">
                     <Button x:Name="InputButton" Content="我的麦克风" Padding="0" Style="{StaticResource QuietButton}" IsEnabled="False" />
                     <ProgressBar x:Name="Mic" AutomationProperties.Name="我的麦克风" Maximum="1" Foreground="{StaticResource Accent}" Background="{StaticResource MeterTrack}" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="8" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel x:Name="CallActions" Grid.Column="2" Spacing="8" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="MuteButton" MinHeight="38" Visibility="Collapsed" ToolTipService.ToolTip="仅影响当前录制，不改变通话应用的麦克风" />
                     <Button x:Name="PauseButton" MinWidth="92" MinHeight="38" Visibility="Collapsed" />
                     <Button x:Name="ActionButton" MinWidth="104" MinHeight="38" Content="停止录制" Visibility="Collapsed" />

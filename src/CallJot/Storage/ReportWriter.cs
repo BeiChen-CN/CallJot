@@ -20,8 +20,9 @@ internal static class ReportWriter
                     case ".docx": WordReport.Write(stream, document); break;
                     case ".pdf": PdfReport.Write(stream, document); break;
                     case ".md" when document.Images.Count != 0: throw new InvalidOperationException("有附件的笔记请导出到独立目录。");
-                    case ".md": case ".srt": case ".vtt":
-                        using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true)) writer.Write(document.Text);
+                    case ".md": case ".srt": case ".vtt": case ".json": case ".csv":
+                        bool bom = Path.GetExtension(target).Equals(".csv", StringComparison.OrdinalIgnoreCase);
+                        using (var writer = new StreamWriter(stream, new UTF8Encoding(bom), leaveOpen: true)) writer.Write(document.Text);
                         break;
                     default: throw new InvalidDataException("未知导出类型。");
                 }

@@ -291,6 +291,7 @@ internal sealed partial class LibraryDatabase
         Contacts = [],
         Vault = new(),
         WatchFolder = "",
+        Siyuan = new(),
         // Channel-specific and file-system grants are never restored from another computer.
         PreviewPlugins = false,
         PreviewAi = new(),
