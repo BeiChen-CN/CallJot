@@ -46,17 +46,79 @@ internal sealed record WhisperModel(string Id, string Name, long Bytes, string S
     private static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
         81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-    internal async Task DownloadAsync(string destination, bool mirror, IProgress<long> progress, CancellationToken token)
+    internal async Task DownloadAsync(string destination, bool mirror, IProgress<long> progress, CancellationToken token,
+        HttpMessageHandler? transport = null)
     {
         using var access = Settings.NetworkPolicy.Begin(token);
         token = access.Token;
-        using var client = new HttpClient();
-        using var response = await client.GetAsync(Url(mirror), HttpCompletionOption.ResponseHeadersRead, token);
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is long length && length != Bytes)
-            throw new InvalidDataException("下载的模型大小不符，请更换来源后重试。");
-        await using var stream = await response.Content.ReadAsStreamAsync(token);
-        await InstallAsync(stream, destination, Sha256, progress, token, Bytes);
+        using var client = transport == null ? new HttpClient() : new HttpClient(transport, false);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        string partial = destination + ".partial", metadata = partial + ".etag";
+        string url = Url(mirror);
+        await using var lease = new FileStream(partial + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        long offset = 0;
+        System.Net.Http.Headers.EntityTagHeaderValue? tag = null;
+        if (File.Exists(partial) && File.Exists(metadata) && new FileInfo(metadata).Length < 4096 &&
+            File.ReadAllLines(metadata) is [var origin, var previous] && origin == url &&
+            System.Net.Http.Headers.EntityTagHeaderValue.TryParse(previous, out tag) && !tag.IsWeak && tag.Tag != "*")
+            offset = new FileInfo(partial).Length;
+        if (offset >= Bytes) offset = 0;
+        while (true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (offset > 0)
+            {
+                request.Headers.Range = new(offset, null);
+                request.Headers.IfRange = new(tag!);
+            }
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            var range = response.Content.Headers.ContentRange;
+            if (response.StatusCode == System.Net.HttpStatusCode.OK) offset = 0;
+            else if (response.StatusCode == System.Net.HttpStatusCode.PartialContent || response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                if (offset == 0) throw new InvalidDataException("服务未返回完整模型，请更换来源。");
+                if (response.StatusCode != System.Net.HttpStatusCode.PartialContent || range?.Unit != "bytes" || range.From != offset ||
+                    range.To != Bytes - 1 || range.Length != Bytes || !tag!.Equals(response.Headers.ETag))
+                {
+                    offset = 0;
+                    continue;
+                }
+            }
+            else throw new HttpRequestException($"模型下载失败 · HTTP {(int)response.StatusCode}");
+            if (response.Content.Headers.ContentLength is long length && length != Bytes - offset)
+                throw new InvalidDataException("下载的模型大小不符，请更换来源后重试。");
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            await using (var output = new FileStream(partial, offset == 0 ? FileMode.Create : FileMode.Append, FileAccess.Write,
+                FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                if (offset == 0)
+                {
+                    File.Delete(metadata);
+                    if (response.Headers.ETag is { IsWeak: false } current) File.WriteAllLines(metadata, [url, current.ToString()]);
+                }
+                long reported = offset;
+                progress.Report(offset);
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await stream.ReadAsync(buffer, token)) > 0)
+                {
+                    if (output.Position + read > Bytes) throw new InvalidDataException("文件超出模型大小。");
+                    await output.WriteAsync(buffer.AsMemory(0, read), token);
+                    if (output.Position - reported >= 1048576) progress.Report(reported = output.Position);
+                }
+                if (output.Position != Bytes) throw new InvalidDataException("下载中断，可再次下载以继续。");
+            }
+            if (!await VerifyAsync(partial, null, token))
+            {
+                File.Delete(partial);
+                File.Delete(metadata);
+                throw new InvalidDataException("模型校验失败，请重新下载。");
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(partial, destination, true);
+            File.Delete(metadata);
+            return;
+        }
     }
 
     internal static async Task InstallAsync(Stream source, string destination, string expectedHash,

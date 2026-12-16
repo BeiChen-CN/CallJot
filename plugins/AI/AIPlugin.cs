@@ -72,6 +72,20 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
     {
         var chooser = new ModelLibraryDialog(models);
         var decision = await ShowAsync(chooser, token);
+        if (chooser.Removing)
+        {
+            var selected = chooser.Model;
+            var confirm = new ContentDialog { Title = $"移除 Whisper {selected.Name}？",
+                Content = (selected == models.Selected ? "当前模型将被移除。下次转写前请确认可用模型。\n" : "") + models.Find(selected),
+                PrimaryButtonText = "移除", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+            if (await ShowAsync(confirm, token) == ContentDialogResult.Primary)
+            {
+                models.Remove(selected);
+                RefreshModel();
+                workspace.Status($"已移除 {selected.Name}");
+            }
+            return false;
+        }
         if (decision == ContentDialogResult.None) return false;
         var model = chooser.Model;
         bool mirror = chooser.Mirror;

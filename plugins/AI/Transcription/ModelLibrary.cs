@@ -52,6 +52,23 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
 
     internal bool IsInvalid(WhisperModel model) => invalid.Contains(model);
 
+    internal bool CanRemove(WhisperModel model) => File.Exists(Cached(model));
+    internal long PartialSize(WhisperModel model) => new FileInfo(Cached(model) + ".partial") is { Exists: true } file ? file.Length : 0;
+    internal void Remove(WhisperModel model)
+    {
+        string path = Cached(model);
+        if (!File.Exists(path)) throw new InvalidOperationException("只能移除下载或导入的模型。");
+        using var lease = new FileStream(path + ".partial.lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        File.Delete(path);
+        invalid.Remove(model);
+        verified = null;
+        if (selected?.Id == model.Id)
+        {
+            selected = null;
+            File.Delete(selectionFile);
+        }
+    }
+
     internal async Task<string> VerifiedPathAsync(WhisperModel model, CancellationToken token, IProgress<long>? progress = null)
     {
         token.ThrowIfCancellationRequested();

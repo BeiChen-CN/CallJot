@@ -139,6 +139,77 @@ public class ModelLibraryTests
         finally { root.Delete(true); }
     }
 
+    private sealed class DownloadSource(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    [TestMethod]
+    [DataRow("resume")]
+    [DataRow("changed")]
+    [DataRow("ignored")]
+    [DataRow("corrupt")]
+    public async Task InterruptedModelDownloadChecksRangeValidatorAndWholeDigest(string mode)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            byte[] bytes = [1, 2, 3, 4];
+            var model = WithContent("tiny", bytes);
+            var target = Path.Combine(root.FullName, model.FileName);
+            File.WriteAllBytes(target, [9]);
+            var progress = new Progress<long>();
+            int calls = 0;
+            using var handler = new DownloadSource(request =>
+            {
+                calls++;
+                bool range = calls == 2;
+                Assert.AreEqual(range, request.Headers.Range != null);
+                if (range)
+                {
+                    Assert.AreEqual(2L, request.Headers.Range!.Ranges.Single().From);
+                    Assert.AreEqual("\"a\"", request.Headers.IfRange!.EntityTag!.Tag);
+                }
+                bool partial = range && mode != "ignored";
+                var reply = new HttpResponseMessage(partial ? System.Net.HttpStatusCode.PartialContent : System.Net.HttpStatusCode.OK);
+                reply.Headers.ETag = new(mode == "changed" && range ? "\"b\"" : "\"a\"");
+                reply.Content = new ByteArrayContent(calls == 1 ? bytes[..2] : partial ? mode == "corrupt" ? [8, 8] : bytes[2..] : bytes);
+                if (calls == 1) reply.Content.Headers.ContentLength = 4;
+                if (partial) reply.Content.Headers.ContentRange = new(2, 3, 4);
+                return reply;
+            });
+            Task Fetch() => model.DownloadAsync(target, false, progress, default, handler);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(Fetch);
+            CollectionAssert.AreEqual(new byte[] { 9 }, File.ReadAllBytes(target));
+            if (mode == "corrupt") await Assert.ThrowsExactlyAsync<InvalidDataException>(Fetch);
+            else await Fetch();
+            Assert.AreEqual(mode == "changed" ? 3 : 2, calls);
+            CollectionAssert.AreEqual(mode == "corrupt" ? new byte[] { 9 } : bytes, File.ReadAllBytes(target));
+            Assert.IsFalse(File.Exists(target + ".partial"));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task RemovingUserCopyPreservesBundledModelAndLockedFiles()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var library = new ModelLibrary(Path.Combine(root.FullName, "data"), root.FullName);
+            var bundled = Path.Combine(Directory.CreateDirectory(Path.Combine(root.FullName, "Models")).FullName, WhisperModel.Base.FileName);
+            File.WriteAllBytes(bundled, [1,2]);
+            var model = WithContent("base", [1,2]);
+            await library.UseAsync(model, false, false, bundled, new Progress<long>(), default);
+            using (File.OpenRead(library.Find(model)!)) Assert.ThrowsExactly<IOException>(() => library.Remove(model));
+            library.Remove(model);
+            Assert.AreEqual(bundled, library.Find(model));
+            Assert.IsFalse(library.CanRemove(model));
+        }
+        finally { root.Delete(true); }
+    }
+
     private static WhisperModel WithContent(string id, byte[] bytes) => WhisperModel.All.Single(model => model.Id == id) with
     {
         Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes))
