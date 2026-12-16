@@ -12,6 +12,7 @@ internal sealed partial class LibraryDatabase
         CREATE TABLE IF NOT EXISTS review_cards(recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
             version_id TEXT REFERENCES transcript_versions(id) ON DELETE CASCADE, body TEXT, hidden INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS mind_maps(version_id TEXT PRIMARY KEY REFERENCES transcript_versions(id) ON DELETE CASCADE, nodes BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS generated_review(version_id TEXT PRIMARY KEY REFERENCES transcript_versions(id) ON DELETE CASCADE, data BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS chapter_starts(version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE,
             line_id TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(version_id,line_id));
         CREATE TABLE IF NOT EXISTS suggested_bookmarks(media_id TEXT NOT NULL, ticks INTEGER NOT NULL,

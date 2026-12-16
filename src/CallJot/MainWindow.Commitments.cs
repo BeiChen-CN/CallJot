@@ -45,6 +45,33 @@ public sealed partial class MainWindow
         if (file.Playable && source.Precision != TimingPrecision.Unknown) PlayAt(source.StartMs);
     }
 
+    private async void AcceptReview(object sender, RoutedEventArgs args)
+    {
+        if (Database is not { } db || version is not { } draft || transcriptFile is not { } file || shielded) return;
+        try
+        {
+            await candidateWork;
+            if (db.Candidates(draft.Id) is not { } candidate)
+            { ShowError("该版本没有待确认候选，可在 AI 设置中开启转写后生成。"); return; }
+            var title = new CheckBox { Content = "使用候选标题" };
+            var name = new TextBox { Text = candidate.Title, MaxLength = 128 };
+            var digest = new CheckBox { Content = "另存为新摘要" };
+            var summary = new TextBox { Text = candidate.Summary, AcceptsReturn = true, MaxHeight = 145, TextWrapping = TextWrapping.Wrap };
+            var lines = draft.Lines.Where(l => candidate.Tasks.Contains(l.Id)).ToArray();
+            var tasks = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 130, ItemsSource = lines.Select(l => l.Text).ToArray() };
+            var panel = new StackPanel { Width = 390, Spacing = 8, Children = { title, name, digest, summary, LibraryText("勾选待办原句，已确认的任务不会被覆盖。未勾选项将放弃。"), tasks } };
+            var confirm = new ContentDialog { Title = "本机候选 · 逐项确认", PrimaryButtonText = "应用所选", CloseButtonText = "取消", Content = new ScrollViewer { Content = panel, MaxHeight = 425 } };
+            if (await ShowDialogAsync(confirm) != ContentDialogResult.Primary || version != draft || exiting || shielded) return;
+            string? caption = title.IsChecked == true ? name.Text : null;
+            string? text = digest.IsChecked == true ? summary.Text : null;
+            var ids = tasks.SelectedRanges.SelectMany(r => Enumerable.Range(r.FirstIndex, (int)r.Length)).Select(i => lines[i].Id).ToArray();
+            await WriteLibrary(() => Task.Run(() => db.ApplyCandidates(file, draft.Id, caption, text, ids)));
+            ReloadList();
+            await OpenTranscriptAsync(file, draft.Id);
+        }
+        catch (Exception e) when (LibraryError(e)) { ShowError(e.Message); }
+    }
+
     private async void ReviewCommitments(object sender, RoutedEventArgs args)
     {
         if (Database == null || transcriptFile == null || version == null) return;

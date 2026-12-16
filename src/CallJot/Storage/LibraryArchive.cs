@@ -311,7 +311,7 @@ internal sealed partial class LibraryDatabase
         Island = settings.Island with { Monitor = null },
         Ai = settings.Ai with
         {
-            EncryptedKey = null, Url = PortableUrl(settings.Ai.Url), Hotwords = "", AutoTranscribe = false,
+            EncryptedKey = null, Url = PortableUrl(settings.Ai.Url), Hotwords = "", AutoTranscribe = false, AutoReview = false,
             SpeechService = PortableService(settings.Ai.SpeechService), SummaryService = PortableService(settings.Ai.SummaryService)
         }
     };

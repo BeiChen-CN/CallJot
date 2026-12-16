@@ -233,6 +233,7 @@
                             <DropDownButton Grid.Column="4" Content="更多">
                                 <DropDownButton.Flyout><MenuFlyout>
                                     <MenuFlyoutItem Text="定位收藏句" Click="ShowFavorites" />
+                                    <MenuFlyoutItem Text="核对本机候选" Click="AcceptReview" />
                                     <MenuFlyoutItem Text="待办与承诺" Click="ReviewCommitments" />
                                     <MenuFlyoutItem Text="问这次通话" Click="AskTranscript" />
                                     <MenuFlyoutItem Text="恢复所选历史版本" Click="RestoreTranscript" />

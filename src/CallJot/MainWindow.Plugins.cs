@@ -473,8 +473,17 @@ public sealed partial class MainWindow
     }
 
     internal event Action<Action>? TranscriptReady;
+    private Task candidateWork = Task.CompletedTask;
+    private async Task GenerateCandidatesAsync(Task previous, LibraryDatabase db, RecordingFile file, Guid version)
+    {
+        await previous;
+        try { await Task.Run(() => db.ProposeReview(file, version)); }
+        catch (Exception e) when (LibraryError(e)) { if (!exiting && !shielded) ShowError("未能生成本机候选 · " + e.Message); }
+    }
     private void TranscriptionFinished(RecordingFile file, Guid version)
     {
+        if (!exiting && current.Settings.ActiveAi.AutoReview && Database is { } library)
+            candidateWork = GenerateCandidatesAsync(candidateWork, library, file, version);
         if (!exiting && current.Settings.Vault.Enabled && Database is { } db)
             vaultWork = ArchiveAfterAsync(vaultWork, db, current.Settings.Vault, file, version);
         if (!exiting && activePage != AiPage) TranscriptReady?.Invoke(() =>

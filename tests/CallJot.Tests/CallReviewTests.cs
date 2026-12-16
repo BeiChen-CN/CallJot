@@ -84,6 +84,31 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void AutomaticCandidatesNeverApplyBeforeReviewOrOverwriteConfirmedStatus()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var sample = Sample("请周五提交报价");
+        var version = sample.Draft!;
+        db.Import(sample.File);
+        db.SaveVersion(version);
+        db.ProposeReview(sample.File, version.Id);
+        var proposed = db.Candidates(version.Id)!;
+        Assert.IsNull(db.Query().Single().Title);
+        Assert.IsEmpty(db.Tasks());
+        Assert.IsNull(db.Versions(sample.File.MediaId).First().Summary);
+        var task = Commitment.From(version, version.Lines[0], sample.File.Created) with { Done = true };
+        db.ConfirmTask(task);
+        db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, proposed.Tasks);
+        Assert.AreEqual(proposed.Title, db.Query().Single().Title);
+        Assert.IsTrue(db.Tasks().Single().Done);
+        Assert.AreEqual(proposed.Summary, db.Summaries(version.Id).Single().Text);
+        Assert.IsNull(db.Candidates(version.Id));
+        db.SetProtection(sample.File, true);
+        db.ProposeReview(sample.File, version.Id);
+        Assert.IsNull(db.Candidates(version.Id));
+    }
+
+    [TestMethod]
     public void MidnightAndTwoFilesDoNotDoubleCountDurationOrCallStarts()
     {
         var call = Sample("测试");

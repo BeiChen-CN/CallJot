@@ -1013,7 +1013,7 @@ public sealed partial class MainWindow : Window
         Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(captionWork).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
-        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork, compressionWork, StopWatchingAsync());
+        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork, compressionWork, StopWatchingAsync(), candidateWork);
         island.Dispose();
         panel?.Shutdown();
         prompt?.Dismiss();
