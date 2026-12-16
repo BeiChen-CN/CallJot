@@ -61,7 +61,46 @@ public sealed partial class MainWindow
         await bulkWork;
     }
 
-    private async Task RunPluginBatch()
+    internal static ExtensionId[] SetupChoices(string? flags)
+    {
+        if (flags is not { Length: 3 } || flags.Any(c => c is not ('0' or '1'))) return [];
+        ExtensionId[] ids = [ExtensionId.AudioPlayer, ExtensionId.VideoPlayer, ExtensionId.AI];
+        return ids.Where((_, i) => flags[i] == '1').ToArray();
+    }
+
+    internal async void OfferSetupPlugins()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(HostInstallation.UninstallKey, true);
+            if (key?.GetValue("RequestedPlugins") is not string flags ||
+                !HostInstallation.SameFolder(AppContext.BaseDirectory, key.GetValue("InstallLocation") as string)) return;
+            var requested = SetupChoices(flags).Where(id => !plugins.Installed(id)).ToArray();
+            if (requested.Length == 0) { key.DeleteValue("RequestedPlugins", false); return; }
+            if (exiting || captureBusy || !AppWindow.IsVisible) return;
+            bool offline = Settings.NetworkPolicy.Offline;
+            var choice = await ShowDialogAsync(new ContentDialog
+            {
+                Title = offline ? "离线安装插件" : "安装所选插件？",
+                Content = string.Join("、", requested.Select(PluginCatalog.Name)) + (offline
+                    ? "\n当前处于完全离线模式。可在插件页选择本机 ZIP 文件。"
+                    : "\n从 GitHub 下载并验证，不下载语音模型。"),
+                PrimaryButtonText = offline ? "打开插件页" : "下载安装", CloseButtonText = "跳过"
+            });
+            if (exiting) return;
+            key.DeleteValue("RequestedPlugins", false);
+            if (choice != ContentDialogResult.Primary) return;
+            Nav.SelectedItem = PluginsItem;
+            RefreshPlugins();
+            if (offline || Settings.NetworkPolicy.Offline || batchUpdate != null || installationTokens.Count != 0) return;
+            bulkWork = RunPluginBatch(requested);
+            await bulkWork;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { ShowError("无法读取安装选项，请在插件页单独安装。"); }
+    }
+
+    private async Task RunPluginBatch(ExtensionId[]? requested = null)
     {
         using var cancel = batchUpdate = new();
         RefreshBatchButton();
@@ -74,7 +113,7 @@ public sealed partial class MainWindow
             PluginHint.Text = "正在验证发布清单…";
             var release = await ReleaseFeed.LatestAsync(cancel.Token);
             var pending = plugins.LegacyPending();
-            foreach (var id in Enum.GetValues<ExtensionId>().Where(id => plugins.Installed(id) || pending.Contains(id)))
+            foreach (var id in requested ?? Enum.GetValues<ExtensionId>().Where(id => plugins.Installed(id) || pending.Contains(id)).ToArray())
             {
                 cancel.Token.ThrowIfCancellationRequested();
                 try
@@ -96,7 +135,8 @@ public sealed partial class MainWindow
                 catch (Exception e) when (e is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException)
                 { errors.Add(PluginCatalog.Name(id) + " · " + e.Message); }
             }
-            PluginHint.Text = errors.Count > 0 ? string.Join("\n", errors) : installed > 0 ? $"已更新 {installed} 个插件" : "已安装的插件均为最新版";
+            PluginHint.Text = errors.Count > 0 ? string.Join("\n", errors) + "\n可单独重试失败的插件。" :
+                requested != null ? $"已安装 {installed} 个插件" : installed > 0 ? $"已更新 {installed} 个插件" : "已安装的插件均为最新版";
             if (activePage == AiPage) LoadAi();
         }
         catch (OperationCanceledException) { PluginHint.Text = "已取消 · 已完成的插件仍可用"; }

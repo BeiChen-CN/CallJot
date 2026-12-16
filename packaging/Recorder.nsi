@@ -13,6 +13,12 @@ Var DesktopBox
 Var StartupBox
 Var PreviousDir
 Var OwnDesktopLink
+Var AudioChoice
+Var VideoChoice
+Var AiChoice
+Var AudioBox
+Var VideoBox
+Var AiBox
 ; Retain the installation and startup identifiers used by previous releases.
 !define APP "WeChatCallRecorder"
 !define EXE "CallJot.exe"
@@ -84,6 +90,9 @@ Function .onInit
     StrCpy $OwnDesktopLink -1
     StrCpy $DesktopChoice ${BST_CHECKED}
     StrCpy $StartupChoice ${BST_CHECKED}
+    StrCpy $AudioChoice 0
+    StrCpy $VideoChoice 0
+    StrCpy $AiChoice 0
     ${If} $PreviousDir != ""
         ${If} $OwnDesktopLink == 0
             StrCpy $DesktopChoice ${BST_UNCHECKED}
@@ -134,8 +143,17 @@ Function OptionsPage
     ${NSD_CreateCheckbox} 0 81u 100% 16u "开机自启动至托盘"
     Pop $StartupBox
     ${NSD_SetState} $StartupBox $StartupChoice
-    ${NSD_CreateLabel} 12u 101u 92% 22u "登录 Windows 后在后台运行，不自动录制。"
+    ${NSD_CreateLabel} 0 103u 100% 15u "可选插件 · 首次打开后确认下载，可全部跳过"
     Pop $0
+    ${NSD_CreateCheckbox} 0 122u 34% 16u "音频播放器"
+    Pop $AudioBox
+    ${NSD_SetState} $AudioBox $AudioChoice
+    ${NSD_CreateCheckbox} 35% 122u 34% 16u "视频播放器"
+    Pop $VideoBox
+    ${NSD_SetState} $VideoBox $VideoChoice
+    ${NSD_CreateCheckbox} 70% 122u 30% 16u "AI 转写"
+    Pop $AiBox
+    ${NSD_SetState} $AiBox $AiChoice
     GetFunctionAddress $1 SaveOptions
     nsDialogs::OnBack $1
     nsDialogs::Show
@@ -144,6 +162,9 @@ FunctionEnd
 Function SaveOptions
     ${NSD_GetState} $DesktopBox $DesktopChoice
     ${NSD_GetState} $StartupBox $StartupChoice
+    ${NSD_GetState} $AudioBox $AudioChoice
+    ${NSD_GetState} $VideoBox $VideoChoice
+    ${NSD_GetState} $AiBox $AiChoice
 FunctionEnd
 
 Function un.onInit
@@ -167,6 +188,13 @@ Section "安装"
         Delete "$DESKTOP\CallJot.lnk"
     ${EndIf}
     WriteRegDWORD HKCU "${ARP}" "DesktopShortcut" $DesktopChoice
+    ${If} $AudioChoice == 1
+    ${OrIf} $VideoChoice == 1
+    ${OrIf} $AiChoice == 1
+        WriteRegStr HKCU "${ARP}" "RequestedPlugins" "$AudioChoice$VideoChoice$AiChoice"
+    ${ElseIfNot} ${Silent}
+        DeleteRegValue HKCU "${ARP}" "RequestedPlugins"
+    ${EndIf}
     ReadRegStr $1 HKCU "${RUN}" "${APP}"
     ${If} $StartupChoice == ${BST_CHECKED}
         WriteRegStr HKCU "${RUN}" "${APP}" '${STARTUP}'

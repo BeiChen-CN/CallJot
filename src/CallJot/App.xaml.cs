@@ -68,6 +68,7 @@ public partial class App : Application
         if (!trayOnly) window.Activate();
         window.Initialize(warning ?? migration);
         detection = DetectAsync();
+        if (!trayOnly) queue.TryEnqueue(window.OfferSetupPlugins);
     }
 
     private void ValidateUpgrade()

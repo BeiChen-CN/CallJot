@@ -7,6 +7,14 @@ namespace CallJot.Tests;
 public sealed class PluginContractTests
 {
     [TestMethod]
+    public void InstallerSelectionSkipsUnrequestedPluginsAndRejectsInvalidFlags()
+    {
+        CollectionAssert.AreEqual(new[] { ExtensionId.AudioPlayer, ExtensionId.AI }, MainWindow.SetupChoices("101"));
+        Assert.AreEqual(ExtensionId.VideoPlayer, MainWindow.SetupChoices("010").Single());
+        foreach (var flags in new[] { null, "000", "1", "1111", "11x" }) Assert.IsEmpty(MainWindow.SetupChoices(flags));
+    }
+
+    [TestMethod]
     public void ContractRangeAndCapabilityMustBothMatch()
     {
         int api = PluginApi.Version;
