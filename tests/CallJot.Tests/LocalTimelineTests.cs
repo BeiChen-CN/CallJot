@@ -16,6 +16,25 @@ public class LocalTimelineTests
     public void Cleanup() => directory.Delete(true);
 
     [TestMethod]
+    public async Task IntervalOnlyProcessesTheRequestedChannelAndPreservesSilentRange()
+    {
+        var path = Stereo(16000, i => i >= 8000 && i < 16000 ? 16384 : 0, _ => -8192);
+        var factory = new Factory((_, audio) =>
+        {
+            Assert.AreEqual(8000, audio.Length);
+            Assert.AreEqual(.5f, audio.Span[0], .001f);
+            Assert.AreEqual(.5f, audio.Span[^1], .001f);
+            return new[] { Segment("重转", 0, 500) };
+        });
+        var transcriber = new LocalTranscriber(backends: factory);
+        var line = new TranscriptLine(500, 1000, "旧", SpeechChannel.Remote, TimingPrecision.Segment);
+        Assert.AreEqual("重转", await transcriber.RecognizeIntervalAsync(path, line, default));
+        Assert.AreEqual("", await transcriber.RecognizeIntervalAsync(path, line with { StartMs = 0, EndMs = 500 }, default));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => transcriber.RecognizeIntervalAsync(path,
+            line with { Precision = TimingPrecision.Chunk }, default));
+    }
+
+    [TestMethod]
     public async Task SplitKeepsIndependentLeadingSilenceAndOverlappingSpeechInTimeOrder()
     {
         var path = Stereo(16000, frame => frame >= 20000 ? 16384 : 0, frame => frame >= 8000 ? -8192 : 0);

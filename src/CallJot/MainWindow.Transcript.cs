@@ -262,10 +262,39 @@ public sealed partial class MainWindow
             catch (System.Runtime.InteropServices.COMException) { copy.Content = "复制失败，请重试"; }
         };
         var content = new StackPanel { Width = 380, Spacing = 8, Children = { text, copy, speaker, track, favorite, note } };
+        var polish = new Button { Content = "AI 润色本句" };
+        var recognize = new Button { Content = "本地重转本句", IsEnabled = line.Precision == TimingPrecision.Segment && transcriptFile.Playable };
+        content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { polish, recognize } });
+        bool? operation = null;
         var dialog = new ContentDialog { Title = "编辑分句 · " + row.Time, Content = new ScrollViewer { Content = content },
             PrimaryButtonText = "保存新版本", CloseButtonText = "取消", IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text) };
         text.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text);
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting || version != original) return;
+        polish.Click += (_, _) => { operation = true; dialog.Hide(); };
+        recognize.Click += (_, _) => { operation = false; dialog.Hide(); };
+        var decision = await ShowDialogAsync(dialog);
+        if (exiting || version != original || decision != ContentDialogResult.Primary && operation == null) return;
+        if (operation is bool useChat)
+        {
+            if (captureBusy) { ShowError("请在录制结束后重试。"); return; }
+            if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
+            if (ai is not ILineAssistant assistant) { ShowError("请安装新版 AI 插件。"); return; }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            try
+            {
+                var proposal = await assistant.SuggestAsync(transcriptFile, line with { Text = text.Text }, useChat, timeout.Token);
+                if (exiting || version != original || activePage != TranscriptPage) return;
+                if (string.IsNullOrWhiteSpace(proposal)) { ShowError("未生成新文本，原稿已保留。"); return; }
+                var comparison = new StackPanel { Width = 380, Spacing = 10 };
+                comparison.Children.Add(new TextBlock { Text = "原稿\n" + line.Text, TextWrapping = TextWrapping.Wrap });
+                var revised = new TextBox { Header = useChat ? "润色建议" : "本句重转结果", Text = proposal,
+                    AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 170 };
+                comparison.Children.Add(revised);
+                if (await ShowDialogAsync(new ContentDialog { Title = "核对后保存", Content = comparison, PrimaryButtonText = "保存新版本",
+                    CloseButtonText = "保留原稿" }) != ContentDialogResult.Primary || exiting || version != original) return;
+                text.Text = revised.Text;
+            }
+            catch (Exception error) { if (!exiting) ShowError("分句处理失败，原稿已保留 · " + error.Message); return; }
+        }
         try
         {
             var edited = TranscriptRevision.Edit(original, line.Id, text.Text, speaker.Text, track.IsChecked == true,

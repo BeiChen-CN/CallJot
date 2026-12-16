@@ -28,6 +28,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS bookmarks(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL, note TEXT,
             PRIMARY KEY(media_id,ticks));
+        CREATE TABLE IF NOT EXISTS contact_links(
+            recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, profile TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS bookmark_images(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL,
             png BLOB NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(media_id,ticks));
@@ -133,7 +135,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         using var command = Sql(db, tx, """
             SELECT m.id,r.id,m.path,m.duration_ticks,m.bytes,m.status,m.original_path,m.missing,m.modified_ticks,
                    r.contact,r.source,r.split,r.created,r.transcript,r.summary,m.resume_ticks,
-                   (SELECT group_concat(ticks) FROM bookmarks WHERE media_id=m.id ORDER BY ticks)
+                   (SELECT group_concat(ticks) FROM bookmarks WHERE media_id=m.id ORDER BY ticks),
+                   (SELECT profile FROM contact_links WHERE recording_id=r.id)
             FROM media m JOIN recordings r ON r.id=m.recording_id
             WHERE (m.original_path IS NOT NULL)=@p0 ORDER BY m.modified_ticks DESC, m.path
             """, trash);
@@ -149,6 +152,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 Database = this, StoredStatus = reader.GetString(5), MediaId = Guid.Parse(reader.GetString(0)), RecordingId = Guid.Parse(reader.GetString(1)),
                 OriginalPath = Optional(6), Missing = missing, ModifiedTicks = reader.GetInt64(8),
                 Contact = Optional(9), Source = reader.GetString(10), SplitChannels = reader.IsDBNull(11) ? null : reader.GetBoolean(11),
+                ContactProfileId = Optional(17) is string profile ? Guid.Parse(profile) : null,
                 Created = DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture), Text = Optional(13), Summary = Optional(14),
                 Resume = TimeSpan.FromTicks(reader.GetInt64(15)),
                 Bookmarks = Optional(16)?.Split(',').Select(s => TimeSpan.FromTicks(long.Parse(s, CultureInfo.InvariantCulture))).Order().ToArray() ?? []
@@ -161,7 +165,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
 
     internal void EndCapture(string path, Guid recordingId, string? contact, bool split, DateTimeOffset created,
         IReadOnlyList<TimeSpan>? marks, IReadOnlyList<TimeSpan>? durations = null, string source = "微信",
-        IReadOnlyDictionary<TimeSpan, string>? notes = null, IReadOnlyDictionary<TimeSpan, byte[]>? pictures = null)
+        IReadOnlyDictionary<TimeSpan, string>? notes = null, IReadOnlyDictionary<TimeSpan, byte[]>? pictures = null, Guid? profile = null)
     {
         lock (Gate)
         {
@@ -185,6 +189,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
             Insert(db, tx, file with { RecordingId = recordingId, Source = source, Contact = contact,
                 SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() }, normalized);
+            if (profile.HasValue) Execute(db, tx, "INSERT OR REPLACE INTO contact_links VALUES(@p0,@p1)", recordingId.ToString("N"), profile.Value.ToString("N"));
             if (frames != null)
                 foreach (var (ticks, png) in frames)
                     Execute(db, tx, "INSERT INTO bookmark_images(media_id,ticks,png) VALUES(@p0,@p1,@p2)", file.MediaId.ToString("N"), ticks, png);
@@ -201,6 +206,21 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                         start / TimeSpan.TicksPerMillisecond, ticks / TimeSpan.TicksPerMillisecond);
                 }
             }
+            tx.Commit();
+        }
+    }
+
+    internal void LinkContact(RecordingFile file, ContactProfile? profile)
+    {
+        if (profile != null && (file.Source != profile.Source || !profile.Enabled)) throw new InvalidOperationException("请选择同来源的启用联系人。");
+        lock (Gate)
+        {
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            var id = file.RecordingId.ToString("N");
+            Execute(db, tx, "DELETE FROM contact_links WHERE recording_id=@p0", id);
+            if (profile != null && Execute(db, tx, "INSERT INTO contact_links SELECT id,@p1 FROM recordings WHERE id=@p0 AND source=@p2",
+                id, profile.Id.ToString("N"), profile.Source) != 1) throw new IOException("来源或录制已变化");
             tx.Commit();
         }
     }

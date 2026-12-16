@@ -30,6 +30,16 @@ internal sealed record InferencePlan(ModelSettings? Speech, ModelSettings? Summa
             { Normalize = settings.NormalizeSpeech, Denoise = settings.DenoiseSpeech };
     }
 
+    internal InferencePlan Personalize(CallJot.Storage.RecordingFile file)
+    {
+        string prompt = string.IsNullOrWhiteSpace(file.PersonalVocabulary) ? SpeechPrompt :
+            Hotwords.Prompt(Hotwords.Normalize(file.PersonalVocabulary), SpeechPrompt);
+        var summary = Summary;
+        if (summary != null && !string.IsNullOrWhiteSpace(file.PersonalTemplate))
+            summary = summary with { SummaryPreset = "自定义", SummaryTemplates = new() { ["自定义"] = file.PersonalTemplate } };
+        return this with { SpeechPrompt = prompt, Summary = summary };
+    }
+
     internal string Consent(ModelSettings request, string fileName, int bookmarks = 0)
     {
         var endpoint = request.Endpoint();

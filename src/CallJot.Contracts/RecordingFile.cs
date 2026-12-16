@@ -14,6 +14,9 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public DateTimeOffset Created { get; init; }
     public long ModifiedTicks { get; init; }
     public string? Contact { get; init; }
+    public Guid? ContactProfileId { get; init; }
+    public string PersonalVocabulary { get; init; } = "";
+    public string PersonalTemplate { get; init; } = "";
     public string Source { get; init; } = "本地";
     public bool? SplitChannels { get; init; }
     public bool Missing { get; init; }

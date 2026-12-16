@@ -7,6 +7,35 @@ namespace CallJot.Transcription;
 
 internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBackendFactory? backends = null)
 {
+    internal async Task<string> RecognizeIntervalAsync(string path, TranscriptLine line, CancellationToken token)
+    {
+        if (line.Precision != TimingPrecision.Segment || line.StartMs < 0 || line.EndMs <= line.StartMs || line.EndMs - line.StartMs > 90000)
+            throw new InvalidDataException("需要不超过 90 秒且有准确时间范围的分句。");
+        using var reader = Open(path);
+        reader.CurrentTime = TimeSpan.FromMilliseconds(line.StartMs);
+        var input = SpeechSamples(reader, line.Channel);
+        var samples = new float[(line.EndMs - line.StartMs) * 16];
+        int read = 0;
+        while (read < samples.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = input.Read(samples.AsSpan(read));
+            if (count == 0) break;
+            read += count;
+        }
+        if (!samples.AsSpan().ContainsAnyExcept(0f)) return "";
+        await using var session = new InferenceSession(models, backends, null, null);
+        async Task<string> Recognize()
+        {
+            var processor = await session.GetProcessorAsync(token);
+            var output = new System.Text.StringBuilder();
+            await foreach (var segment in processor.ProcessAsync(samples.AsMemory(0, read), token)) output.Append(segment.Text);
+            return Simplify(output.ToString().Trim());
+        }
+        try { return await Recognize(); }
+        catch (Exception e) when (session.CanRetryOnCpu(e)) { await session.SwitchToCpuAsync(); return await Recognize(); }
+    }
+
     internal async Task CaptionAsync(IAsyncEnumerable<float[]> audio, IProgress<string> display, CancellationToken token)
     {
         await using var session = new InferenceSession(models, backends, null, null);

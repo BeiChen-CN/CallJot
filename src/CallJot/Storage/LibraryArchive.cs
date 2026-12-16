@@ -205,6 +205,7 @@ internal sealed partial class LibraryDatabase
         OutputDirectory = directory,
         MicrophoneDeviceId = null,
         Sources = new(),
+        Contacts = [],
         Appearance = settings.Appearance with { BackgroundPath = null },
         Island = settings.Island with { Monitor = null },
         Ai = settings.Ai with

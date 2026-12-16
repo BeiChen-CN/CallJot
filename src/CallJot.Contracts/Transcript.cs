@@ -55,6 +55,11 @@ public interface ITranscriptViewer
     void OpenTranscript(RecordingFile file, Guid? versionId = null);
 }
 
+public interface ILineAssistant
+{
+    Task<string> SuggestAsync(RecordingFile file, TranscriptLine line, bool polish, CancellationToken token);
+}
+
 public interface ILocalCaptions
 {
     Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token);

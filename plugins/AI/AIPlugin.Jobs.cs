@@ -68,7 +68,7 @@ internal sealed partial class AIPlugin
         if (shuttingDown || !settings.AutoTranscribe || queue.Store == null) return;
         try
         {
-            var plan = LocalOnly();
+            var plan = LocalOnly().Personalize(file);
             if (queue.Enqueue(file, plan, ModelName(plan), true) && current == null) _ = RunAsync("本地转写失败", DrainAsync);
         }
         catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException) { notify("自动转写未加入队列 · " + e.Message); }
@@ -95,7 +95,7 @@ internal sealed partial class AIPlugin
                     PrimaryButtonText = "新建版本", CloseButtonText = "跳过", DefaultButton = ContentDialogButton.Close };
                 if (await ShowAsync(choice, token) != ContentDialogResult.Primary) { skipped++; continue; }
             }
-            if (!queue.Enqueue(file, plan, ModelName(plan), automatic, retry)) skipped++;
+            if (!queue.Enqueue(file, plan.Personalize(file), ModelName(plan), automatic, retry)) skipped++;
         }
         if (skipped != 0) notify($"已跳过 {skipped} 个重复或不可用的文件");
     }

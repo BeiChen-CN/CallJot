@@ -572,6 +572,9 @@ public sealed partial class MainWindow : Window
         panel?.UpdateFiles(files.Length, files.FirstOrDefault()?.Duration, failed);
         panel?.Recent(files);
         Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
+        if (current.Settings.Contacts.Count > 0)
+            for (int i = 0; i < files.Length; i++)
+                if (files[i].ContactProfileId != null) files[i] = ContactProfile.Apply(files[i], current.Settings.Contacts);
         ai?.SetFiles(files);
         if (automaticTranscripts.Count != 0 && !failed)
         {

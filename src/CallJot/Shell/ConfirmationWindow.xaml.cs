@@ -28,9 +28,10 @@ public sealed partial class ConfirmationWindow : Window
         preview = call == null;
         this.answer = preview ? null : answer;
         Request = call?.Request ?? 0;
-        options = settings.Recording;
+        var profile = call == null ? null : ContactProfile.Resolve(settings, call.Id, call.Details);
+        options = profile?.Options(settings.Recording) ?? settings.Recording;
         Microphone.Text = microphoneLabel;
-        DirectoryPath.Text = settings.OutputDirectory;
+        DirectoryPath.Text = profile?.Folder is { Length: > 0 } folder ? folder : settings.OutputDirectory;
         Processing.Text = (options.Template.Contains("{联系人}", StringComparison.Ordinal)
             ? "联系人会写入文件名和本机资料库。" : "联系人会记入本机资料库。") +
             (settings.Ai.AutoTranscribe ? "已启用录制后自动本地转写，不会自动上传。" : "转写和摘要需手动发起，不会自动上传到远程服务。");

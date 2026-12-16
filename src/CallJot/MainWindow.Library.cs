@@ -24,6 +24,7 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout();
         AddAction(menu, "查看逐字稿与导出", "\uE8A5", () => OpenTranscriptAsync(file));
         AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
+        AddAction(menu, "关联联系人", "\uE77B", () => ManageContacts(file));
         if (file.Missing)
             AddAction(menu, "重新指定文件…", "\uE71B", async () =>
             {
@@ -124,6 +125,7 @@ public sealed partial class MainWindow
     {
         var menu = new MenuFlyout();
         var db = Database;
+        AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());
         AddAction(menu, "备份资料库…", "\uE74E", db == null ? null : () => BackupLibrary(db));
@@ -323,7 +325,7 @@ public sealed partial class MainWindow
         await WriteLibrary(async () =>
         {
             var settings = await Task.Run(() => db.Restore(path, folder));
-            settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources };
+            settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources, Contacts = current.Settings.Contacts };
             if (exiting) return;
             var local = current.Settings.Ai;
             settings = settings with { Ai = settings.Ai.RestoreServices(local) };

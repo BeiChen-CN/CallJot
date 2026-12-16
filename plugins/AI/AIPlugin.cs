@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions, ILineAssistant
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -24,6 +24,27 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     public event Action<RecordingFile, Guid>? Completed;
     public Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token) =>
         new LocalTranscriber(models).CaptionAsync(mono16Khz, display, token);
+
+    public async Task<string> SuggestAsync(RecordingFile file, TranscriptLine line, bool polish, CancellationToken token)
+    {
+        if (current != null || control.Recording || shuttingDown) throw new InvalidOperationException("请先等待当前录制或转写任务结束。");
+        if (!polish)
+        {
+            TranscriptQueue.VerifyFile(file);
+            return await Task.Run(() => new LocalTranscriber(models).RecognizeIntervalAsync(file.Path, line, token), token);
+        }
+        var service = settings.Service(ModelMode.Chat);
+        if (!service.Enabled) throw new InvalidOperationException("请先启用 AI 摘要服务。");
+        var request = service.Request(ModelMode.Chat) with { SummaryPreset = "自定义", SummaryTemplates = new()
+            { ["自定义"] = "仅润色这一句话，修正标点和口语赘词。不得修改人名、金额、否定词、时间及事实。只返回润色后的句子。" } };
+        var endpoint = request.Endpoint();
+        if (NetworkPolicy.Offline && !ModelSettings.IsLocalEndpoint(endpoint)) throw new InvalidOperationException("离线模式下无法使用远程润色。");
+        var consent = new ContentDialog { Title = "发送本句进行润色？", PrimaryButtonText = "发送本句", CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close, Content = new ScrollViewer { MaxHeight = 310, Content = new TextBlock
+                { TextWrapping = TextWrapping.Wrap, Text = $"{endpoint} · {request.Model}\n只发送以下句子，不含录音及批注。\n\n{line.Text}" } } };
+        if (await ShowAsync(consent, token) != ContentDialogResult.Primary) return "";
+        return await new ModelClient(request).SummarizeAsync(line.Text, token);
+    }
 
     public void SetRecording(bool active)
     {

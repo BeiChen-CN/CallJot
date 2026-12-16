@@ -37,6 +37,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal readonly Guid RecordingId = Guid.NewGuid();
         internal DateTimeOffset Created;
         internal string? Contact;
+        internal Guid? Profile;
+        internal string Directory = "";
         internal LibraryDatabase? Database;
         internal bool CanConfirm;
         internal bool Ignored;
@@ -160,7 +162,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     {
         var elapsed = entry.Status.Elapsed;
         long free;
-        try { free = available(settings.OutputDirectory); }
+        try { free = available(entry.Directory); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             result = "暂时无法检查磁盘空间";
@@ -296,7 +298,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
         bool sourceChanged = settings.Sources != value.Sources;
         bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||
-            value.Recording != settings.Recording || value.Offline != settings.Offline || value.Ai.AutoTranscribe != settings.Ai.AutoTranscribe;
+            value.Recording != settings.Recording || value.Offline != settings.Offline || value.Ai.AutoTranscribe != settings.Ai.AutoTranscribe ||
+            !settings.Contacts.SequenceEqual(value.Contacts);
         settings = value;
         if (!value.Ai.AutoTranscribe)
             foreach (var entry in entries.Values) entry.AutoTranscribe = false;
@@ -391,8 +394,12 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         try
         {
             var details = entry.Status.Details;
-            var options = entry.Options = settings.Recording;
-            long free = available(settings.OutputDirectory);
+            var profile = ContactProfile.Resolve(settings, entry.Status.Id, details);
+            entry.Profile = profile?.Id;
+            var options = entry.Options = profile?.Options(settings.Recording) ?? settings.Recording;
+            entry.Directory = profile?.Folder is { Length: > 0 } directory ? directory : settings.OutputDirectory;
+            if (profile?.Folder.Length > 0 && !Directory.Exists(entry.Directory)) throw new IOException("联系人录制目录不可用，请修改联系人设置。");
+            long free = available(entry.Directory);
             if (free <= DiskGuard.Reserve(options, video, TimeSpan.Zero)) throw new IOException("磁盘空间不足，请更换目录或释放空间");
             entry.LowSpace = DiskGuard.Low(options, video, TimeSpan.Zero, free);
             entry.PreviousFree = free;
@@ -402,7 +409,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.LastCheck = Environment.TickCount64 - 2000;
             if (video && (details is not { IsVideo: true, Window: not 0, WindowPid: > 0 } || entry.Status.Stale))
                 throw new InvalidOperationException("通话窗口不可用，请恢复窗口后重试");
-            string path = store.Reserve(settings.OutputDirectory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
+            string path = store.Reserve(entry.Directory, options, contact ?? details?.Contact, video, entry.Attempt + 1);
             entry.Attempt++;
             entry.Created = DateTimeOffset.Now;
             entry.Contact = contact ?? details?.Contact;
@@ -474,7 +481,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             try
             {
                 entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks,
-                    durations, entry.Status.Id.Source.Label(), entry.Notes, entry.Pictures);
+                    durations, entry.Status.Id.Source.Label(), entry.Notes, entry.Pictures, entry.Profile);
                 if (audio != null) entry.Database.EndCapture(audio, entry.RecordingId, entry.Contact, entry.Options.SplitChannels,
                     entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label(), entry.Notes);
                 if (error == null && entry.AutoTranscribe && settings.Ai.AutoTranscribe && durations is { Count: > 0 })

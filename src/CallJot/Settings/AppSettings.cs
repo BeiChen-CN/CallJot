@@ -7,6 +7,7 @@ internal sealed record AppSettings
     public bool AutoRecordEnabled { get; init; } = true;
     public bool Offline { get; init; }
     public bool English { get; init; }
+    public ContactList Contacts { get; init; } = [];
     public ShortcutSettings Shortcuts { get; init; } = new();
     public SourceSettings Sources { get; init; } = new();
     public string OutputDirectory { get; init; } = UserPaths.Recordings;
@@ -32,6 +33,11 @@ internal sealed record AppSettings
             {
                 warning = "录制参数无效，已恢复默认值。";
                 settings = settings with { Recording = new() };
+            }
+            if (!ContactProfile.Valid(settings.Contacts))
+            {
+                warning = "联系人配置无效，已停用个人偏好。";
+                settings = settings with { Contacts = [] };
             }
             if (settings.Sources is not { IsValid: true })
             {
