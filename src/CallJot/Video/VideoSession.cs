@@ -11,6 +11,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private readonly IRecordingSession? testAudio;
     private IRecordingSession? audio;
     internal CallAudioSession? Capture => audio as CallAudioSession;
+    internal Settings.VideoQuality Preset { get; set; } = Settings.VideoQuality.Balanced;
     internal Action<CallAudioSession>? ConfigureAudio { get; set; }
     private LiveMovie? movie;
     private Task? writing, stopping;
@@ -37,7 +38,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var profile = LiveMovie.Profile(outputPath, width, height, fps);
+                var profile = LiveMovie.Profile(outputPath, width, height, fps, Preset);
                 if (testAudio != null && (windowPid != Environment.ProcessId || rootProcessId != windowPid))
                     throw new IOException("测试窗口不属于当前进程");
                 await frames.StartAsync(cancellationToken);

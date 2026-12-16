@@ -10,6 +10,23 @@ namespace CallJot.Tests;
 [TestClass]
 public class MediaOptionsTests
 {
+    [TestMethod]
+    [DataRow(".mp4")]
+    [DataRow(".wmv")]
+    public void FourPresetsReachTheEncoderAndAffectSpaceBudget(string extension)
+    {
+        uint previous = 0;
+        foreach (var preset in Enum.GetValues<VideoQuality>())
+        {
+            var options = new RecordingOptions { Quality = preset, Height = 1080, FrameRate = 30 };
+            var profile = Video.LiveMovie.Profile("sample" + extension, options.Width, options.Height, options.FrameRate, preset);
+            Assert.IsGreaterThan(previous, profile.Video.Bitrate);
+            Assert.AreEqual(options.VideoBitrate, profile.Video.Bitrate);
+            Assert.IsGreaterThan((long)profile.Video.Bitrate / 8, Recording.DiskGuard.BytesPerSecond(options, true));
+            previous = profile.Video.Bitrate;
+        }
+    }
+
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
     [TestCleanup] public void Cleanup() => folder.Delete(true);
 

@@ -10,6 +10,8 @@ internal enum AudioFormat { Wav, Mp3, M4a }
 [JsonConverter(typeof(JsonStringEnumConverter<VideoFormat>))]
 internal enum VideoFormat { Mp4, Wmv }
 
+internal enum VideoQuality { SpaceSaver, Balanced, High, Original }
+
 internal sealed record RecordingOptions
 {
     public AudioFormat Audio { get; init; }
@@ -20,13 +22,21 @@ internal sealed record RecordingOptions
     public int MicGain { get; init; } = 100;
     public int Bitrate { get; init; } = 128;
     public int FrameRate { get; init; } = 30;
+    public VideoQuality Quality { get; init; } = VideoQuality.Balanced;
+    internal uint VideoBitrate => TargetBitrate(Width, Height, FrameRate, Quality);
+    internal static uint TargetBitrate(int width, int height, int fps, VideoQuality quality)
+    {
+        int divisor = quality switch { VideoQuality.SpaceSaver => 12, VideoQuality.Balanced => 6,
+            VideoQuality.High => 4, VideoQuality.Original => 2, _ => throw new ArgumentOutOfRangeException(nameof(quality)) };
+        return (uint)Math.Clamp((long)width * height * fps / divisor, 300000, 32000000);
+    }
     public int SkewThresholdMs { get; init; } = 500;
     public int Height { get; init; } = 720;
     public string Template { get; init; } = DefaultName;
     internal const string DefaultName = "{日期}_{联系人}";
     internal int Width => Height * 16 / 9;
     internal bool Valid => Enum.IsDefined(Audio) && Enum.IsDefined(Video) && SampleRate is 44100 or 48000 &&
-        VoiceGain is >= 0 and <= 200 && MicGain is >= 0 and <= 200 &&
+        Enum.IsDefined(Quality) && VoiceGain is >= 0 and <= 200 && MicGain is >= 0 and <= 200 &&
         Bitrate is 96 or 128 or 192 && FrameRate is 15 or 24 or 30 && Height is 360 or 540 or 720 or 1080 && SkewThresholdMs is 250 or 500 or 1000 &&
         !string.IsNullOrWhiteSpace(Template) && Template.Length <= 96 && Template.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
         !Regex.IsMatch(Regex.Replace(Template, @"\{(日期|时间|联系人|类型|年|月|日)\}", ""), "[{}]");

@@ -10,7 +10,7 @@ internal static class DiskGuard
         const int raw = 48000 * 2 * sizeof(short);
         if (video)
         {
-            long estimate = (long)profile.Width * profile.Height * profile.FrameRate / 64;
+            long estimate = profile.VideoBitrate / 8;
             return raw + Math.Max(estimate, 512 * 1024) + 32000;
         }
         if (profile.Audio != AudioFormat.Wav) return raw + 125 * profile.Bitrate;

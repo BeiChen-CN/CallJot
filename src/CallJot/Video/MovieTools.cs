@@ -19,7 +19,7 @@ internal static class MovieTools
             clips.Any(path => !Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("视频分段与保存格式不一致");
 
-        var profile = LiveMovie.Profile(reservedOutputPath, options.Width, options.Height, options.FrameRate);
+        var profile = LiveMovie.Profile(reservedOutputPath, options.Width, options.Height, options.FrameRate, options.Quality);
         var composition = new MediaComposition();
         foreach (var path in clips)
         {

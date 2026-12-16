@@ -61,6 +61,7 @@ internal sealed class AudioFrameMeter(WaveFormat format)
 internal sealed class VideoFrameMeter
 {
     private bool fresh;
+    internal volatile string Encoder = "正在准备视频编码器";
     private long samples, repeated;
     internal void NewPicture() => fresh = true;
     internal void Sample()
@@ -184,6 +185,7 @@ internal sealed class CaptureQuality
         text.Append(selected ? "指定麦克风 · " : "系统默认麦克风 · ").AppendLine(microphone!.Describe());
         if (video != null)
         {
+            text.AppendLine(video.Encoder);
             var frames = video.Snapshot();
             text.AppendLine(frames.Samples == 0 ? "WGC · 暂无视频帧" : $"WGC · 重复帧 {frames.Repeated} / {frames.Samples}");
         }

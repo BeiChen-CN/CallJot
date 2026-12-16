@@ -62,6 +62,11 @@ internal sealed class RecordingDialog : ContentDialog
         var container = Field(video, "视频格式", ["MP4", "WMV"], (int)initial.Video);
         var fps = Field(video, "帧率", ["15 fps", "24 fps", "30 fps"], Array.IndexOf(frames, initial.FrameRate));
         var resolution = Field(video, "分辨率", ["360p", "540p", "720p", "1080p"], Array.IndexOf(heights, initial.Height));
+        var quality = new ComboBox { Header = "视频画质", ItemsSource = new[] { "省空间", "均衡", "高清", "原画（高码率）" },
+            SelectedIndex = (int)initial.Quality, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var target = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Hint"] };
+        stack.Children.Add(quality);
+        stack.Children.Add(target);
         int[] limits = [250, 500, 1000];
         var thresholds = new Grid();
         var skew = Field(thresholds, "音画偏差提醒阈值", ["250 ms", "500 ms", "1000 ms"], Array.IndexOf(limits, initial.SkewThresholdMs));
@@ -74,14 +79,16 @@ internal sealed class RecordingDialog : ContentDialog
                 VoiceGain = (int)voiceGain.Value, MicGain = (int)micGain.Value,
                 SampleRate = rates[rate.SelectedIndex], Bitrate = bitrates[bitrate.SelectedIndex],
                 Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex],
-                SkewThresholdMs = limits[skew.SelectedIndex]
+                Quality = (VideoQuality)quality.SelectedIndex, SkewThresholdMs = limits[skew.SelectedIndex]
             };
+            target.Text = $"目标 {Value.VideoBitrate / 1000000d:F2} Mbps · 按所选分辨率编码，实际码率受编码器限制，原画档仍有损。";
             bitrate.IsEnabled = Value.Audio != AudioFormat.Wav;
             IsPrimaryButtonEnabled = Value.Valid;
             preview.Foreground = DesktopWindow.Brush(Value.Valid ? "Subtle" : "Danger");
             preview.Text = Value.Valid ? Value.FileStem(DateTime.Now, "小林", false) + Value.Extension(false) : "请使用有效文件名和上方占位符";
         }
         template.TextChanged += (_, _) => Refresh();
+        quality.SelectionChanged += (_, _) => Refresh();
         split.Toggled += (_, _) => Refresh();
         voiceGain.ValueChanged += (_, _) => Refresh();
         micGain.ValueChanged += (_, _) => Refresh();

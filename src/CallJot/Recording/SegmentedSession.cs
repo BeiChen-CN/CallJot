@@ -108,7 +108,11 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
                     return ReserveSegment();
                 }
             };
-        if (session is VideoSession movie) movie.ConfigureAudio = ConfigureInput;
+        if (session is VideoSession movie)
+        {
+            movie.Preset = options.Quality;
+            movie.ConfigureAudio = ConfigureInput;
+        }
         if (session is CallAudioSession audio)
         {
             ConfigureInput(audio);

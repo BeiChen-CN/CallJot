@@ -20,7 +20,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
     internal long WrittenFrames => audioPosition;
     internal double OutputSkewMs => Volatile.Read(ref videoIndex) * 1000d / fps - Volatile.Read(ref audioPosition) * 1000d / Rate;
 
-    internal static MediaEncodingProfile Profile(string path, int width, int height, int fps)
+    internal static MediaEncodingProfile Profile(string path, int width, int height, int fps, Settings.VideoQuality quality = Settings.VideoQuality.Balanced)
     {
         bool wmv = Path.GetExtension(path).Equals(".wmv", StringComparison.OrdinalIgnoreCase);
         if (!wmv && !Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
@@ -33,7 +33,7 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
         profile.Video.Height = (uint)height;
         profile.Video.FrameRate.Numerator = (uint)fps;
         profile.Video.FrameRate.Denominator = 1;
-        profile.Video.Bitrate = (uint)Math.Clamp((long)width * height * fps / 6, 600000, 20000000);
+        profile.Video.Bitrate = Settings.RecordingOptions.TargetBitrate(width, height, fps, quality);
         if (!wmv) profile.Audio = AudioEncodingProperties.CreateAac(Rate, 2, 128000);
         return profile;
     }
@@ -76,7 +76,14 @@ internal sealed class LiveMovie(WindowFrames frames, int width, int height, int 
             if (stream.Size != 0) throw new IOException("视频文件已存在");
             var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
             var result = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile).AsTask(token);
-            if (!result.CanTranscode) throw new IOException($"无法初始化视频编码器（{result.FailureReason}）");
+            if (!result.CanTranscode)
+            {
+                frames.Meter.Encoder = $"硬件加速准备失败（{result.FailureReason}），已关闭硬件加速重试";
+                transcoder = new MediaTranscoder { HardwareAccelerationEnabled = false };
+                result = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile).AsTask(token);
+                if (!result.CanTranscode) throw new IOException($"无法初始化视频编码器（{result.FailureReason}）");
+            }
+            else frames.Meter.Encoder = "已请求硬件加速 · 系统未报告实际编码设备";
             var writing = result.TranscodeAsync();
             ready.TrySetResult();
             await writing;
