@@ -501,7 +501,10 @@
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE7F4;" />
                                     <TextBlock Grid.Column="1" Text="设备检测与试录" VerticalAlignment="Center" />
-                                    <Button Grid.Column="2" Content="检测设备" Click="InspectDevices" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="GuideButton" Content="录制引导" Click="ReopenGuide" IsEnabled="False" />
+                                        <Button Content="检测设备" Click="InspectDevices" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">

@@ -135,6 +135,7 @@ public sealed partial class MainWindow : Window
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
         if (warning != null) ShowError(warning);
+        bool first = warning == null && !File.Exists(AppSettings.DefaultPath);
         var devices = new List<Device> { new(null, "系统默认输入") };
         try
         {
@@ -151,6 +152,10 @@ public sealed partial class MainWindow : Window
         if (!devices.Any(d => d.Id == id)) devices.Add(new(id, "已选设备不可用，请重新选择"));
         Devices.ItemsSource = devices;
         Devices.SelectedItem = devices.First(d => d.Id == id);
+        GuideButton.IsEnabled = true;
+        if (!AppWindow.IsVisible || captureBusy) return;
+        if (first) await RecordingGuideAsync();
+        if (!exiting) OfferSetupPlugins();
     }
 
     private void Render(RecorderSnapshot snapshot)
@@ -622,14 +627,57 @@ public sealed partial class MainWindow : Window
         if (!updating && Devices.SelectedItem is Device device && device.Id != current.Settings.MicrophoneDeviceId)
             await Configure(current.Settings with { MicrophoneDeviceId = device.Id });
     }
+    private async void ReopenGuide(object sender, RoutedEventArgs args) => await RecordingGuideAsync();
+
+    private async Task RecordingGuideAsync()
+    {
+        if (captureBusy) { ShowError("请在录制结束后调整音源和目录。"); return; }
+        var panel = new StackPanel { Spacing = 12, Width = 380 };
+        var mic = new ComboBox { Header = "我的麦克风", ItemsSource = Devices.ItemsSource, SelectedItem = Devices.SelectedItem,
+            HorizontalAlignment = HorizontalAlignment.Stretch };
+        var folder = new TextBlock { Text = current.Settings.OutputDirectory, TextWrapping = TextWrapping.Wrap };
+        var change = new Button { Content = "选择保存目录" };
+        var consent = new CheckBox { Content = "通话接通后询问是否录制", IsChecked = current.Settings.AutoRecordEnabled };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "请先征得通话参与者同意。仅在你确认后录制通话应用的声音和麦克风，可能包含该应用的提示音。" };
+        panel.Children.Add(message);
+        panel.Children.Add(mic);
+        panel.Children.Add(change);
+        panel.Children.Add(folder);
+        panel.Children.Add(consent);
+        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "试录需在设备检测页手动开始。可随时从设置重新打开引导。" });
+        var dialog = new ContentDialog { Title = "准备录制", Content = panel, PrimaryButtonText = "保存并去试录",
+            SecondaryButtonText = "仅保存", CloseButtonText = "跳过", DefaultButton = ContentDialogButton.Close };
+        change.Click += async (_, _) =>
+        {
+            try { if (await PickRecordingFolderAsync() is { } path) folder.Text = path; }
+            catch (Exception e) when (LibraryError(e)) { message.Text = "无法选择目录 · " + e.Message; }
+        };
+        var result = await ShowDialogAsync(dialog);
+        if (exiting) return;
+        if (result == ContentDialogResult.None)
+        {
+            if (!File.Exists(AppSettings.DefaultPath)) await Configure(current.Settings);
+            return;
+        }
+        if (mic.SelectedItem is not Device device || !await Configure(current.Settings with { OutputDirectory = folder.Text,
+            MicrophoneDeviceId = device.Id, AutoRecordEnabled = consent.IsChecked == true })) return;
+        Devices.SelectedItem = device;
+        if (result == ContentDialogResult.Primary && !exiting) InspectDevices(GuideButton, new RoutedEventArgs());
+    }
+
+    private async Task<string?> PickRecordingFolderAsync()
+    {
+        var picker = new FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFolderAsync())?.Path;
+    }
+
     private async void ChooseDirectory(object sender, RoutedEventArgs e)
     {
         try
         {
-            var picker = new FolderPicker();
-            picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            if (await picker.PickSingleFolderAsync() is { } folder) await Configure(current.Settings with { OutputDirectory = folder.Path });
+            if (await PickRecordingFolderAsync() is { } folder) await Configure(current.Settings with { OutputDirectory = folder });
         }
         catch (Exception ex) { ShowError("无法选择目录 · " + ex.Message); }
     }
