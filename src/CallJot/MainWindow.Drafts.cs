@@ -22,7 +22,8 @@ public sealed partial class MainWindow
             var quote = LibraryText("");
             quote.MaxLines = 4;
             var reset = new Button { Content = "按当前章节重新生成" };
-            var body = new StackPanel { Width = 402, Spacing = 8, Children = { tree, name, quote, reset } };
+            var export = new CheckBox { Content = "保存时另存带时码的 Markdown 树" };
+            var body = new StackPanel { Width = 402, Spacing = 8, Children = { tree, name, quote, reset, export } };
             var dialog = new ContentDialog { Title = "通话思维导图", PrimaryButtonText = "保存导图", SecondaryButtonText = "保存并回听",
                 CloseButtonText = "取消", Content = new ScrollViewer { MaxHeight = 465, Content = body } };
             TreeViewNode Build(MapNode node)
@@ -66,6 +67,12 @@ public sealed partial class MainWindow
             var saved = tree.RootNodes.Select(Read).ToArray();
             var line = tree.SelectedNode is { } selected ? lines[lookup[selected]] : null;
             await WriteLibrary(() => Task.Run(() => db.SaveOutline(draft, saved)));
+            if (export.IsChecked == true && !shielded && !exiting && await PickFolder("导出思维导图") is { } folder)
+            {
+                Settings.NetworkPolicy.RequireLocal(folder);
+                var path = Path.Combine(folder, $"通话导图-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..5]}.md");
+                await File.WriteAllTextAsync(path, CallDrafts.Markdown(draft, saved));
+            }
             if (result == ContentDialogResult.Secondary && line != null && !shielded && !exiting) PlayAt(line.StartMs);
             else ShowError("已保存本版本导图");
         }

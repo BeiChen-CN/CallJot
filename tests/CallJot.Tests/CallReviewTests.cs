@@ -38,6 +38,9 @@ public class CallReviewTests
         db.SaveOutline(draft, nodes);
         Assert.AreEqual("修改标题", db.Outline(draft)[0].Text);
         Assert.AreEqual(draft.Lines[0].Id, db.Outline(draft)[0].Children[0].Line);
+        var markdown = CallDrafts.Markdown(draft, db.Outline(draft));
+        Assert.Contains("修改标题", markdown);
+        Assert.Contains("00:00:25", markdown);
         nodes[0] = nodes[0] with { Line = Guid.NewGuid() };
         Assert.ThrowsExactly<InvalidDataException>(() => db.SaveOutline(draft, nodes));
         string reply = CallDrafts.Reply("小林", "正式", draft.Lines[..1]);
@@ -45,6 +48,39 @@ public class CallReviewTests
         Assert.Contains("本周五报价2.5万元。暂不签约。", reply);
         Assert.DoesNotContain("确认交付时间", reply);
         Assert.ThrowsExactly<InvalidOperationException>(() => CallDrafts.Reply("", "简短", Array.Empty<TranscriptLine>()));
+    }
+
+    [TestMethod]
+    public void RepeatedRestoreKeepsMapChaptersTasksAndProjectOwnershipPerCopy()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var original = Sample("周五交付");
+        db.Import(original.File);
+        var draft = original.Draft!;
+        db.SaveVersion(draft);
+        db.SaveChapters(draft, db.Chapters(draft), false);
+        var nodes = db.Outline(draft);
+        nodes[0] = nodes[0] with { Text = "复盘" };
+        db.SaveOutline(draft, nodes);
+        var task = Commitment.From(draft, draft.Lines[0], original.File.Created);
+        db.ConfirmTask(task);
+        db.TrackPromise(task, "交付目标");
+        db.SaveCard(original, "进展", false);
+        db.SetProject("首期", new HashSet<Guid> { original.File.RecordingId });
+        var archive = Path.Combine(folder.FullName, "portable.zip");
+        db.Backup(archive, new());
+        db.Restore(archive, folder.FullName);
+        var copies = db.Review(ProjectReview.AllDates(db.ProjectMembers("首期")));
+        Assert.HasCount(2, copies);
+        foreach (var copy in copies)
+        {
+            Assert.AreEqual("进展", copy.Card);
+            var v = copy.Draft!;
+            Assert.AreEqual("复盘", db.Outline(v)[0].Text);
+            Assert.AreEqual(v.Lines[0].Id, db.Outline(v)[0].Line);
+            Assert.AreEqual(v.Lines[0].Id, copy.Tasks.Single().LineId);
+            Assert.AreEqual("交付目标", db.PromiseTopic(copy.Tasks.Single()));
+        }
     }
 
     [TestMethod]

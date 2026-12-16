@@ -32,6 +32,22 @@ internal static class CallDrafts
         return nodes.ToArray();
     }
 
+    internal static string Markdown(TranscriptVersion version, MapNode[] nodes)
+    {
+        var lines = version.Lines.ToDictionary(l => l.Id);
+        var text = new StringBuilder("# 通话思维导图\n");
+        void Append(MapNode node, string indent)
+        {
+            if (!lines.TryGetValue(node.Line, out var line)) throw new InvalidDataException("导图缺少原句。");
+            text.Append(indent).Append("- ");
+            TranscriptExport.AppendMarkdown(text, node.Text.ReplaceLineEndings(" "));
+            text.Append(" · ").AppendLine(RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs)));
+            foreach (var child in node.Children) Append(child, indent + "  ");
+        }
+        foreach (var root in nodes) Append(root, "");
+        return text.ToString();
+    }
+
     internal static string Reply(string recipient, string tone, IReadOnlyList<TranscriptLine> selection)
     {
         if (selection.Count == 0) throw new InvalidOperationException("请先选择需要核实的原句。");

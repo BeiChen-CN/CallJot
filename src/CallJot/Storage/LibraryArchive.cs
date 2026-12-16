@@ -16,7 +16,7 @@ internal sealed partial class LibraryDatabase
 {
     // Only logical records cross the archive boundary. Paths are leaf names, never source directories.
     private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls,
-        ArchivedImage[]? BookmarkImages = null, SummaryRevision[]? Summaries = null);
+        ArchivedImage[]? BookmarkImages = null, SummaryRevision[]? Summaries = null, ArchivedReview[]? Reviews = null);
     private sealed record ArchivedImage(Guid MediaId, long Ticks, bool Hidden, int Bytes, string Sha256);
     private const int MaxImageBytes = 64 * 1024 * 1024; // Capture limits all pictures in a call to 64 MiB.
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
@@ -67,7 +67,7 @@ internal sealed partial class LibraryDatabase
                             first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null,
                             new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
                     }).ToArray();
-                    var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip), ReadSummaries(db).ToArray());
+                    var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip), ReadSummaries(db).ToArray(), ReviewData(db, calls));
                     ValidateArchive(manifest);
                     using var hash = SHA256.Create();
                     using (var stream = new CryptoStream(zip.CreateEntry("manifest.json", CompressionLevel.NoCompression).Open(),
@@ -179,6 +179,9 @@ internal sealed partial class LibraryDatabase
             var versions = new List<TranscriptVersion>();
             var mediaIds = new Dictionary<Guid, Guid>();
             var versionIds = new Dictionary<Guid, Guid>();
+            var recordingIds = new Dictionary<Guid, Guid>();
+            var versionOwners = new Dictionary<Guid, Guid>();
+            var lineIds = new Dictionary<(Guid, Guid), Guid>();
             var notes = new Dictionary<Guid, Dictionary<long, string>>();
             var buffer = new byte[81920];
             if (Path.Exists(child)) throw new IOException("恢复目录已存在。");
@@ -188,6 +191,7 @@ internal sealed partial class LibraryDatabase
                 foreach (var call in manifest.Calls)
                 {
                     var recordingId = RestoreId(call.RecordingId);
+                    recordingIds.Add(call.RecordingId, recordingId);
                     foreach (var item in call.Media)
                     {
                         var mediaId = RestoreId(item.MediaId);
@@ -224,9 +228,13 @@ internal sealed partial class LibraryDatabase
                     {
                         var id = RestoreId(version.Id);
                         versionIds.Add(version.Id, id);
-                        if (id != version.Id)
-                            for (int i = 0; i < version.Lines.Length; i++)
-                                version.Lines[i] = version.Lines[i] with { Id = Guid.NewGuid() };
+                        versionOwners.Add(version.Id, call.RecordingId);
+                        for (int i = 0; i < version.Lines.Length; i++)
+                        {
+                            var previous = version.Lines[i];
+                            if (id != version.Id) version.Lines[i] = previous with { Id = Guid.NewGuid() };
+                            lineIds.Add((version.Id, previous.Id), version.Lines[i].Id);
+                        }
                         versions.Add(version with { Id = id, RecordingId = recordingId, MediaId = mediaIds[version.MediaId] });
                     }
                 }
@@ -237,6 +245,7 @@ internal sealed partial class LibraryDatabase
                 foreach (var version in versions) InsertVersion(db, tx, version, seedSummary: !withHistory.Contains(version.Id));
                 foreach (var summary in manifest.Summaries ?? [])
                     InsertSummary(db, tx, summary with { Id = RestoreId(summary.Id), VersionId = versionIds[summary.VersionId] });
+                RestoreReview(db, tx, manifest.Reviews ?? [], recordingIds, versionIds, lineIds, versionOwners);
                 foreach (var image in manifest.BookmarkImages ?? [])
                 {
                     // Keep only one attachment in memory. Never extract an archive path to disk.

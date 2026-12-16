@@ -114,7 +114,7 @@ internal static class TranscriptExport
         return output.ToString();
     }
 
-    private static void AppendMarkdown(StringBuilder output, string text)
+    internal static void AppendMarkdown(StringBuilder output, string text)
     {
         foreach (var c in text.ReplaceLineEndings("\n"))
         {
