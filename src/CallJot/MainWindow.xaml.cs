@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window
         this.coordinator = coordinator;
         this.store = store;
         current = coordinator.Snapshot;
+        plugins = new PluginCatalog(preview: current.Settings.PreviewPlugins);
         InitializeComponent();
         shortcuts = new(HandleShortcut);
         InitializeTranscript();
@@ -105,7 +106,7 @@ public sealed partial class MainWindow : Window
         coordinator.Changed += snapshot => queue.TryEnqueue(() => { if (!exiting) Render(snapshot); });
         coordinator.RecordingSaved += (id, path) => queue.TryEnqueue(() =>
         {
-            if (exiting || !current.Settings.Ai.AutoTranscribe || !plugins.Enabled(ExtensionId.AI)) return;
+            if (exiting || !current.Settings.ActiveAi.AutoTranscribe || !plugins.Enabled(ExtensionId.AI)) return;
             automaticTranscripts[path] = id;
             ReloadList();
         });
@@ -138,6 +139,8 @@ public sealed partial class MainWindow : Window
         ApplyLanguage(current.Settings.English);
         InitializeHostUpdate();
         InitializePrivacy();
+        compressionTimer.Tick += CompressNext;
+        RefreshCompression();
         CheckRecovery();
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
@@ -190,10 +193,12 @@ public sealed partial class MainWindow : Window
         if (recoveryWindow != null) recoveryWindow.PreviewEnabled = !busy;
         SourceButton.IsEnabled = Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
         var preset = snapshot.Settings.Recording;
-        RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
+        RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.OutputSampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
         if (busy != captureBusy && ai is IBackgroundTranscriber background) background.SetRecording(busy);
+        if (busy != captureBusy) PluginChannel.IsEnabled = !busy && installationTokens.Count == 0 && batchUpdate == null;
         captureBusy = busy;
         if (busy) clipExport?.Cancel();
+        if (busy) compression?.Cancel();
         activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch
         {
@@ -595,7 +600,7 @@ public sealed partial class MainWindow : Window
         ai?.SetFiles(files);
         if (automaticTranscripts.Count != 0 && !failed)
         {
-            if (current.Settings.Ai.AutoTranscribe && Database != null && plugins.Enabled(ExtensionId.AI))
+            if (current.Settings.ActiveAi.AutoTranscribe && Database != null && plugins.Enabled(ExtensionId.AI))
             {
                 LoadAi();
                 if (ai is IAutomaticTranscriber automatic)
@@ -901,7 +906,7 @@ public sealed partial class MainWindow : Window
     {
         if (diagnostics == null)
         {
-            diagnostics = new(detector);
+            diagnostics = new(detector, plugins);
             diagnostics.Closed += (_, _) => diagnostics = null;
         }
         diagnostics.Activate();
@@ -965,6 +970,8 @@ public sealed partial class MainWindow : Window
     {
         exiting = true;
         StopCaptions();
+        compressionTimer.Stop();
+        compression?.Cancel();
         inactivity.Stop();
         clipExport?.Cancel();
         activeSearch?.Cancel();
@@ -979,7 +986,7 @@ public sealed partial class MainWindow : Window
         Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(captionWork).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
-        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork);
+        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork, compressionWork);
         island.Dispose();
         panel?.Shutdown();
         prompt?.Dismiss();

@@ -65,7 +65,7 @@ internal sealed class RecordingStore(LibraryDatabase? library = null)
             .OrderByDescending(f => f.LastWriteTimeUtc).Select(Read).ToArray();
     }
 
-    internal static bool Supports(string extension) => extension.ToLowerInvariant() is ".wav" or ".mp3" or ".m4a" or ".mp4" or ".wmv";
+    internal static bool Supports(string extension) => extension.ToLowerInvariant() is ".wav" or ".mp3" or ".m4a" or ".flac" or ".opus" or ".mp4" or ".wmv";
 
     internal static RecordingFile Read(FileInfo file)
     {
@@ -83,7 +83,7 @@ internal sealed class RecordingStore(LibraryDatabase? library = null)
             }
             else
             {
-                using var reader = new MediaFoundationReader(path);
+                using WaveStream reader = Audio.OpusStream.IsOpus(path) ? new Audio.OpusStream(path) : new MediaFoundationReader(path);
                 duration = reader.TotalTime;
                 if (duration <= TimeSpan.Zero) throw new InvalidDataException();
             }

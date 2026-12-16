@@ -17,14 +17,13 @@ internal static class WaveformReader
     {
         token.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bins);
-        var extension = Path.GetExtension(path.AsSpan());
-        bool compressed = extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".m4a", StringComparison.OrdinalIgnoreCase);
+        var extension = Path.GetExtension(path);
+        bool compressed = extension.ToLowerInvariant() is ".mp3" or ".m4a" or ".flac" or ".opus";
         using var file = compressed ? null : File.OpenRead(path);
         try
         {
             token.ThrowIfCancellationRequested();
-            using WaveStream reader = file == null
+            using WaveStream reader = Audio.OpusStream.IsOpus(path) ? new Audio.OpusStream(path) : file == null
                 ? new MediaFoundationReader(path, new() { SingleReaderObject = true })
                 : new WaveFileReader(file);
             var format = reader.WaveFormat;

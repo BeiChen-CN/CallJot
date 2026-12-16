@@ -8,7 +8,11 @@ internal sealed record AppSettings
     public bool Offline { get; init; }
     public bool English { get; init; }
     public int RetentionDays { get; init; }
+    public int CompressionDays { get; init; }
     public bool RequireHello { get; init; }
+    public bool PreviewPlugins { get; init; }
+    public ModelSettings PreviewAi { get; init; } = new();
+    internal ModelSettings ActiveAi => PreviewPlugins ? PreviewAi : Ai;
     public VaultSettings Vault { get; init; } = new();
     public ContactList Contacts { get; init; } = [];
     public ShortcutSettings Shortcuts { get; init; } = new();
@@ -29,8 +33,10 @@ internal sealed record AppSettings
             var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
             if (settings == null || string.IsNullOrWhiteSpace(settings.OutputDirectory) || !Path.IsPathFullyQualified(settings.OutputDirectory))
                 throw new JsonException("录音目录无效");
-            if (settings.Ai is not { Url: not null, Model: not null, Hotwords: not null } || !Enum.IsDefined(settings.Ai.Mode) ||
-                settings.Ai.SpeechService is { Url: null } or { Model: null } || settings.Ai.SummaryService is { Url: null } or { Model: null })
+            static bool Invalid(ModelSettings? ai) => ai is not { Url: not null, Model: not null, Hotwords: not null } || !Enum.IsDefined(ai.Mode) ||
+                ai.SpeechService is { Url: null } or { Model: null } || ai.SummaryService is { Url: null } or { Model: null };
+            if (Invalid(settings.PreviewAi)) settings = settings with { PreviewPlugins = false, PreviewAi = new() };
+            if (Invalid(settings.Ai))
                 throw new JsonException("AI 配置无效");
             if (settings.Recording is not { Valid: true })
             {

@@ -8,7 +8,7 @@ internal static class ListeningPreview
     {
         token.ThrowIfCancellationRequested();
         using WaveStream reader = Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase)
-            ? new WaveFileReader(path) : new MediaFoundationReader(path, new() { SingleReaderObject = true });
+            ? new WaveFileReader(path) : Audio.OpusStream.IsOpus(path) ? new Audio.OpusStream(path) : new MediaFoundationReader(path, new() { SingleReaderObject = true });
         var input = reader.ToSampleProvider();
         int channels = input.WaveFormat.Channels, rate = input.WaveFormat.SampleRate;
         if (channels is < 1 or > 2 || rate is < 8000 or > 192000) throw new InvalidDataException("暂不支持该音频格式");

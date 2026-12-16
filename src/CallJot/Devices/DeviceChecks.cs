@@ -73,6 +73,7 @@ internal sealed record DeviceChecks(DeviceCheck Input, DeviceCheck Permission, D
     private static async Task<DeviceCheck> EncoderAsync(string format)
     {
         if (format == "WAV") return new("WAV · 内置 PCM");
+        if (format == "OPUS") return new("Opus · 内置编码与解码");
         try
         {
             var query = new CodecQuery();
@@ -83,6 +84,7 @@ internal sealed record DeviceChecks(DeviceCheck Input, DeviceCheck Permission, D
             {
                 "MP3" => await Has(CodecKind.Audio, CodecSubtypes.AudioFormatMP3),
                 "M4A" => await Has(CodecKind.Audio, CodecSubtypes.AudioFormatAac),
+                "FLAC" => await Has(CodecKind.Audio, CodecSubtypes.AudioFormatFlac),
                 "MP4" => await Has(CodecKind.Video, CodecSubtypes.VideoFormatH264) &&
                          await Has(CodecKind.Audio, CodecSubtypes.AudioFormatAac),
                 "WMV" => await Has(CodecKind.Video, CodecSubtypes.VideoFormatWmv3) &&

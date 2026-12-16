@@ -31,6 +31,7 @@ internal sealed record HostInstallation(bool Installed, bool Bundled)
 
     internal ReleaseAsset Choose(ReleaseIndex release)
     {
+        if (release.Preview) throw new InvalidDataException("正式版主程序不接受测试通道的安装包。");
         if (release.Version <= Updates.Current) throw new InvalidDataException("只能安装更高版本的主程序");
         string name = Package;
         ReleaseAsset? match = null;

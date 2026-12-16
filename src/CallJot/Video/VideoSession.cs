@@ -25,8 +25,9 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     internal double OutputSkewMs => movie?.OutputSkewMs ?? 0;
     internal bool IsMinimized => !frames.Closed && CallDetector.GetWindowThreadProcessId(hwnd, out int pid) != 0 && pid == windowPid && IsIconic(hwnd);
     [System.Runtime.InteropServices.DllImport("user32")] private static extern bool IsIconic(nint handle);
-    internal Func<string>? NextSegment { get; set; }
-    internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromMinutes(2);
+    internal Func<long, string>? NextSegment { get; set; }
+    internal TimeSpan CheckpointInterval { get; set; } = TimeSpan.FromMinutes(2);
+    internal long FinalSegmentFrames => movie?.WrittenFrames ?? 0;
 
     public event Action<Exception>? Failed;
     public event Action<float, float>? Levels;
@@ -91,7 +92,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
             if (current.WrittenFrames < limit || NextSegment == null) break;
             offset += current.WrittenFrames;
             if (ending && new FileInfo(wav!).Length < offset * 4 + 3840) break;
-            path = NextSegment();
+            path = NextSegment(current.WrittenFrames);
         }
     }
 
@@ -133,8 +134,8 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
         try { frames.Dispose(); } catch (Exception ex) { Fail(ex); }
         if (wav != null)
         {
-            if (failure == null && KeepAudio && new FileInfo(wav).Length > 46) return;
-            if (failure == null || new FileInfo(wav).Length <= 46) File.Delete(wav);
+            if (failure == null && KeepAudio && new FileInfo(wav).Length > Recording.SegmentPolicy.HeaderBytes) return;
+            if (failure == null || new FileInfo(wav).Length <= Recording.SegmentPolicy.HeaderBytes) File.Delete(wav);
             else
             {
                 var recovery = Path.ChangeExtension(wav, null);

@@ -13,6 +13,26 @@ internal static class Updates
         return new Version(version.Major, version.Minor, version.Build);
     }
 
+    internal static async Task<Version> LatestPreviewAsync(CancellationToken token)
+    {
+        using var access = Settings.NetworkPolicy.Begin(token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/BeiChen-CN/CallJot/releases?per_page=30");
+        request.Headers.UserAgent.ParseAdd($"CallJot/{Current}");
+        using var response = await Client.SendAsync(request, access.Token);
+        response.EnsureSuccessStatusCode();
+        using var releases = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(access.Token));
+        Version? best = null;
+        foreach (var entry in releases.RootElement.EnumerateArray())
+        {
+            if (!entry.GetProperty("prerelease").GetBoolean() || entry.GetProperty("draft").GetBoolean()) continue;
+            var tag = entry.GetProperty("tag_name").GetString();
+            if (tag is not { Length: > 9 } || !tag.EndsWith("-preview", StringComparison.Ordinal) ||
+                !Version.TryParse(tag[1..^8], out var version) || version.Build < 0 || $"v{version}-preview" != tag) continue;
+            if (version > best) best = version;
+        }
+        return best ?? throw new InvalidDataException("暂时没有可用的签名测试版。");
+    }
+
     internal static async Task<Version> LatestAsync(CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Head, Repository + "/releases/latest");

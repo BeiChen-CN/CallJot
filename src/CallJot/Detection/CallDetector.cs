@@ -118,7 +118,7 @@ internal sealed class CallDetector
     {
         CallSource.Weixin => new WeixinAdapter(rules),
         CallSource.QQ => new QqAdapter(),
-        CallSource.TencentMeeting or CallSource.Feishu => new MeetingAdapter(source),
+        CallSource.TencentMeeting or CallSource.Feishu or CallSource.DingTalk => new MeetingAdapter(source),
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
@@ -126,7 +126,8 @@ internal sealed class CallDetector
     internal static void VerifyTarget(CallIdentity id, CallDetails expected, bool video, DetectionRules rules)
     {
         var enabled = new SourceSettings { Weixin = id.Source == CallSource.Weixin, QQ = id.Source == CallSource.QQ,
-            TencentMeeting = id.Source == CallSource.TencentMeeting, Feishu = id.Source == CallSource.Feishu };
+            TencentMeeting = id.Source == CallSource.TencentMeeting, Feishu = id.Source == CallSource.Feishu,
+            DingTalk = id.Source == CallSource.DingTalk };
         var root = new ProcessRoot(id.RootProcessId, id.RootStartedUtc, id.Source);
         var windows = WindowsByRoot(enabled, out var owners, out _);
         if (windows.TryGetValue(root, out var handles) && handles.Contains(expected.Window))
@@ -212,7 +213,7 @@ internal sealed class CallDetector
         out Dictionary<int, ProcessRoot> processRoots, out HashSet<int>? inaccessible)
     {
         inaccessible = null;
-        if (!options.Weixin && !options.QQ && !options.TencentMeeting && !options.Feishu)
+        if (!options.Weixin && !options.QQ && !options.TencentMeeting && !options.Feishu && !options.DingTalk)
         {
             processRoots = [];
             return [];
@@ -226,12 +227,7 @@ internal sealed class CallDetector
         do
         {
             parents[item.Pid] = item.Parent;
-            CallSource source;
-            if (options.Weixin && item.Image.Equals(CallSource.Weixin.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.Weixin;
-            else if (options.QQ && item.Image.Equals(CallSource.QQ.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.QQ;
-            else if (options.TencentMeeting && item.Image.Equals(CallSource.TencentMeeting.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.TencentMeeting;
-            else if (options.Feishu && item.Image.Equals(CallSource.Feishu.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.Feishu;
-            else continue;
+            if (options.MatchImage(item.Image) is not { } source) continue;
             try
             {
                 using var process = Process.GetProcessById(item.Pid);

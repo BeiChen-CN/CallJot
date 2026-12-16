@@ -53,6 +53,16 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRule
         !Observation.ReadSucceeded || Observation.IsHidden || Observation.IsMinimized ? 4 :
         RecheckingEnd ? 3 : sample.Status.Phase == CallPhase.Pending ? 2 : sample.Status.Phase == CallPhase.Connected ? 1 : 0;
 
+    private string? DingTalkHint => Observation.QqEvidence switch
+    {
+        QqEvidence.OtherPage when !Observation.ReadSucceeded => "检测到多个钉钉通话或会议窗口，无法确定录制目标。请只保留一个。",
+        QqEvidence.OtherPage => "钉钉已离开通话或会议界面。",
+        QqEvidence.Inactive => "钉钉正在等待接通、预览或已结束，或窗口内的通话控件有冲突。",
+        _ when Observation.ReadSucceeded && !Observation.WindowExists => "未匹配钉钉独立通话或会议窗口。请检查客户端版本和窗口结构。",
+        _ when Observation.ReadSucceeded && !Observation.DurationReady => "请显示钉钉通话或会议窗口中的计时、麦克风和挂断或离会按钮。",
+        _ => null
+    };
+
     private string? QqHint => sample.Status.Root.Source is CallSource.Feishu or CallSource.TencentMeeting
         ? Observation.DurationReady ? null : $"无法确认{App}通话，请只保留一个独立通话窗口，并显示计时、麦克风和离开按钮。"
         : Observation.QqEvidence switch
@@ -71,6 +81,7 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRule
     internal string? Advice => sample.Status.IsStale ? $"超过 {rules.StaleAfter.TotalSeconds} 秒无法确认状态，仍保留通话。请恢复{App}通话窗口。" :
         RecheckingEnd ? $"正在复核通话是否结束，窗口或计时控件连续消失 {rules.EndGrace.TotalSeconds} 秒后解除接通。" :
         Observation.IsHidden || Observation.IsMinimized ? $"请恢复{App}通话窗口，让计时控件可见。" :
+        sample.Status.Root.Source == CallSource.DingTalk && DingTalkHint is { } dingTalk ? dingTalk :
         !Observation.ReadSucceeded ? $"读取窗口失败，请确认{App}与录音软件的运行权限一致。" :
         QqHint is { } hint ? hint :
         sample.Status.Phase != CallPhase.Pending ? null :
@@ -87,7 +98,8 @@ internal sealed class DiagnosticReport(DetectionRules rules)
 
     internal string RuleStatus => $"微信规则 · {rules.Status}。每 0.5 秒采样，计时控件连续 {rules.ConfirmationSamples} 次就绪后确认接通。" +
         $"结束复核 {rules.EndGrace.TotalSeconds} 秒，状态不可读 {rules.StaleAfter.TotalSeconds} 秒后提示。" +
-        (Current?.SourceNames.Contains("QQ", StringComparison.Ordinal) == true ? "\nQQ NT 试验规则 · 连续两次检测到计时和挂断按钮后确认接通。" : "");
+        (Current?.SourceNames.Contains("QQ", StringComparison.Ordinal) == true ? "\nQQ NT 试验规则 · 连续两次检测到计时和挂断按钮后确认接通。" : "") +
+        (Current?.SourceNames.Contains("钉钉", StringComparison.Ordinal) == true ? "\n钉钉试验规则 · 尚未实机验证。独立窗口内连续两次检测到计时、麦克风和挂断或离会按钮后确认接通。" : "");
     private const int Capacity = 40;
     private readonly Queue<(DateTimeOffset Time, int? Pid, string State)> changes = new(Capacity);
     internal DetectorSample? Current { get; private set; }

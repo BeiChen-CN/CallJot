@@ -23,6 +23,7 @@ public sealed partial class MainWindow
         if (button.DataContext is not RecordingFile file || Database is not { } db) return;
         var menu = new MenuFlyout();
         AddAction(menu, "查看逐字稿与导出", "\uE8A5", () => OpenTranscriptAsync(file));
+        AddAction(menu, "裁剪、合并与转码…", "\uE8C6", file.Playable && !captureBusy ? () => EditMediaAsync(file) : null);
         AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
         AddAction(menu, "关联联系人", "\uE77B", () => ManageContacts(file));
         AddAction(menu, "标题、标签和收藏", "\uE8EC", () => ManageLabels(db, file));
@@ -206,7 +207,7 @@ public sealed partial class MainWindow
     private async Task ImportMediaAsync(LibraryDatabase db)
     {
         var picker = new FileOpenPicker();
-        foreach (string extension in new[] { ".wav", ".mp3", ".m4a", ".mp4", ".wmv" }) picker.FileTypeFilter.Add(extension);
+        foreach (string extension in new[] { ".wav", ".mp3", ".m4a", ".flac", ".opus", ".mp4", ".wmv" }) picker.FileTypeFilter.Add(extension);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var files = await picker.PickMultipleFilesAsync();
         if (files.Count == 0 || exiting) return;
@@ -265,6 +266,7 @@ public sealed partial class MainWindow
         AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
         AddAction(menu, "分组与批量整理", "\uE762", db == null ? null : () => OrganizeAsync(db));
         AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
+        AddAction(menu, "历史录音自动压缩…", "\uE74E", db == null ? null : () => CompressionSettingsAsync(db));
         AddAction(menu, "笔记库自动归档…", "\uE8B7", db == null ? null : ConfigureVaultAsync);
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -486,7 +488,8 @@ public sealed partial class MainWindow
         {
             var settings = await Task.Run(() => db.Restore(path, folder, password));
             settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources,
-                Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello, Vault = current.Settings.Vault };
+                Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello, Vault = current.Settings.Vault,
+                PreviewPlugins = current.Settings.PreviewPlugins, PreviewAi = current.Settings.PreviewAi };
             if (exiting) return;
             var local = current.Settings.Ai;
             settings = settings with { Ai = settings.Ai.RestoreServices(local) };

@@ -51,7 +51,8 @@ internal static class ClipExport
             }
             else
             {
-                using var reader = new AudioFileReader(file.Path);
+                using WaveStream reader = Audio.OpusStream.IsOpus(file.Path) ? new Audio.OpusStream(file.Path) : new AudioFileReader(file.Path);
+                var samples = reader.ToSampleProvider();
                 int channels = reader.WaveFormat.Channels, rate = reader.WaveFormat.SampleRate;
                 reader.CurrentTime = from;
                 long remaining = (long)Math.Round((until - from).TotalSeconds * rate) * channels;
@@ -62,7 +63,7 @@ internal static class ClipExport
                     while (remaining > 0)
                     {
                         token.ThrowIfCancellationRequested();
-                        int read = reader.Read(buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length)));
+                        int read = samples.Read(buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length)));
                         if (read == 0) break;
                         writer.WriteSamples(buffer, 0, read);
                         remaining -= read;

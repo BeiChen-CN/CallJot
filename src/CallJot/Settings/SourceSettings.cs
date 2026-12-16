@@ -20,11 +20,12 @@ internal sealed record SourceSettings
     public bool QQ { get; init; }
     public bool TencentMeeting { get; init; }
     public bool Feishu { get; init; }
+    public bool DingTalk { get; init; }
     public IgnoreRule[] Rules { get; init; } = [];
 
     public bool Equals(SourceSettings? other) => ReferenceEquals(this, other) ||
         other != null && Weixin == other.Weixin && QQ == other.QQ && TencentMeeting == other.TencentMeeting &&
-        Feishu == other.Feishu && Rules.AsSpan().SequenceEqual(other.Rules);
+        Feishu == other.Feishu && DingTalk == other.DingTalk && Rules.AsSpan().SequenceEqual(other.Rules);
 
     public override int GetHashCode()
     {
@@ -33,11 +34,20 @@ internal sealed record SourceSettings
         hash.Add(QQ);
         hash.Add(TencentMeeting);
         hash.Add(Feishu);
+        hash.Add(DingTalk);
         foreach (var rule in Rules) hash.Add(rule);
         return hash.ToHashCode();
     }
 
-    internal string Labels => string.Join("、", Enum.GetValues<CallSource>().Where(Enabled).Select(source => source.Label()));
+    private static readonly CallSource[] Sources = Enum.GetValues<CallSource>();
+    internal string Labels => string.Join("、", Sources.Where(Enabled).Select(source => source.Label()));
+
+    internal CallSource? MatchImage(string image)
+    {
+        foreach (var source in Sources)
+            if (Enabled(source) && image.Equals(source.Image(), StringComparison.OrdinalIgnoreCase)) return source;
+        return null;
+    }
 
     internal bool Enabled(CallSource source) => source switch
     {
@@ -45,6 +55,7 @@ internal sealed record SourceSettings
         CallSource.QQ => QQ,
         CallSource.TencentMeeting => TencentMeeting,
         CallSource.Feishu => Feishu,
+        CallSource.DingTalk => DingTalk,
         _ => false
     };
 

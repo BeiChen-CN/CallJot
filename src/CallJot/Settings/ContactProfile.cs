@@ -40,7 +40,7 @@ internal sealed record ContactProfile
         foreach (var p in profiles)
         {
             if (p == null || p.Id == Guid.Empty || !ids.Add(p.Id) || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 64 ||
-                p.Name.Any(char.IsControl) || p.Source is not ("微信" or "QQ" or "飞书" or "腾讯会议" or "本地") || p.Account == null ||
+                p.Name.Any(char.IsControl) || p.Source is not ("微信" or "QQ" or "飞书" or "腾讯会议" or "钉钉" or "本地") || p.Account == null ||
                 p.Tags is not { Length: <= 256 } || p.Note is not { Length: <= 2048 } || p.Vocabulary is not { Length: <= 512 } ||
                 p.Template is not { Length: <= 4096 } || p.Folder == null || p.Avatar == null ||
                 p.Folder.Length > 0 && (!Path.IsPathFullyQualified(p.Folder) || NetworkPolicy.IsNetworkPath(p.Folder)) ||

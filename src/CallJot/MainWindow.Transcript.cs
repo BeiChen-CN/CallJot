@@ -356,6 +356,25 @@ public sealed partial class MainWindow
         await ShowDialogAsync(new ContentDialog { Title = "原稿对照", Content = list, CloseButtonText = "关闭" });
     }
 
+    private async void ProcessTranscript(object sender, RoutedEventArgs args)
+    {
+        if (version is not { } draft || transcriptFile is not { } file || exiting || shielded) return;
+        if (!plugins.Enabled(ExtensionId.TextCleanup)) { Nav.SelectedItem = PluginsItem; ShowError("请安装逐字稿空格整理插件。"); return; }
+        try
+        {
+            if (!await ConfirmLibrary("整理空格？", "仅将此版本的分句文本、标识和时码传给已安装的处理器。保存前可查看结果。", "处理") ||
+                exiting || shielded || version != draft) return;
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var processor = plugins.Load<ITextProcessor>(ExtensionId.TextCleanup);
+            var output = await Task.Run(() => TextProcessing.ApplyAsync(draft, processor, file.Contact, cancel.Token), cancel.Token).WaitAsync(cancel.Token);
+            if (exiting || shielded || version != draft) return;
+            if (output == draft) { ShowError("未发现多余空格，未创建新版本。"); return; }
+            if (await ConfirmLibrary("保存处理结果为新版本？", output.Text, "另存版本") && !exiting && !shielded && version == draft)
+                await SaveRevisionAsync(output, null);
+        }
+        catch (Exception error) { if (!exiting && !shielded) ShowError("处理失败，原稿已保留 · " + error.Message); }
+    }
+
     private async void ExportTimeline(object sender, RoutedEventArgs e)
     {
         if (version is not { } selected || transcriptFile is not { } file || sender is not MenuFlyoutItem { Tag: string extension }) return;

@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace CallJot.Plugins;
 
 internal sealed class PluginServices(Func<LibraryDatabase?>? library = null, Action? refresh = null,
-    Action<RecordingFile, Guid?>? openTranscript = null, Action<RecordingFile, TimeSpan, TimeSpan>? exportClip = null)
+    Action<RecordingFile, Guid?>? openTranscript = null, Action<RecordingFile, TimeSpan, TimeSpan>? exportClip = null, bool preview = false)
     : IPluginServices, ITranscriptHost, ITranscriptViewer, IClipHost
 {
     internal static PluginServices Instance { get; } = new();
@@ -16,7 +16,7 @@ internal sealed class PluginServices(Func<LibraryDatabase?>? library = null, Act
     public void RefreshLibrary() => refresh?.Invoke();
     public void OpenTranscript(RecordingFile file, Guid? versionId) => openTranscript?.Invoke(file, versionId);
 
-    public string DataDirectory => UserPaths.Data;
+    public string DataDirectory => preview ? Path.Combine(UserPaths.Data, "Preview") : UserPaths.Data;
     public bool AnimationsEnabled => Appearance.Animations;
     public event Action? AppearanceChanged
     {

@@ -16,6 +16,8 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
     internal string? SavedAudio { get; private set; }
     internal string? AudioWarning { get; private set; }
     private readonly List<TimeSpan> durations = [];
+    private long recordedFrames;
+    internal string? RetainedFolder { get; private set; }
     private readonly object journalLock = new();
     private string folder = "", destination = "";
     private int pid;
@@ -101,19 +103,10 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         Checkpoint(false);
         var file = ReserveSegment();
         var session = active = create();
-        if (session is VideoSession capture)
-            capture.NextSegment = () =>
-            {
-                lock (journalLock)
-                {
-                    durations.Add(capture.CheckpointInterval);
-                    Recorded += capture.CheckpointInterval;
-                    Checkpoint(false);
-                    return ReserveSegment();
-                }
-            };
         if (session is VideoSession movie)
         {
+            movie.CheckpointInterval = SegmentPolicy.VideoInterval(options, movie.CheckpointInterval);
+            movie.NextSegment = NextSegment;
             movie.Preset = options.Quality;
             movie.KeepAudio = options.KeepVideoAudio;
             movie.ConfigureAudio = ConfigureInput;
@@ -121,7 +114,9 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         if (session is CallAudioSession audio)
         {
             ConfigureInput(audio);
-            audio.Quality.AudioTarget(options.Audio, options.SampleRate, options.Bitrate);
+            long frames = SegmentPolicy.AudioFrames(options);
+            if (frames > 0) audio.Segments = new(frames, NextSegment);
+            audio.Quality.AudioTarget(options.Audio, options.OutputSampleRate, options.Bitrate);
         }
         health = new();
         localPeak = remotePeak = 0;
@@ -138,6 +133,25 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         };
         await session.StartAsync(pid, device, file, token);
         device ??= Audio?.Endpoint;
+    }
+
+    // The writer closes the old file before calling back. Bookmarks can arrive concurrently.
+    private string NextSegment(long frames)
+    {
+        lock (journalLock)
+        {
+            RecordFrames(frames);
+            Checkpoint(false);
+            return ReserveSegment();
+        }
+    }
+
+    private void RecordFrames(long frames)
+    {
+        recordedFrames += frames;
+        var end = TimeSpan.FromTicks(recordedFrames * TimeSpan.TicksPerSecond / SegmentPolicy.Rate);
+        durations.Add(end - Recorded);
+        Recorded = end;
     }
 
     private string ReserveSegment()
@@ -166,16 +180,25 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         finally { await session.DisposeAsync(); }
         if (session is VideoSession { KeepAudio: true, AudioPath: { } wav }) rawTracks.Add(wav);
         var path = paths[^1];
-        var duration = video ? Storage.RecordingStore.Read(new FileInfo(path)).Length ?? throw new InvalidDataException("视频分段无法读取")
-            : ValidateAudio(path);
-        durations.Add(duration);
-        Recorded += duration;
+        if (session is VideoSession movie) RecordFrames(movie.FinalSegmentFrames);
+        else if (video)
+        {
+            var duration = Storage.RecordingStore.Read(new FileInfo(path)).Length ?? throw new InvalidDataException("视频分段无法读取");
+            durations.Add(duration);
+            Recorded += duration;
+        }
+        else
+        {
+            using var file = File.OpenRead(path);
+            using var input = OpenCapture(file);
+            RecordFrames(CaptureFrames(input));
+        }
     }
 
     internal static TimeSpan ValidateAudio(string file)
     {
         using WaveStream reader = Path.GetExtension(file).Equals(".wav", StringComparison.OrdinalIgnoreCase)
-            ? new WaveFileReader(file) : new MediaFoundationReader(file);
+            ? new WaveFileReader(file) : OpusStream.IsOpus(file) ? new OpusStream(file) : new MediaFoundationReader(file);
         if (reader.TotalTime <= TimeSpan.Zero || reader.WaveFormat.Channels < 1) throw new InvalidDataException("成品音轨为空");
         var sample = new byte[8192];
         int first = reader.Read(sample, 0, sample.Length);
@@ -198,27 +221,64 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         return reader.TotalTime;
     }
 
-    internal static void JoinWaves(IReadOnlyList<string> files, string destination)
+    private static WaveFileReader OpenCapture(FileStream file)
+    {
+        // A reader can clamp a truncated data chunk to EOF, including at a valid frame boundary.
+        Span<byte> header = stackalloc byte[8];
+        file.ReadExactly(header);
+        if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != file.Length - 8)
+            throw new InvalidDataException("音频段长度与文件头不符，已保留原始分段");
+        file.Position = 0;
+        return new WaveFileReader(file);
+    }
+
+    private static long CaptureFrames(WaveFileReader input)
+    {
+        if (input.WaveFormat is not { Encoding: WaveFormatEncoding.Pcm, SampleRate: SegmentPolicy.Rate,
+                Channels: 2, BitsPerSample: 16, BlockAlign: SegmentPolicy.FrameBytes, AverageBytesPerSecond: SegmentPolicy.Rate * SegmentPolicy.FrameBytes })
+            throw new InvalidDataException("音频段格式不兼容，已保留原始分段");
+        if (input.Length == 0 || input.Length % SegmentPolicy.FrameBytes != 0)
+            throw new InvalidDataException("音频段为空或末帧损坏，已保留原始分段");
+        return input.Length / SegmentPolicy.FrameBytes;
+    }
+
+    internal static void JoinWaves(IReadOnlyList<string> files, string destination, long? expectedFrames = null)
     {
         if (files.Count == 0) throw new InvalidDataException("没有可用的录制段");
-        using var output = File.Create(destination);
-        using var writer = new WaveFileWriter(output, new WaveFormat(48000, 16, 2));
-        byte[] buffer = new byte[65536];
-        foreach (var path in files)
+        const long maxFrames = (uint.MaxValue - SegmentPolicy.HeaderBytes) / SegmentPolicy.FrameBytes;
+        if (expectedFrames > maxFrames) throw new IOException("合并内容超过 WAV 的 4 GB 限制，已保留原始分段");
+        var output = File.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
         {
-            using var input = new WaveFileReader(path);
-            var format = input.WaveFormat;
-            if (format.Encoding != WaveFormatEncoding.Pcm || format.SampleRate != 48000 || format.Channels != 2 ||
-                format.BitsPerSample != 16 || input.Length % 4 != 0 || input.Length == 0)
-                throw new InvalidDataException("音频段格式不兼容");
-            long copied = 0;
-            int read;
-            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            using (output)
+            using (var writer = new WaveFileWriter(output, new WaveFormat(SegmentPolicy.Rate, 16, 2)))
             {
-                writer.Write(buffer, 0, read);
-                copied += read;
+                byte[] buffer = new byte[65536];
+                long frames = 0;
+                foreach (var path in files)
+                {
+                    using var file = File.OpenRead(path);
+                    using var input = OpenCapture(file);
+                    frames += CaptureFrames(input);
+                    if (frames > maxFrames)
+                        throw new IOException("合并内容超过 WAV 的 4 GB 限制，已保留原始分段");
+                    long remaining = input.Length;
+                    while (remaining > 0)
+                    {
+                        int count = (int)Math.Min(buffer.Length, remaining);
+                        input.ReadExactly(buffer.AsSpan(0, count));
+                        writer.Write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                }
+                if (expectedFrames.HasValue && expectedFrames != frames)
+                    throw new InvalidDataException("分段帧数已变化，已保留原始分段");
             }
-            if (copied != input.Length) throw new InvalidDataException("音频段未完整写入");
+        }
+        catch
+        {
+            File.Delete(destination);
+            throw;
         }
     }
 
@@ -235,7 +295,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
             if (failed != null) throw failed;
             if (durations.Count == 0 || durations.Count != paths.Count) throw new InvalidDataException("录制段未正常封尾");
             Checkpoint(true);
-            await CompileAsync();
+            await Task.Run(CompileAsync);
             var length = video ? await MovieTools.ValidateAsync(destination) : ValidateAudio(destination);
             if (Math.Abs((length - Recorded).TotalSeconds) > Math.Max(.55, .15 * paths.Count))
                 throw new InvalidDataException("成品与录制时长不符，已保留临时段");
@@ -256,6 +316,8 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
             bool discard = saved || !Directory.EnumerateFiles(folder).Any(p => p != Path.Combine(folder, RecoveryLog.FileName) && new FileInfo(p).Length > 46);
             lease.Dispose();
             lease = null;
+            if (!discard && (paths.Count > 1 || paths.Count == 1 && Path.GetExtension(paths[0]) != Path.GetExtension(destination)))
+                RetainedFolder = folder;
             if (discard)
             {
                 try
@@ -295,16 +357,21 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
 
     private async Task CompileAsync()
     {
-        bool direct = video || (options.Audio == AudioFormat.Wav && options.SampleRate == 48000);
+        bool direct = video || (options.Audio == AudioFormat.Wav && options.SampleRate == SegmentPolicy.Rate);
+        if (new FileInfo(destination) is { Exists: true, Length: > 0 }) throw new IOException("录制目标已被占用，已保留原始分段");
         if (direct && paths.Count == 1)
         {
             File.Copy(paths[0], destination, true);
             return;
         }
         if (video) { await MovieTools.JoinAsync(paths, destination, options, CancellationToken.None); return; }
-        var wav = direct ? destination : Path.Combine(folder, "merged.wav");
-        if (paths.Count == 1) wav = paths[0];
-        else JoinWaves(paths, wav);
-        if (!direct) AudioExportSession.Encode(wav, destination, options);
+        var wav = paths[0];
+        if (paths.Count > 1)
+        {
+            wav = Path.Combine(folder, "merged.wav");
+            JoinWaves(paths, wav, recordedFrames);
+        }
+        if (direct) File.Move(wav, destination, true);
+        else AudioExportSession.Encode(wav, destination, options);
     }
 }

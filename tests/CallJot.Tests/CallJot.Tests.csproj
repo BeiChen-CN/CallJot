@@ -14,5 +14,7 @@
     <ProjectReference Include="../../plugins/AudioPlayer/CallJot.AudioPlayer.csproj" />
     <ProjectReference Include="../../plugins/AI/CallJot.AI.csproj" />
     <ProjectReference Include="../../plugins/VideoPlayer/CallJot.VideoPlayer.csproj" />
+    <ProjectReference Include="../../plugins/StatusAdapter/CallJot.StatusAdapter.csproj" />
+    <ProjectReference Include="../../plugins/TextCleanup/CallJot.TextCleanup.csproj" />
   </ItemGroup>
 </Project>

@@ -106,6 +106,8 @@ internal sealed class CaptureQuality
             AudioFormat.Mp3 => $"MP3 · {rate} Hz · {kbps} kb/s",
             AudioFormat.M4a => $"M4A · AAC · {rate} Hz · {kbps} kb/s",
             AudioFormat.Wav => $"WAV · PCM16 · {rate} Hz",
+            AudioFormat.Flac => $"FLAC · {rate} Hz",
+            AudioFormat.Opus => $"Opus · 48000 Hz · {kbps} kb/s",
             _ => "不支持查询"
         };
     }

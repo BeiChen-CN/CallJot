@@ -31,6 +31,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" PrivateAssets="build;buildTransitive;analyzers;contentFiles" />
     <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <PackageReference Include="Concentus" Version="2.2.3" GeneratePathProperty="true" />
+    <Content Include="$(PkgConcentus)/LICENSE" Link="Concentus.LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <PackageReference Include="NAudio.Extras" Version="3.3.0" />
   </ItemGroup>

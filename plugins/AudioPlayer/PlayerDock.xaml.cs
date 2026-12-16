@@ -35,6 +35,7 @@ internal sealed partial class PlayerDock
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private MediaPlayer? player;
     private MediaSource? source;
+    private Windows.Storage.Streams.IRandomAccessStream? opus;
     private readonly IPluginServices services;
     private IPlaybackHistory? history;
     private CancellationTokenSource? loading;
@@ -205,7 +206,14 @@ internal sealed partial class PlayerDock
         SetPosition(TimeSpan.Zero);
         try
         {
-            var storage = await StorageFile.GetFileFromPathAsync(file.Path);
+            StorageFile? storage = null;
+            if (Audio.OpusStream.IsOpus(file.Path))
+            {
+                var stream = await Task.Run(() => new OpusPlaybackStream(file.Path), token);
+                if (token.IsCancellationRequested) { stream.Dispose(); return; }
+                opus = stream.AsRandomAccessStream();
+            }
+            else storage = await StorageFile.GetFileFromPathAsync(file.Path);
             if (token.IsCancellationRequested) return;
             try { history = services.LoadHistory(file, duration); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -251,9 +259,9 @@ internal sealed partial class PlayerDock
                 var reason = error.ErrorMessage;
                 queue.TryEnqueue(() => { if (player == current) Fail(reason); });
             };
-            current.Source = source = MediaSource.CreateFromStorageFile(storage);
+            current.Source = source = opus != null ? MediaSource.CreateFromStream(opus, "audio/wav") : MediaSource.CreateFromStorageFile(storage!);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             if (!token.IsCancellationRequested) Fail(ex.Message);
         }
@@ -356,6 +364,8 @@ internal sealed partial class PlayerDock
         previous?.Dispose();
         source?.Dispose();
         source = null;
+        opus?.Dispose();
+        opus = null;
         history = null;
         path = null;
         currentFile = null;

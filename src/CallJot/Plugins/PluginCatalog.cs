@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace CallJot.Plugins;
 
-internal enum ExtensionId { AudioPlayer, VideoPlayer, AI }
+internal enum ExtensionId { AudioPlayer, VideoPlayer, AI, StatusAdapter, TextCleanup }
 
 internal sealed class PluginCatalog
 {
@@ -16,11 +16,14 @@ internal sealed class PluginCatalog
     private sealed record PluginInfo(string Name, Version PluginVersion, int ApiMin, int ApiMax, string Architecture,
         Version MinimumHost, string Capability);
     private readonly Dictionary<ExtensionId, object> instances = [];
-    internal PluginCatalog(string? folder = null, string? catalog = null, Func<string,string>? trustedKey = null)
+    internal bool Preview { get; }
+    internal PluginCatalog(string? folder = null, string? catalog = null, Func<string,string>? trustedKey = null, bool preview = false)
     {
         this.trustedKey = trustedKey;
+        Preview = preview;
         legacyRoot = folder == null ? Path.Combine(Settings.UserPaths.Data, "Plugins") : null;
         root = folder ?? Path.Combine(legacyRoot!, $"api-{PluginApi.Version}");
+        if (preview) { root = Path.Combine(root, "preview"); legacyRoot = null; }
         hashes = catalog ?? Path.Combine(AppContext.BaseDirectory, "plugins.sha256");
         foreach (var id in Enum.GetValues<ExtensionId>())
             if (!Installed(id)) ClearCache(id);
@@ -54,7 +57,9 @@ internal sealed class PluginCatalog
 
     private static string Capability(ExtensionId id) => id switch
     {
-        ExtensionId.AudioPlayer => PluginApi.AudioPlayback, ExtensionId.VideoPlayer => PluginApi.VideoPlayback, _ => PluginApi.Transcription
+        ExtensionId.AudioPlayer => PluginApi.AudioPlayback, ExtensionId.VideoPlayer => PluginApi.VideoPlayback,
+        ExtensionId.AI => PluginApi.Transcription, ExtensionId.StatusAdapter => PluginApi.SignalAdapter,
+        ExtensionId.TextCleanup => PluginApi.TextProcessor, _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
 
     internal static ReleaseAsset Compatible(ReleaseIndex index, ExtensionId id)
@@ -69,7 +74,8 @@ internal sealed class PluginCatalog
     internal void Forget(ExtensionId id) => instances.Remove(id);
     internal static string Name(ExtensionId id) => id switch
     {
-        ExtensionId.AudioPlayer => "音频播放器", ExtensionId.VideoPlayer => "视频播放器", _ => "AI 转写"
+        ExtensionId.AudioPlayer => "音频播放器", ExtensionId.VideoPlayer => "视频播放器", ExtensionId.AI => "AI 转写",
+        ExtensionId.StatusAdapter => "状态适配器", ExtensionId.TextCleanup => "逐字稿空格整理", _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
     private string ExpectedDigest(ExtensionId id)
     {
@@ -85,7 +91,14 @@ internal sealed class PluginCatalog
     {
         string digest = Convert.ToHexString(SHA256.HashData(stream));
         stream.Position = 0;
-        ReleaseAsset? signed = proof == null ? null : Compatible(ReleaseFeed.Verify(proof, trustedKey), id);
+        ReleaseAsset? signed = null;
+        if (proof != null)
+        {
+            var index = ReleaseFeed.Verify(proof, trustedKey);
+            if (index.Preview != Preview) throw new InvalidDataException("插件发布通道不匹配。");
+            signed = Compatible(index, id);
+        }
+        else if (Preview) throw new InvalidDataException("测试插件需要同目录的测试版签名清单。");
         if (!digest.Equals(signed?.Sha256 ?? ExpectedDigest(id), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("插件校验失败，请使用可信发布包。");
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
@@ -123,8 +136,9 @@ internal sealed class PluginCatalog
         HttpClient? client = null, ReleaseIndex? release = null)
     {
         using var online = Settings.NetworkPolicy.Begin(token);
-        var index = release ?? await ReleaseFeed.LatestAsync(online.Token).ConfigureAwait(false);
+        var index = release ?? await ReleaseFeed.LatestAsync(online.Token, Preview).ConfigureAwait(false);
         var verified = ReleaseFeed.Verify(index.Proof, trustedKey);
+        if (verified.Preview != Preview) throw new InvalidDataException("插件发布通道不匹配。");
         var asset = Compatible(verified, id);
         Directory.CreateDirectory(root);
         string temp = InstalledPath(id) + Guid.NewGuid().ToString("N") + ".tmp";
@@ -227,9 +241,18 @@ internal sealed class PluginCatalog
             }
         }
         var context = new PluginContext(folder);
-        var assembly = context.LoadFromAssemblyPath(Path.Combine(folder, $"CallJot.{id}.dll"));
+        string path = Path.Combine(folder, $"CallJot.{id}.dll");
+        Assembly assembly;
+        if (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup)
+        {
+            using var module = File.OpenRead(path);
+            assembly = context.LoadFromStream(module);
+        }
+        else assembly = context.LoadFromAssemblyPath(path);
         var type = assembly.GetType($"CallJot.Plugins.{id}Plugin", true)!;
-        var plugin = Activator.CreateInstance(type, services ?? PluginServices.Instance) as T ?? throw new InvalidDataException("插件接口不兼容");
+        var plugin = (id is ExtensionId.StatusAdapter or ExtensionId.TextCleanup
+            ? Activator.CreateInstance(type) : Activator.CreateInstance(type, services ?? PluginServices.Instance)) as T
+            ?? throw new InvalidDataException("插件接口不兼容");
         instances.Add(id, plugin);
         return plugin;
     }

@@ -35,6 +35,14 @@ internal static class WindowInspection
                         if (CallDetector.GetWindowThreadProcessId(hwnd, out int owner) == 0 || window.Cached.ProcessId != owner) continue;
                         var cls = window.Cached.ClassName;
                         result.Append($"HWND=0x{hwnd:X} ");
+                        if (root.Source == CallSource.DingTalk)
+                        {
+                            // Do not dump a participant list or dynamic identifiers, even for local inspection.
+                            var match = DingTalkWindow.Inspect(window, cls, owner, !window.Cached.IsOffscreen);
+                            result.AppendLine(match == null ? "未匹配钉钉独立通话或会议窗口" :
+                                $"钉钉 · ClassName={match.ClassName} IsOffscreen={window.Cached.IsOffscreen} Ready={match.Ready} Video={match.Video}");
+                            continue;
+                        }
                         Describe(window, result);
                         // Never walk the main window, chat or contact lists.
                         if (root.Source is CallSource.Feishu or CallSource.TencentMeeting)

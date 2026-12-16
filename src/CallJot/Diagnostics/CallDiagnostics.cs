@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using CallJot.Detection;
+using CallJot.Plugins;
 using CallJot.Shell;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -26,10 +27,12 @@ public sealed partial class CallDiagnostics : Window
     private long lastQuality;
 
     private readonly CallDetector detector;
-    internal CallDiagnostics(CallDetector detector)
+    private readonly PluginCatalog plugins;
+    internal CallDiagnostics(CallDetector detector, PluginCatalog plugins)
     {
         InitializeComponent();
         this.detector = detector;
+        this.plugins = plugins;
         rules = detector.Rules;
         report = new(rules);
         RuleStatus.Text = report.RuleStatus;
@@ -94,6 +97,20 @@ public sealed partial class CallDiagnostics : Window
         }
         SampleTime.Text = $"上次更新 {report.Current!.Time:HH:mm:ss.fff}";
         if (!changed) return;
+        if (plugins.Enabled(ExtensionId.StatusAdapter))
+        {
+            try
+            {
+                var adapter = plugins.Load<ICallSignalAdapter>(ExtensionId.StatusAdapter);
+                AdapterStatus.Text = string.Join("\n", report.Current.Roots.Select(root => adapter.Describe(new(
+                    root.Status.Root.Source.Label(), root.Observation.WindowExists && !root.Observation.IsHidden && !root.Observation.IsMinimized,
+                    root.Observation.ReadSucceeded, root.Observation.DurationReady, root.Status.CanConfirm && root.Status.ActiveCall != null,
+                    root.Status.Details?.IsVideo == true))));
+            }
+            catch (Exception error) { AdapterStatus.Text = "适配器不可用 · " + error.Message; }
+        }
+        else AdapterStatus.Text = "";
+        AdapterStatus.Visibility = AdapterStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Summary.Text = report.Summary;
         RuleStatus.Text = report.RuleStatus;
         Advice.Text = report.Advice;

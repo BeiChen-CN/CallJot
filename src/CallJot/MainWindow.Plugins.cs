@@ -12,7 +12,37 @@ namespace CallJot;
 
 public sealed partial class MainWindow
 {
-    private readonly PluginCatalog plugins = new();
+    private PluginCatalog plugins;
+    private async void ChangePluginChannel(object sender, RoutedEventArgs args)
+    {
+        if (captureBusy || batchUpdate != null || installationTokens.Count != 0 || exiting) return;
+        bool preview = !plugins.Preview;
+        if (!await ConfirmLibrary(preview ? "切换到插件测试通道？" : "返回插件稳定通道？",
+            "将停止当前播放器、字幕与转写，切换到独立的插件和 AI 配置。录制库仍共用，主程序只接收正式版更新。", "确认切换") ||
+            captureBusy || batchUpdate != null || installationTokens.Count != 0 || exiting) return;
+        PluginChannel.IsEnabled = PluginRows.IsHitTestVisible = UpdatePlugins.IsEnabled = false;
+        try
+        {
+            var next = new PluginCatalog(preview: preview);
+            StopCaptions();
+            diagnostics?.Close();
+            foreach (var id in Enum.GetValues<ExtensionId>()) await ReleasePlugin(id);
+            if (exiting || !await Configure(current.Settings with { PreviewPlugins = preview })) return;
+            plugins = next;
+            PluginHint.Text = preview ? "测试通道 · 仅接受签名测试插件" : "稳定通道 · 已恢复原有插件";
+            UpdateModelStatus();
+        }
+        catch (Exception error) when (LibraryError(error)) { ShowError("通道切换失败 · " + error.Message); }
+        finally
+        {
+            if (!exiting)
+            {
+                PluginRows.IsHitTestVisible = true;
+                foreach (var refresh in pluginControls.Values) refresh();
+                RefreshBatchButton();
+            }
+        }
+    }
     private IPlayerPlugin? activePlayer;
     private IAiPlugin? ai;
     private bool captureBusy;
@@ -28,6 +58,8 @@ public sealed partial class MainWindow
     private void RefreshBatchButton()
     {
         bool ready = installationTokens.Count == 0 && batchUpdate == null;
+        PluginChannel.IsEnabled = ready && !captureBusy;
+        PluginChannel.Content = plugins.Preview ? "测试通道" : "稳定通道";
         var pending = plugins.LegacyPending();
         UpdatePlugins.Content = batchUpdate != null ? "取消" : pending.Count > 0 ? "更新及补齐插件" : "更新全部插件";
         UpdatePlugins.IsEnabled = batchUpdate != null || (ready && !Settings.NetworkPolicy.Offline &&
@@ -43,6 +75,7 @@ public sealed partial class MainWindow
 
     private async Task ReleasePlugin(ExtensionId id)
     {
+        if (id == ExtensionId.StatusAdapter) diagnostics?.Close();
         if (id == ExtensionId.AI && ai != null)
         {
             await ai.ShutdownAsync();
@@ -111,7 +144,7 @@ public sealed partial class MainWindow
         try
         {
             PluginHint.Text = "正在验证发布清单…";
-            var release = await ReleaseFeed.LatestAsync(cancel.Token);
+            var release = await ReleaseFeed.LatestAsync(cancel.Token, plugins.Preview);
             var pending = plugins.LegacyPending();
             foreach (var id in requested ?? Enum.GetValues<ExtensionId>().Where(id => plugins.Installed(id) || pending.Contains(id)).ToArray())
             {
@@ -183,6 +216,8 @@ public sealed partial class MainWindow
             {
                 ExtensionId.AudioPlayer => ("\uE8D6", "波形回听、倍速、书签与区间循环"),
                 ExtensionId.VideoPlayer => ("\uE714", "回放视频、定位片段与书签"),
+                ExtensionId.StatusAdapter => ("\uE9D9", "诊断页显示脱敏通话状态，不读取联系人或录音"),
+                ExtensionId.TextCleanup => ("\uE8A5", "逐字稿中手动整理多余空格，核对后另存版本"),
                 _ => ("\uE8D2", "多模型本地识别、远程转写与通话整理")
             };
             var row = new Grid { ColumnSpacing = 16 };
@@ -271,7 +306,7 @@ public sealed partial class MainWindow
                     else if (offline)
                     {
                         string path = Path.Combine(AppContext.BaseDirectory, PluginCatalog.Package(id));
-                        if (!File.Exists(path))
+                        if (plugins.Preview || !File.Exists(path))
                         {
                             var picker = new FileOpenPicker();
                             picker.FileTypeFilter.Add(".zip");
@@ -406,7 +441,7 @@ public sealed partial class MainWindow
         }
         try
         {
-            var player = plugins.Load<IPlayerPlugin>(id, new PluginServices(exportClip: ExportClip));
+            var player = plugins.Load<IPlayerPlugin>(id, new PluginServices(exportClip: ExportClip, preview: plugins.Preview));
             if (activePlayer != player)
             {
                 DetachPlayer();
@@ -453,10 +488,12 @@ public sealed partial class MainWindow
         try
         {
             var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI, new PluginServices(() => Database,
-                () => { if (!exiting) ReloadList(); }, (file, version) => _ = OpenTranscriptAsync(file, version)));
-            plugin.Initialize(this, current.Settings.Ai, async settings =>
+                () => { if (!exiting) ReloadList(); }, (file, version) => _ = OpenTranscriptAsync(file, version), preview: plugins.Preview));
+            bool preview = plugins.Preview;
+            plugin.Initialize(this, preview ? current.Settings.PreviewAi : current.Settings.Ai, async settings =>
             {
-                if (!await Configure(current.Settings with { Ai = settings })) throw new IOException("请检查本机设置目录是否可写。");
+                var value = preview ? current.Settings with { PreviewAi = settings } : current.Settings with { Ai = settings };
+                if (preview != plugins.Preview || !await Configure(value)) throw new IOException("请检查本机设置目录是否可写。");
             },
                 ShowError, () => Nav.SelectedItem = LibraryItem);
             plugin.SetFiles(recordings);

@@ -36,8 +36,8 @@ try {
     }
     $hashes = @()
     $plugins = @()
-    $capabilities = @{ AudioPlayer='audio.playback'; VideoPlayer='video.playback'; AI='ai.transcription' }
-    foreach ($id in 'AudioPlayer','VideoPlayer','AI') {
+    $capabilities = @{ AudioPlayer='audio.playback'; VideoPlayer='video.playback'; AI='ai.transcription'; StatusAdapter='call.signal'; TextCleanup='transcript.process' }
+    foreach ($id in 'AudioPlayer','VideoPlayer','AI','StatusAdapter','TextCleanup') {
         $dir = Join-Path $root "plugins\$id"
         $name = "CallJot.$id"
         dotnet build (Join-Path $dir "$name.csproj") -c Release

@@ -298,10 +298,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
         bool sourceChanged = settings.Sources != value.Sources;
         bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||
-            value.Recording != settings.Recording || value.Offline != settings.Offline || value.Ai.AutoTranscribe != settings.Ai.AutoTranscribe ||
+            value.Recording != settings.Recording || value.Offline != settings.Offline || value.ActiveAi.AutoTranscribe != settings.ActiveAi.AutoTranscribe ||
             !settings.Contacts.SequenceEqual(value.Contacts);
         settings = value;
-        if (!value.Ai.AutoTranscribe)
+        if (!value.ActiveAi.AutoTranscribe)
             foreach (var entry in entries.Values) entry.AutoTranscribe = false;
         if (sourceChanged)
         {
@@ -414,7 +414,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.Created = DateTimeOffset.Now;
             entry.Contact = contact ?? details?.Contact;
             entry.Database = store.Library;
-            entry.AutoTranscribe = settings.Ai.AutoTranscribe;
+            entry.AutoTranscribe = settings.ActiveAi.AutoTranscribe;
             entry.Database?.BeginCapture(path);
             entry.Status = entry.Status with { Path = path };
             var id = entry.Status.Id;
@@ -453,7 +453,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private async Task Stop(Entry entry, RecordingState target, Exception? error = null)
     {
         IReadOnlyList<TimeSpan>? durations = null;
-        string? audio = null, audioWarning = null;
+        string? audio = null, audioWarning = null, retainedFolder = null;
         if (entry.Session is { } session)
         {
             entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Stopping };
@@ -461,6 +461,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             try { await session.StopAsync(); } catch (Exception e) { error ??= e; }
             try { await session.DisposeAsync(); } catch (Exception e) { error ??= e; }
             durations = session.Durations;
+            if (error == null) entry.Status = entry.Status with { Offset = session.Recorded };
+            retainedFolder = session.RetainedFolder;
             audio = session.SavedAudio;
             audioWarning = session.AudioWarning;
             entry.Session = null;
@@ -468,6 +470,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         else if (error == null) return;
 
         string? message = error == null ? null : AlertText.Failure(error);
+        if (retainedFolder != null) message += $" · 原始分段保留于 {retainedFolder}";
         if (error != null && entry.Status.Path is { } path)
         {
             try { store.Interrupt(path); }
@@ -484,7 +487,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     durations, entry.Status.Id.Source.Label(), entry.Notes, entry.Pictures, entry.Profile);
                 if (audio != null) entry.Database.EndCapture(audio, entry.RecordingId, entry.Contact, entry.Options.SplitChannels,
                     entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label(), entry.Notes);
-                if (error == null && entry.AutoTranscribe && settings.Ai.AutoTranscribe && durations is { Count: > 0 })
+                if (error == null && entry.AutoTranscribe && settings.ActiveAi.AutoTranscribe && durations is { Count: > 0 })
                     RecordingSaved?.Invoke(entry.RecordingId, finalized);
                 entry.Marks = null;
             }

@@ -9,6 +9,8 @@ internal sealed record ReleaseAsset(string Name, long Size, string Sha256, strin
 internal sealed record ReleaseIndex(Version Version, string Notes, ReleaseAsset[] Assets)
 {
     [System.Text.Json.Serialization.JsonIgnore] internal byte[] Proof { get; init; } = [];
+    public bool Preview { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal string Tag => $"v{Version}" + (Preview ? "-preview" : "");
     public Version? WeixinClient { get; init; }
     public JsonElement? WeixinRules { get; init; }
 }
@@ -62,14 +64,15 @@ internal static class ReleaseFeed
         }
     }
 
-    internal static async Task<ReleaseIndex> LatestAsync(CancellationToken token)
+    internal static async Task<ReleaseIndex> LatestAsync(CancellationToken token, bool preview = false)
     {
         using var access = NetworkPolicy.Begin(token);
-        var version = await Updates.LatestAsync(access.Token);
-        var url = $"{Updates.Repository}/releases/download/v{version}/{IndexName}";
+        var version = preview ? await Updates.LatestPreviewAsync(access.Token) : await Updates.LatestAsync(access.Token);
+        string tag = $"v{version}" + (preview ? "-preview" : "");
+        var url = $"{Updates.Repository}/releases/download/{tag}/{IndexName}";
         var bytes = await Client.GetByteArrayAsync(url, access.Token).ConfigureAwait(false);
         var verified = Verify(bytes);
-        if (verified.Version != version) throw new InvalidDataException("发布标签与签名版本不一致。");
+        if (verified.Version != version || verified.Preview != preview) throw new InvalidDataException("发布标签、通道与签名版本不一致。");
         return verified;
     }
 
@@ -80,7 +83,7 @@ internal static class ReleaseFeed
         using var access = NetworkPolicy.Begin(token);
         access.CancelAfter(TimeSpan.FromMinutes(15));
         var ct = access.Token;
-        string url = $"{Updates.Repository}/releases/download/v{release.Version}/{asset.Name}";
+        string url = $"{Updates.Repository}/releases/download/{release.Tag}/{asset.Name}";
         using var response = await (http ?? Client).GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new InvalidDataException("未找到对应的发布包，请检查版本或离线安装。");
         response.EnsureSuccessStatusCode();

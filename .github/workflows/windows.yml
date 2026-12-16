@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           $version = ([xml](Get-Content src/CallJot/CallJot.csproj -Raw)).Project.PropertyGroup.Version
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match the project version' }
+          if ($env:GITHUB_REF_NAME -notin "v$version", "v$version-preview") { throw 'Tag must match the project version and channel' }
       - run: dotnet build CallJot.sln -c Release
       - name: Run MSTest behavior suite
         run: dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory!=InteractiveDesktop' --report-trx
@@ -75,4 +75,6 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file ../packaging/release-notes.md --repo "$GITHUB_REPOSITORY" --title "声笺 · CallJot $GITHUB_REF_NAME" CallJot*.exe CallJot*.zip SHA256SUMS release-index.json
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-preview ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --verify-tag --notes-file ../packaging/release-notes.md --repo "$GITHUB_REPOSITORY" --title "声笺 · CallJot $GITHUB_REF_NAME" CallJot*.exe CallJot*.zip SHA256SUMS release-index.json

@@ -28,6 +28,11 @@ internal static class TranscriptRevision
             lines[i] = updated;
         }
         if (!changed) return original;
+        return Revise(original, lines, contact, "手动编辑", contentChanged);
+    }
+
+    internal static TranscriptVersion Revise(TranscriptVersion original, TranscriptLine[] lines, string? contact, string model, bool contentChanged = true)
+    {
         string body = contentChanged ? string.Join(Environment.NewLine, lines.Select(line =>
         {
             string time = line.Precision == TimingPrecision.Unknown ? "" : $"[{RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs))}] ";
@@ -35,6 +40,6 @@ internal static class TranscriptRevision
             return time + (line.Precision == TimingPrecision.Chunk ? "约 · " : "") + (speakerLabel.Length == 0 ? "" : speakerLabel + "　") + line.Text;
         })) : original.Text;
         return original with { Id = Guid.NewGuid(), Created = DateTimeOffset.UtcNow, Lines = lines, Text = body,
-            Summary = contentChanged ? null : original.Summary, Model = "手动编辑" };
+            Summary = contentChanged ? null : original.Summary, Model = model };
     }
 }

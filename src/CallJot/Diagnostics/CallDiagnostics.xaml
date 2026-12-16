@@ -33,6 +33,7 @@
                                 <TextBlock x:Name="Summary" AutomationProperties.AutomationId="DiagnosticSummary" Text="等待检测数据" FontSize="22"
                                            FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="Advice" AutomationProperties.AutomationId="DiagnosticAdvice" Foreground="{StaticResource TimerInk}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AdapterStatus" Visibility="Collapsed" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Grid>
                         <StackPanel Padding="18,12,18,14" Spacing="8">

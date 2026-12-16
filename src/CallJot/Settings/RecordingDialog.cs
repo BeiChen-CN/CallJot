@@ -22,7 +22,7 @@ internal sealed class RecordingDialog : ContentDialog
         foreach (string key in new[] { "日期", "时间", "联系人", "类型", "重置" })
         {
             var button = new Button { Content = key };
-             button.Click += (_, _) =>
+            button.Click += (_, _) =>
             {
                 if (key == "重置") template.Text = RecordingOptions.DefaultName;
                 else
@@ -47,10 +47,12 @@ internal sealed class RecordingDialog : ContentDialog
             return row;
         }
         var audio = Group("音频");
-        var format = Field(audio, "格式", ["WAV", "MP3", "M4A"], (int)initial.Audio);
+        var format = Field(audio, "格式", ["WAV", "MP3", "M4A", "FLAC", "Opus"], (int)initial.Audio);
         int[] rates = [44100, 48000], bitrates = [96, 128, 192], frames = [15, 24, 30], heights = [360, 540, 720, 1080];
-        var rate = Field(audio, "采样率", ["44.1 kHz", "48 kHz"], Array.IndexOf(rates, initial.SampleRate));
+        var rate = Field(audio, "采样率", ["44.1 kHz", "48 kHz"], Array.IndexOf(rates, initial.OutputSampleRate));
         var bitrate = Field(audio, "码率", ["96 kbps", "128 kbps", "192 kbps"], Array.IndexOf(bitrates, initial.Bitrate));
+        var codecHint = new TextBlock { Style = (Style)Application.Current.Resources["Hint"], TextWrapping = TextWrapping.Wrap };
+        stack.Children.Add(codecHint);
         var split = new ToggleSwitch { Header = "左右声道分轨录制", OffContent = "混合录制", OnContent = "左声道对方 · 右声道麦克风", IsOn = initial.SplitChannels };
         AutomationProperties.SetName(split, "左右声道分轨录制");
         stack.Children.Add(split);
@@ -73,19 +75,35 @@ internal sealed class RecordingDialog : ContentDialog
         var thresholds = new Grid();
         var skew = Field(thresholds, "音画偏差提醒阈值", ["250 ms", "500 ms", "1000 ms"], Array.IndexOf(limits, initial.SkewThresholdMs));
         stack.Children.Add(thresholds);
+        var segmentation = Group("自动分段");
+        int[] minutes = [0, 5, 15, 30, 60], sizes = [0, 100, 250, 500, 1000];
+        var segmentTime = Field(segmentation, "按时长", ["关闭", "5 分钟", "15 分钟", "30 分钟", "60 分钟"], Array.IndexOf(minutes, initial.SegmentMinutes));
+        var segmentSize = Field(segmentation, "按大小", ["关闭", "100 MiB", "250 MiB", "500 MiB", "1000 MiB"], Array.IndexOf(sizes, initial.SegmentMiB));
+        stack.Children.Add(new TextBlock { Text = "同时设置时，以先到的限制为准。音频按原始 WAV 大小切分，视频大小为估算值。",
+            Style = (Style)Application.Current.Resources["Hint"], TextWrapping = TextWrapping.Wrap });
         void Refresh()
         {
+            rate.IsEnabled = (AudioFormat)format.SelectedIndex != AudioFormat.Opus;
+            if (!rate.IsEnabled) rate.SelectedIndex = Array.IndexOf(rates, 48000);
             Value = new()
             {
                 Template = template.Text.Trim(), Audio = (AudioFormat)format.SelectedIndex, SplitChannels = split.IsOn,
                 VoiceGain = (int)voiceGain.Value, MicGain = (int)micGain.Value,
                 KeepVideoAudio = keep.IsChecked == true,
                 SampleRate = rates[rate.SelectedIndex], Bitrate = bitrates[bitrate.SelectedIndex],
+                SegmentMinutes = minutes[segmentTime.SelectedIndex], SegmentMiB = sizes[segmentSize.SelectedIndex],
                 Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex],
                 Quality = (VideoQuality)quality.SelectedIndex, SkewThresholdMs = limits[skew.SelectedIndex]
             };
             target.Text = $"目标 {Value.VideoBitrate / 1000000d:F2} Mbps · 按所选分辨率编码，实际码率受编码器限制，原画档仍有损。";
-            bitrate.IsEnabled = Value.Audio != AudioFormat.Wav;
+            bitrate.IsEnabled = Value.Audio is AudioFormat.Mp3 or AudioFormat.M4a or AudioFormat.Opus;
+            codecHint.Text = Value.Audio switch
+            {
+                AudioFormat.Flac => "FLAC 使用 Windows 无损编码。选择 48 kHz 可保留原始采样率。",
+                AudioFormat.Opus => "Ogg Opus 固定为 48 kHz，使用内置编码和解码。",
+                _ => ""
+            };
+            codecHint.Visibility = codecHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             IsPrimaryButtonEnabled = Value.Valid;
             preview.Foreground = DesktopWindow.Brush(Value.Valid ? "Subtle" : "Danger");
             preview.Text = Value.Valid ? Value.FileStem(DateTime.Now, "小林", false) + Value.Extension(false) : "请使用有效文件名和上方占位符";
@@ -97,7 +115,7 @@ internal sealed class RecordingDialog : ContentDialog
         split.Toggled += (_, _) => Refresh();
         voiceGain.ValueChanged += (_, _) => Refresh();
         micGain.ValueChanged += (_, _) => Refresh();
-        foreach (var field in new[] { format, rate, bitrate, container, fps, resolution, skew }) field.SelectionChanged += (_, _) => Refresh();
+        foreach (var field in new[] { format, rate, bitrate, container, fps, resolution, skew, segmentTime, segmentSize }) field.SelectionChanged += (_, _) => Refresh();
         Refresh();
     }
 

@@ -87,6 +87,7 @@ internal sealed class CallAudioSession : IRecordingSession
     private string? endpoint;
     internal string? Endpoint => endpoint;
     internal event Action<TimeSpan>? MicrophoneRestored;
+    internal PcmSegments? Segments { get; set; }
     private PcmOutput? output;
     private Task? pump, stopping;
     private volatile bool closing;
@@ -153,7 +154,7 @@ internal sealed class CallAudioSession : IRecordingSession
             await weixin.OpenAsync(open, rootProcessId, null, cancellationToken);
             await microphone.OpenAsync(open, null, microphoneDeviceId, cancellationToken);
             var stream = createOutput();
-            try { output = new(stream, splitChannels); }
+            try { output = new(stream, splitChannels, Segments); }
             catch { stream.Dispose(); throw; }
             mixer.Start();
             await StartCaptureAsync(microphone, null, microphoneDeviceId, cancellationToken);

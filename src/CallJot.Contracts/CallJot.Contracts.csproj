@@ -10,6 +10,10 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CallJot" />
+    <InternalsVisibleTo Include="CallJot.AudioPlayer" />
+    <InternalsVisibleTo Include="CallJot.AI" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <PackageReference Include="NAudio.Core" Version="3.3.0" />
     <InternalsVisibleTo Include="CallJot.Tests" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" ExcludeAssets="build;buildTransitive" />

@@ -32,9 +32,11 @@ public sealed partial class ConfirmationWindow : Window
         options = profile?.Options(settings.Recording) ?? settings.Recording;
         Microphone.Text = microphoneLabel;
         DirectoryPath.Text = profile?.Folder is { Length: > 0 } folder ? folder : settings.OutputDirectory;
-        Processing.Text = (options.Template.Contains("{联系人}", StringComparison.Ordinal)
+        bool noContact = call?.Id.Source == CallSource.DingTalk;
+        if (noContact) Contact.Visibility = ContactLabel.Visibility = Visibility.Collapsed;
+        Processing.Text = (noContact ? "识别时不读取联系人姓名。" : options.Template.Contains("{联系人}", StringComparison.Ordinal)
             ? "联系人会写入文件名和本机资料库。" : "联系人会记入本机资料库。") +
-            (settings.Ai.AutoTranscribe ? "已启用录制后自动本地转写，不会自动上传。" : "转写和摘要需手动发起，不会自动上传到远程服务。");
+            (settings.ActiveAi.AutoTranscribe ? "已启用录制后自动本地转写，不会自动上传。" : "转写和摘要需手动发起，不会自动上传到远程服务。");
         if (call == null)
         {
             Title = Caption.Text = "录制确认预览";
@@ -56,7 +58,7 @@ public sealed partial class ConfirmationWindow : Window
                 Details: { Window: not 0, WindowPid: > 0 } details })
             {
                 windowLabel = $"0x{details.Window:X}（PID {details.WindowPid}）";
-                Contact.Text = details.Contact ?? "";
+                if (!noContact) Contact.Text = details.Contact ?? "";
                 Choices.Visibility = details.IsVideo ? Visibility.Visible : Visibility.Collapsed;
                 if (details.IsVideo)
                 {
@@ -81,15 +83,16 @@ public sealed partial class ConfirmationWindow : Window
             Root.Language = "en-US";
             Title = Caption.Text = preview ? "Recording preview" : "Record a call";
             string app = call?.Id.Source switch { CallSource.QQ => "QQ", CallSource.Feishu => "Feishu",
-                CallSource.TencentMeeting => "Tencent Meeting", _ => "WeChat" };
+                CallSource.TencentMeeting => "Tencent Meeting", CallSource.DingTalk => "DingTalk", _ => "WeChat" };
             bool video = call?.Details?.IsVideo == true;
             CallState.Text = preview ? "Preview only" : !Accept.IsEnabled ? "Call unavailable" : video ? $"{app} video call connected" : $"{app} call connected";
             Question.Text = preview ? "Recording scope" : !Accept.IsEnabled ? "Restore the call window" : video ? "Choose what to record" : "Record this call?";
             if (preview || !Accept.IsEnabled) windowLabel = preview ? "Example window" : "Unconfirmed";
             ApplicationAudio.Text = (preview ? "WeChat" : $"{app} (PID {call!.Id.RootProcessId})") + " and child processes, including alerts";
             if (settings.MicrophoneDeviceId == null) Microphone.Text = "Default input";
-            Processing.Text = (options.Template.Contains("{联系人}", StringComparison.Ordinal) ? "Name saved in filename and library. " : "Name saved in library. ") +
-                (settings.Ai.AutoTranscribe ? "Automatic local transcription. " : "Manual transcription. ") + "No automatic uploads.";
+            Processing.Text = (noContact ? "Call detection skips contact names. " : options.Template.Contains("{联系人}", StringComparison.Ordinal)
+                ? "Name saved in filename and library. " : "Name saved in library. ") +
+                (settings.ActiveAi.AutoTranscribe ? "Automatic local transcription. " : "Manual transcription. ") + "No automatic uploads.";
             Contact.PlaceholderText = "Unknown contact";
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Contact, "Contact");
             AudioOnly.Content = "Audio only";

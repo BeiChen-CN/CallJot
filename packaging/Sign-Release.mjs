@@ -4,7 +4,8 @@ import {readFile, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 const [folder, tag] = process.argv.slice(2);
-if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw Error('Invalid release tag');
+if (!/^v\d+\.\d+\.\d+(-preview)?$/.test(tag)) throw Error('Invalid release tag');
+const Preview = tag.endsWith('-preview');
 const key = createPrivateKey(process.env.CALLJOT_RELEASE_KEY_V1);
 delete process.env.CALLJOT_RELEASE_KEY_V1;
 const pinned = createPublicKey(await readFile(new URL('release-v1.pub', import.meta.url)));
@@ -21,10 +22,10 @@ for (const row of manifest.split(/\r?\n/)) {
     const entry = plugins.find(plugin => plugin.Name === Name);
     Assets.push({...entry, Name, Size: (await stat(path)).size, Sha256: hex, Architecture: 'x64'});
 }
-if (Assets.length !== 7 || Assets.filter(asset => asset.PluginVersion).length !== 3) throw Error('Incomplete release');
+if (Assets.length !== 9 || Assets.filter(asset => asset.PluginVersion).length !== 5) throw Error('Incomplete release');
 const notes = await readFile(new URL('release-notes.md', import.meta.url), 'utf8');
 const WeixinRules = JSON.parse(await readFile(new URL('../src/CallJot/Detection/weixin.rules.json', import.meta.url), 'utf8'));
-const payload = Buffer.from(JSON.stringify({Version: tag.slice(1), Notes: notes.trim(), Assets, WeixinClient: '4.2.1.52', WeixinRules}));
+const payload = Buffer.from(JSON.stringify({Version: tag.slice(1).replace(/-preview$/, ''), Preview, Notes: notes.trim(), Assets, WeixinClient: '4.2.1.52', WeixinRules}));
 const signature = sign('sha256', payload, key);
 if (!verify('sha256', payload, pinned, signature)) throw Error('Signing key does not match public key');
 const envelope = JSON.stringify({Key:'v1',Payload:payload.toString('base64'),Signature:signature.toString('base64')});

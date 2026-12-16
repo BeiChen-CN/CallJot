@@ -13,8 +13,14 @@ internal static class DiskGuard
             long estimate = profile.VideoBitrate / 8;
             return raw + Math.Max(estimate, 512 * 1024) + 32000;
         }
-        if (profile.Audio != AudioFormat.Wav) return raw + 125 * profile.Bitrate;
-        return raw + (profile.SampleRate == 48000 ? 0 : profile.SampleRate * 4);
+        return profile.Audio switch
+        {
+            AudioFormat.Wav => raw + (profile.SampleRate == 48000 ? 0 : profile.SampleRate * 4),
+            // Incompressible input can cost the full PCM size plus FLAC frame overhead.
+            AudioFormat.Flac => raw + profile.SampleRate * 4 + 4096,
+            AudioFormat.Opus => raw + 125 * profile.Bitrate + 1024,
+            _ => raw + 125 * profile.Bitrate
+        };
     }
 
     internal static long Available(string directory)

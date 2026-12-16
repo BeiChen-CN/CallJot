@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     private async Task ManageContacts(RecordingFile? file)
     {
         if (Database is not { } db) return;
-        string[] sources = ["微信", "QQ", "腾讯会议", "飞书", "本地"];
+        string[] sources = ["微信", "QQ", "腾讯会议", "飞书", "钉钉", "本地"];
         while (!exiting)
         {
             var search = new TextBox { PlaceholderText = "搜索昵称、账号、备注、标签" };
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
         var browse = new Button { Content = "选择目录" };
         browse.Click += async (_, _) => { if (await PickRecordingFolderAsync() is { } path) folder.Text = path; };
         panel.Children.Add(browse);
-        var audio = new ComboBox { Header = "录音格式", ItemsSource = new[] { "使用全局", "WAV", "MP3", "M4A" }, SelectedIndex = (int?)profile.Audio + 1 ?? 0 };
+        var audio = new ComboBox { Header = "录音格式", ItemsSource = new[] { "使用全局", "WAV", "MP3", "M4A", "FLAC", "Opus" }, SelectedIndex = (int?)profile.Audio + 1 ?? 0 };
         var video = new ComboBox { Header = "视频格式", ItemsSource = new[] { "使用全局", "MP4", "WMV" }, SelectedIndex = (int?)profile.Video + 1 ?? 0 };
         panel.Children.Add(audio);
         panel.Children.Add(video);
