@@ -26,6 +26,8 @@ public sealed partial class MainWindow
         AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
         AddAction(menu, "关联联系人", "\uE77B", () => ManageContacts(file));
         AddAction(menu, "标题、标签和收藏", "\uE8EC", () => ManageLabels(db, file));
+        AddAction(menu, file.Protected ? "解除重要项目保护" : "保护重要项目", "\uE72E", () =>
+            ChangeFile(() => db.SetProtection(file, !file.Protected), file.Protected ? "已解除保护" : "已保护此通话"));
         if (file.Missing)
             AddAction(menu, "重新指定文件…", "\uE71B", async () =>
             {
@@ -33,7 +35,7 @@ public sealed partial class MainWindow
                 if (path != null && await ConfirmLibrary("重新指定文件？", $"原路径\n{file.Path}\n\n新路径\n{path}\n\n请确认是同一份录制。书签和播放进度将关联到新路径。", "关联"))
                     await ChangeFile(() => db.Relink(file, path), "已重新关联录制");
             });
-        else
+        else if (!file.Referenced)
         {
             AddAction(menu, "重命名…", "\uE8AC", async () =>
             {
@@ -157,11 +159,105 @@ public sealed partial class MainWindow
         FilterFiles();
     }
 
+    private async Task SpaceAndRetentionAsync(LibraryDatabase db)
+    {
+        var report = await Task.Run(db.Space);
+        if (exiting) return;
+        var body = new StackPanel { Width = 380, Spacing = 10 };
+        foreach (var (name, bytes) in new[] { ("音频", report.Audio), ("视频", report.Video), ("截帧（含可恢复）", report.Screenshots),
+            ("本地模型", report.Models), ("回收站", report.Trash), ("仅引用（不计入清理）", report.References) })
+            body.Children.Add(LibraryText($"{name}　{RecordingFile.FormatSize(bytes)}"));
+        int[] days = [0, 7, 30, 90, 180, 365];
+        var retention = new ComboBox { Header = "保留期限", ItemsSource = days.Select(d => d == 0 ? "关闭" : $"{d} 天").ToArray(),
+            SelectedIndex = Math.Max(0, Array.IndexOf(days, current.Settings.RetentionDays)) };
+        body.Children.Add(retention);
+        body.Children.Add(LibraryText("仅预览超期项目。确认后移至回收站，已保护、置顶或收藏的通话不会被清理。"));
+        var settings = new ContentDialog { Title = "空间与保留期限", Content = body, PrimaryButtonText = "保存并预览", CloseButtonText = "取消" };
+        if (await ShowDialogAsync(settings) != ContentDialogResult.Primary || exiting) return;
+        int keep = days[retention.SelectedIndex];
+        if (!await Configure(current.Settings with { RetentionDays = keep }) || keep == 0) return;
+        var now = DateTimeOffset.Now;
+        var candidates = await Task.Run(() => db.PreviewRetention(keep, now));
+        var eligible = candidates.Where(c => c.Reason == null).ToArray();
+        var preview = new ContentDialog { Title = $"可回收 {eligible.Length} 份 · 跳过 {candidates.Length - eligible.Length} 份",
+            Content = new ListView { ItemsSource = candidates, MaxHeight = 340, SelectionMode = ListViewSelectionMode.None },
+            PrimaryButtonText = "移至回收站", IsPrimaryButtonEnabled = eligible.Length > 0 && !captureBusy, CloseButtonText = "取消" };
+        if (exiting || await ShowDialogAsync(preview) != ContentDialogResult.Primary || exiting || captureBusy) return;
+        DetachPlayer();
+        var errors = new List<string>();
+        await WriteLibrary(() => Task.Run(() =>
+        {
+            foreach (var candidate in eligible)
+            {
+                try { db.RetainRecycle(candidate.File, keep, now); }
+                catch (Exception e) when (LibraryError(e)) { errors.Add(candidate.File.Name + " · " + e.Message); }
+            }
+        }));
+        if (exiting) return;
+        ReloadList();
+        ShowError($"已回收 {eligible.Length - errors.Count} 份，可在回收站还原。" + string.Join("\n", errors));
+    }
+
+    private async Task ImportMediaAsync(LibraryDatabase db)
+    {
+        var picker = new FileOpenPicker();
+        foreach (string extension in new[] { ".wav", ".mp3", ".m4a", ".mp4", ".wmv" }) picker.FileTypeFilter.Add(extension);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await picker.PickMultipleFilesAsync();
+        if (files.Count == 0 || exiting) return;
+        var choice = await ShowDialogAsync(new ContentDialog { Title = $"导入 {files.Count} 个文件", Content = "复制到录制目录会额外占用空间。仅引用时不移动或删除原件。",
+            PrimaryButtonText = "复制到录制目录", SecondaryButtonText = "仅引用", CloseButtonText = "取消" });
+        if (choice == ContentDialogResult.None || exiting) return;
+        string? directory = choice == ContentDialogResult.Primary ? current.Settings.OutputDirectory : null;
+        using var cancel = new CancellationTokenSource();
+        int count = 0;
+        try
+        {
+            foreach (var file in files)
+            {
+                if (exiting) break;
+                var progress = new ContentDialog { Title = "正在校验媒体", Content = file.Name, CloseButtonText = "取消导入" };
+                progress.CloseButtonClick += (_, _) => cancel.Cancel();
+                var shown = ShowDialogAsync(progress);
+                var path = file.Path;
+                async Task<bool> Decide(RecordingFile match)
+                {
+                    var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (!DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        try
+                        {
+                            progress.Hide();
+                            await shown;
+                            answer.TrySetResult(!exiting && !cancel.IsCancellationRequested && await ConfirmLibrary("发现相同内容",
+                                $"{match.Name}\n保留独立记录？原件不会被删除。", "仍然导入") && !exiting);
+                        }
+                        catch (Exception e) { answer.TrySetException(e); }
+                    })) return false;
+                    return await answer.Task;
+                }
+                try
+                {
+                    await WriteLibrary(async () =>
+                    {
+                        if (await Task.Run(() => db.ImportMediaAsync(path, directory, Decide, cancel.Token)) != null) count++;
+                    });
+                }
+                finally { if (!shown.IsCompleted) progress.Hide(); await shown; }
+                cancel.Token.ThrowIfCancellationRequested();
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { if (!exiting) { ReloadList(); ShowError($"已导入 {count} 个文件"); } }
+    }
+
     private void ShowLibraryMenu(object sender, RoutedEventArgs args)
     {
         var menu = new MenuFlyout();
         var db = Database;
         AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
+        AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
+        AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());
         AddAction(menu, "备份资料库…", "\uE74E", db == null ? null : () => BackupLibrary(db));

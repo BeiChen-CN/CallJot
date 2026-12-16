@@ -55,6 +55,7 @@ internal sealed partial class LibraryDatabase
     private void ChangePath(RecordingFile file, string target, FileChange change)
     {
         bool relink = change == FileChange.Relink;
+        if (!relink && file.Referenced) throw new IOException("外部引用不会移动或删除原文件。");
         Settings.NetworkPolicy.RequireLocal(target);
         if (!relink) Settings.NetworkPolicy.RequireLocal(file.Path);
         if (file.Missing != relink || (file.OriginalPath != null) != (change == FileChange.Restore))
@@ -68,6 +69,11 @@ internal sealed partial class LibraryDatabase
             using var db = Open();
             using var tx = db.BeginTransaction();
             RequireCurrent(db, tx, file);
+            if (change == FileChange.Recycle)
+            {
+                using var protect = Sql(db, tx, "SELECT 1 FROM protected_calls WHERE id=@p0", file.RecordingId.ToString("N"));
+                if (protect.ExecuteScalar() != null) throw new IOException("请先解除重要项目保护。");
+            }
             if (writing.Contains(target) || HasMedia(db, tx, target, file.MediaId))
                 throw new IOException("目标文件正在录制或已作为另一条录音加入资料库，无法合并。请选择其他文件或名称。");
 
@@ -89,7 +95,11 @@ internal sealed partial class LibraryDatabase
                 using var handle = File.OpenHandle(target, FileMode.Open, FileAccess.Read, FileShare.Read);
                 if (RandomAccess.GetLength(handle) != file.Bytes)
                     throw new IOException("所选文件与原录音的大小不符，请选择原文件。");
-                MoveMarker();
+                using var hash = Sql(db, tx, "SELECT digest FROM media_hash WHERE media_id=@p0", file.MediaId.ToString("N"));
+                using var input = new FileStream(handle, FileAccess.Read);
+                if (hash.ExecuteScalar() is string digest && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)) != digest)
+                    throw new IOException("内容指纹不同，请选择原录制。");
+                if (file.Referenced) Save(); else MoveMarker();
             }
             else
             {

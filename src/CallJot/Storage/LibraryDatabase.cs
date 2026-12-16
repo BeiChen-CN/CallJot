@@ -28,6 +28,11 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS bookmarks(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL, note TEXT,
             PRIMARY KEY(media_id,ticks));
+        CREATE TABLE IF NOT EXISTS managed_media(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS protected_calls(id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS external_media(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS media_hash(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+            bytes INTEGER NOT NULL, modified INTEGER NOT NULL, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS recording_labels(
             recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, title TEXT, tags TEXT NOT NULL,
             favorite INTEGER NOT NULL, pinned INTEGER NOT NULL);
@@ -118,6 +123,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)
             """, media, recording, Path.GetFullPath(file.Path), file.OriginalPath, file.Bytes, file.ModifiedTicks,
             file.Length?.Ticks, file.Status, file.Resume.Ticks, file.Missing);
+        if (file.Referenced) Execute(db, tx, "INSERT INTO external_media VALUES(@p0)", media);
         if (file.Title != null || file.Tags.Length != 0 || file.Favorite || file.Pinned)
             Execute(db, tx, "INSERT OR IGNORE INTO recording_labels VALUES(@p0,@p1,@p2,@p3,@p4)", recording,
                 file.Title, file.Tags, file.Favorite, file.Pinned);
@@ -142,7 +148,9 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             SELECT m.id,r.id,m.path,m.duration_ticks,m.bytes,m.status,m.original_path,m.missing,m.modified_ticks,
                    r.contact,r.source,r.split,r.created,r.transcript,r.summary,m.resume_ticks,
                    (SELECT group_concat(ticks) FROM bookmarks WHERE media_id=m.id ORDER BY ticks),
-                   (SELECT profile FROM contact_links WHERE recording_id=r.id), labels.title, labels.tags, labels.favorite, labels.pinned
+                   (SELECT profile FROM contact_links WHERE recording_id=r.id), labels.title, labels.tags, labels.favorite, labels.pinned,
+                   EXISTS(SELECT 1 FROM external_media WHERE media_id=m.id),
+                   EXISTS(SELECT 1 FROM protected_calls WHERE id=r.id), EXISTS(SELECT 1 FROM managed_media WHERE media_id=m.id)
             FROM media m JOIN recordings r ON r.id=m.recording_id LEFT JOIN recording_labels labels ON labels.recording_id=r.id
             WHERE (m.original_path IS NOT NULL)=@p0 ORDER BY m.modified_ticks DESC, m.path
             """, trash);
@@ -161,6 +169,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 ContactProfileId = Optional(17) is string profile ? Guid.Parse(profile) : null,
                 Title = Optional(18), Tags = Optional(19) ?? "", Favorite = !reader.IsDBNull(20) && reader.GetBoolean(20),
                 Pinned = !reader.IsDBNull(21) && reader.GetBoolean(21),
+                Referenced = reader.GetBoolean(22), Protected = reader.GetBoolean(23), Managed = reader.GetBoolean(24),
                 Created = DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture), Text = Optional(13), Summary = Optional(14),
                 Resume = TimeSpan.FromTicks(reader.GetInt64(15)),
                 Bookmarks = Optional(16)?.Split(',').Select(s => TimeSpan.FromTicks(long.Parse(s, CultureInfo.InvariantCulture))).Order().ToArray() ?? []
@@ -197,6 +206,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             Execute(db, tx, "UPDATE media SET missing=1 WHERE path=@p0 AND missing=0", path);
             Insert(db, tx, file with { RecordingId = recordingId, Source = source, Contact = contact,
                 SplitChannels = split, Created = created, Bookmarks = history.Bookmarks.ToArray() }, normalized);
+            Execute(db, tx, "INSERT INTO managed_media VALUES(@p0)", file.MediaId.ToString("N"));
             if (profile.HasValue) Execute(db, tx, "INSERT OR REPLACE INTO contact_links VALUES(@p0,@p1)", recordingId.ToString("N"), profile.Value.ToString("N"));
             if (frames != null)
                 foreach (var (ticks, png) in frames)
