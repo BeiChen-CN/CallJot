@@ -109,6 +109,7 @@
                 <Button x:Name="Start" Content="设置 A 点" ToolTipService.ToolTip="设置循环起点 (A)" />
                 <Button x:Name="End" Content="设置 B 点" ToolTipService.ToolTip="设置循环终点 (B)" />
                 <Button x:Name="Clear" Content="清除循环" ToolTipService.ToolTip="清除循环 (C)" />
+                <Button x:Name="ExportRegion" Content="导出 A/B" />
             </StackPanel>
             <TextBlock Grid.Column="1" x:Name="Loop" Style="{StaticResource VideoHint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         </Grid>

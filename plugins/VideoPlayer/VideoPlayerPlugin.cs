@@ -72,6 +72,11 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin, ITimelinePlayer
         start = Find<Button>("Start");
         end = Find<Button>("End");
         clear = Find<Button>("Clear");
+        Find<Button>("ExportRegion").Click += (_, _) =>
+        {
+            if (review.A == null || review.B == null) { loop.Text = "请先设置 A、B 点"; return; }
+            if (services is IClipHost host && file != null) host.ExportClip(file, review.A.Value, review.B.Value);
+        };
         fullScreen = Find<Button>("FullScreen");
         scale = Find<ComboBox>("Scale");
         rate = Find<ComboBox>("Rate");

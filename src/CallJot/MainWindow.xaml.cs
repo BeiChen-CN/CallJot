@@ -193,6 +193,7 @@ public sealed partial class MainWindow : Window
         RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
         if (busy != captureBusy && ai is IBackgroundTranscriber background) background.SetRecording(busy);
         captureBusy = busy;
+        if (busy) clipExport?.Cancel();
         activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch
         {
@@ -965,6 +966,7 @@ public sealed partial class MainWindow : Window
         exiting = true;
         StopCaptions();
         inactivity.Stop();
+        clipExport?.Cancel();
         activeSearch?.Cancel();
         shortcuts.Dispose();
         var recovery = recoveryWindow?.Completion ?? Task.CompletedTask;
@@ -977,6 +979,7 @@ public sealed partial class MainWindow : Window
         Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(captionWork).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
+        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork));
         island.Dispose();
         panel?.Shutdown();
         prompt?.Dismiss();

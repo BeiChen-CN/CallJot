@@ -40,6 +40,7 @@ internal sealed partial class PlayerDock
     private CancellationTokenSource? loading;
     private string? path;
     private Guid mediaId;
+    private RecordingFile? currentFile;
     private TimeSpan duration, position;
     private TimeSpan? openPosition, pendingSeek;
     private bool captureActive, pausedByUser, playing, ready, updating, ended, expanded, scrubbing;
@@ -137,6 +138,11 @@ internal sealed partial class PlayerDock
         Find<Button>("StartButton").Click += SetStart;
         Find<Button>("EndButton").Click += SetEnd;
         ClearRegion.Click += ClearLoop;
+        Find<Button>("ExportRegion").Click += (_, _) =>
+        {
+            if (a == null || b == null) { LoopStatus.Text = "请先设置 A、B 点"; return; }
+            if (services is IClipHost host && currentFile != null) host.ExportClip(currentFile, a.Value, b.Value);
+        };
         Find<Button>("BookmarkButton").Click += Bookmark;
         clock.Tick += (_, _) => Tick();
         InitWave();
@@ -168,6 +174,7 @@ internal sealed partial class PlayerDock
         path = file.Path;
         separateTracks = file.SplitChannels == true;
         mediaId = file.MediaId;
+        currentFile = file;
         openPosition = startAt;
         duration = length;
         TrackName.Text = file.Name;
@@ -336,6 +343,7 @@ internal sealed partial class PlayerDock
         source = null;
         history = null;
         path = null;
+        currentFile = null;
         mediaId = default;
         openPosition = pendingSeek = null;
         ready = ended = pausedByUser = false;

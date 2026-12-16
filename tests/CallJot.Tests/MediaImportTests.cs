@@ -16,6 +16,22 @@ public class MediaImportTests
         return path;
     }
     [TestMethod]
+    public async Task ClipExportsExactDurationAndNeverReplacesExistingMedia()
+    {
+        var path = Wave("source", .25f);
+        var file = RecordingStore.Read(new FileInfo(path));
+        var target = Path.Combine(root.FullName, "range.wav");
+        var from = TimeSpan.FromMilliseconds(124);
+        var until = TimeSpan.FromMilliseconds(623);
+        await ClipExport.SaveAsync(file, from, until, target, default);
+        using var output = new WaveFileReader(target);
+        Assert.AreEqual(499d, output.TotalTime.TotalMilliseconds, .01);
+        Assert.AreEqual(16000, output.WaveFormat.SampleRate);
+        await Assert.ThrowsExactlyAsync<IOException>(() => ClipExport.SaveAsync(file, from, until, path, default));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => ClipExport.SaveAsync(file, until, from, target, default));
+    }
+
+    [TestMethod]
     public void MediaOnlyRecycleKeepsSearchSummaryAndBookmarkAfterPurge()
     {
         var db = new LibraryDatabase(root.FullName);

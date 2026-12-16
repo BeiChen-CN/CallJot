@@ -81,7 +81,10 @@
                         </Grid.ColumnDefinitions>
                         <Button x:Name="StartButton" Content="设置 A 点" />
                         <Button Grid.Column="1" x:Name="EndButton" Content="设置 B 点" />
-                        <Button Grid.Column="2" x:Name="ClearRegion" Content="清除循环" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                            <Button x:Name="ClearRegion" Content="清除循环" />
+                            <Button x:Name="ExportRegion" Content="导出 A/B" />
+                        </StackPanel>
                         <TextBlock Grid.Column="3" x:Name="LoopStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                         <Button Grid.Column="4" x:Name="BookmarkButton" Content="添加书签" Style="{StaticResource AccentButtonStyle}" />
                     </Grid>

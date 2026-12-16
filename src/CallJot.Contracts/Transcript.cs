@@ -44,6 +44,11 @@ public interface ITranscriptHost
     void RefreshLibrary();
 }
 
+public interface IClipHost
+{
+    void ExportClip(RecordingFile file, TimeSpan start, TimeSpan end);
+}
+
 public interface ITimelinePlayer
 {
     void OpenAt(RecordingFile file, TimeSpan position);

@@ -365,6 +365,32 @@ public sealed partial class MainWindow
         Grid.SetRowSpan(PlayerHost, inlineVideo ? 1 : 2);
     }
 
+    private CancellationTokenSource? clipExport;
+    private Task clipWork = Task.CompletedTask;
+    private static async Task AwaitClipShutdownAsync(Task work)
+    {
+        try { await work; }
+        catch (Exception error) when (error is OperationCanceledException || LibraryError(error)) { /* ExportClip reports the error. */ }
+    }
+    private async void ExportClip(RecordingFile file, TimeSpan start, TimeSpan end)
+    {
+        if (exiting || captureBusy || shielded || clipExport != null) return;
+        using var cancel = clipExport = new();
+        try
+        {
+            if (await PickFolder("导出 A/B 片段") is not { } folder || exiting || captureBusy || shielded) return;
+            string name = $"{Path.GetFileNameWithoutExtension(file.Name)}-{(long)start.TotalMilliseconds}-{(long)end.TotalMilliseconds}" + (file.IsVideo ? ".mp4" : ".wav");
+            string path = Path.Combine(folder, name);
+            ShowError("正在导出片段…");
+            clipWork = Task.Run(() => ClipExport.SaveAsync(file, start, end, path, cancel.Token));
+            await clipWork;
+            if (!exiting && !shielded) ShowError("已导出片段 · " + path);
+        }
+        catch (OperationCanceledException) { if (!exiting) ShowError("片段导出已取消"); }
+        catch (Exception error) when (LibraryError(error)) { if (!exiting) ShowError("片段导出失败 · " + error.Message); }
+        finally { clipExport = null; clipWork = Task.CompletedTask; }
+    }
+
     private void OpenMedia(RecordingFile file, TimeSpan? position = null)
     {
         if (shielded) return;
@@ -380,7 +406,7 @@ public sealed partial class MainWindow
         }
         try
         {
-            var player = plugins.Load<IPlayerPlugin>(id);
+            var player = plugins.Load<IPlayerPlugin>(id, new PluginServices(exportClip: ExportClip));
             if (activePlayer != player)
             {
                 DetachPlayer();

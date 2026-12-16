@@ -136,6 +136,10 @@ public class VideoDesktopTests
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
             var length = await MovieTools.ValidateAsync(path);
             Assert.IsGreaterThan(1.5, length.TotalSeconds);
+            var clip = Path.Combine(folder.FullName, "trim.mp4");
+            await Storage.ClipExport.SaveAsync(Storage.RecordingStore.Read(new FileInfo(path)), TimeSpan.FromMilliseconds(175),
+                TimeSpan.FromMilliseconds(735), clip, default);
+            Assert.AreEqual(.56, (await MovieTools.ValidateAsync(clip)).TotalSeconds, .2);
             var raw = SegmentedSession.ValidateAudio(Path.ChangeExtension(path, ".wav"));
             Assert.AreEqual(length.TotalSeconds, raw.TotalSeconds, .55);
             Assert.IsEmpty(CallJot.Recovery.RecoveryService.Scan(folder.FullName));
