@@ -106,7 +106,7 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem Content="通话识别诊断" Tag="diagnose" SelectsOnInvoked="False">
+                <NavigationViewItem x:Name="DiagnosticItem" Content="通话识别诊断" Tag="diagnose" SelectsOnInvoked="False">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="AppearanceItem" Content="外观" Tag="appearance">
@@ -466,6 +466,15 @@
                                     <ToggleSwitch x:Name="StartupToggle" Grid.Column="2" AutomationProperties.Name="开机自启动至托盘" MinWidth="0" OffContent="" OnContent="" Toggled="StartupToggled" />
                                 </Grid>
                             </Border>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="语言 / Language" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="LanguageChoice" Grid.Column="1" AutomationProperties.Name="语言 / Language" SelectionChanged="LanguageChanged">
+                                        <ComboBoxItem Content="简体中文" />
+                                        <ComboBoxItem Content="English (Preview)" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
                             <TextBlock Text="录制与存储" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
@@ -500,10 +509,10 @@
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE7F4;" />
-                                    <TextBlock Grid.Column="1" Text="设备检测与试录" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" x:Name="TrialHeading" Text="设备检测与试录" TextWrapping="Wrap" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
                                         <Button x:Name="GuideButton" Content="录制引导" Click="ReopenGuide" IsEnabled="False" />
-                                        <Button Content="检测设备" Click="InspectDevices" />
+                                        <Button x:Name="TrialButton" Content="检测设备" Click="InspectDevices" />
                                     </StackPanel>
                                 </Grid>
                             </Border>

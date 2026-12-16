@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
     internal async void Initialize(string? warning)
     {
         Render(current);
+        ApplyLanguage(current.Settings.English);
         InitializeHostUpdate();
         CheckRecovery();
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
@@ -627,26 +628,75 @@ public sealed partial class MainWindow : Window
         if (!updating && Devices.SelectedItem is Device device && device.Id != current.Settings.MicrophoneDeviceId)
             await Configure(current.Settings with { MicrophoneDeviceId = device.Id });
     }
+    private bool settingLanguage;
+    private void ApplyLanguage(bool english)
+    {
+        settingLanguage = true;
+        LanguageChoice.SelectedIndex = english ? 1 : 0;
+        settingLanguage = false;
+        Root.Language = english ? "en-US" : "zh-CN";
+        HomeItem.Content = english ? "Recorder" : "录音台";
+        LibraryItem.Content = english ? "Library" : "录制库";
+        AiItem.Content = english ? "Transcription" : "AI 转写";
+        PluginsItem.Content = english ? "Plugins" : "插件";
+        DiagnosticItem.Content = english ? "Call diagnostics" : "通话识别诊断";
+        AppearanceItem.Content = english ? "Appearance" : "外观";
+        SettingsItem.Content = english ? "Settings" : "设置";
+        AboutItem.Content = english ? "About" : "关于";
+        if (Nav.SelectedItem is NavigationViewItem item) PageTitle.Text = item.Content.ToString();
+        GuideButton.Content = english ? "Setup guide" : "录制引导";
+        TrialButton.Content = english ? "Check devices" : "检测设备";
+        TrialHeading.Text = english ? "Device check and test recording" : "设备检测与试录";
+    }
+
+    private async void LanguageChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (settingLanguage || LanguageChoice.SelectedIndex < 0) return;
+        bool english = LanguageChoice.SelectedIndex == 1;
+        LanguageChoice.IsEnabled = false;
+        bool previous = current.Settings.English;
+        ApplyLanguage(await Configure(current.Settings with { English = english }) ? english : previous);
+        LanguageChoice.IsEnabled = true;
+    }
+
     private async void ReopenGuide(object sender, RoutedEventArgs args) => await RecordingGuideAsync();
 
     private async Task RecordingGuideAsync()
     {
         if (captureBusy) { ShowError("请在录制结束后调整音源和目录。"); return; }
         var panel = new StackPanel { Spacing = 12, Width = 380 };
+        bool en = current.Settings.English;
         var mic = new ComboBox { Header = "我的麦克风", ItemsSource = Devices.ItemsSource, SelectedItem = Devices.SelectedItem,
             HorizontalAlignment = HorizontalAlignment.Stretch };
         var folder = new TextBlock { Text = current.Settings.OutputDirectory, TextWrapping = TextWrapping.Wrap };
         var change = new Button { Content = "选择保存目录" };
         var consent = new CheckBox { Content = "通话接通后询问是否录制", IsChecked = current.Settings.AutoRecordEnabled };
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "请先征得通话参与者同意。仅在你确认后录制通话应用的声音和麦克风，可能包含该应用的提示音。" };
+        if (en)
+        {
+            mic.Header = "Microphone";
+            var inputs = Devices.Items.OfType<Device>().Select(d => d.Id == null ? new Device(null, "Default input") : d).ToArray();
+            mic.ItemsSource = inputs;
+            mic.SelectedItem = inputs.FirstOrDefault(d => d.Id == current.Settings.MicrophoneDeviceId);
+            change.Content = "Choose recording folder";
+            consent.Content = "Ask before recording connected calls";
+            message.Text = "Get everyone’s consent first. Recording starts only after confirmation and includes the call app’s audio, its alerts and your microphone.";
+        }
         panel.Children.Add(message);
         panel.Children.Add(mic);
         panel.Children.Add(change);
         panel.Children.Add(folder);
         panel.Children.Add(consent);
-        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "试录需在设备检测页手动开始。可随时从设置重新打开引导。" });
+        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = en ? "Start the test manually in Check devices. Reopen this guide from Settings." : "试录需在设备检测页手动开始。可随时从设置重新打开引导。" });
         var dialog = new ContentDialog { Title = "准备录制", Content = panel, PrimaryButtonText = "保存并去试录",
             SecondaryButtonText = "仅保存", CloseButtonText = "跳过", DefaultButton = ContentDialogButton.Close };
+        if (en)
+        {
+            dialog.Title = "Recording setup";
+            dialog.PrimaryButtonText = "Save and test";
+            dialog.SecondaryButtonText = "Save only";
+            dialog.CloseButtonText = "Skip";
+        }
         change.Click += async (_, _) =>
         {
             try { if (await PickRecordingFolderAsync() is { } path) folder.Text = path; }
@@ -661,7 +711,7 @@ public sealed partial class MainWindow : Window
         }
         if (mic.SelectedItem is not Device device || !await Configure(current.Settings with { OutputDirectory = folder.Text,
             MicrophoneDeviceId = device.Id, AutoRecordEnabled = consent.IsChecked == true })) return;
-        Devices.SelectedItem = device;
+        Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == device.Id);
         if (result == ContentDialogResult.Primary && !exiting) InspectDevices(GuideButton, new RoutedEventArgs());
     }
 

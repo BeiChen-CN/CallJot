@@ -12,6 +12,7 @@ namespace CallJot.Shell;
 public sealed partial class ConfirmationWindow : Window
 {
     private readonly Action<bool, bool, string>? answer;
+    private readonly bool english;
     private readonly RecordingOptions options;
     private readonly string windowLabel;
     private readonly bool preview;
@@ -23,6 +24,7 @@ public sealed partial class ConfirmationWindow : Window
         AppSettings settings, string microphoneLabel)
     {
         InitializeComponent();
+        english = settings.English;
         preview = call == null;
         this.answer = preview ? null : answer;
         Request = call?.Request ?? 0;
@@ -73,6 +75,35 @@ public sealed partial class ConfirmationWindow : Window
         }
         UpdateScope();
 
+        if (english)
+        {
+            Root.Language = "en-US";
+            Title = Caption.Text = preview ? "Recording preview" : "Record a call";
+            string app = call?.Id.Source == CallSource.QQ ? "QQ" : "WeChat";
+            bool video = call?.Details?.IsVideo == true;
+            CallState.Text = preview ? "Preview only" : !Accept.IsEnabled ? "Call unavailable" : video ? $"{app} video call connected" : $"{app} call connected";
+            Question.Text = preview ? "Recording scope" : !Accept.IsEnabled ? "Restore the call window" : video ? "Choose what to record" : "Record this call?";
+            if (preview || !Accept.IsEnabled) windowLabel = preview ? "Example window" : "Unconfirmed";
+            ApplicationAudio.Text = (preview ? "WeChat" : $"{app} (PID {call!.Id.RootProcessId})") + " and child processes, including alerts";
+            if (settings.MicrophoneDeviceId == null) Microphone.Text = "Default input";
+            Processing.Text = (options.Template.Contains("{联系人}", StringComparison.Ordinal) ? "Name saved in filename and library. " : "Name saved in library. ") +
+                (settings.Ai.AutoTranscribe ? "Automatic local transcription. " : "Manual transcription. ") + "No automatic uploads.";
+            Contact.PlaceholderText = "Unknown contact";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Contact, "Contact");
+            AudioOnly.Content = "Audio only";
+            WithVideo.Content = "Video and audio";
+            Decline.Content = preview ? "Close preview" : "Don’t record";
+            Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Decline, Decline.Content + " (Esc)");
+            ContactLabel.Text = "Contact";
+            AudioLabel.Text = "App audio";
+            WindowLabel.Text = "Window";
+            MicLabel.Text = "Microphone";
+            ModeLabel.Text = "Format";
+            FolderLabel.Text = "Folder";
+            ProcessLabel.Text = "Processing";
+            ConsentNote.Text = "Get everyone’s consent first. Your microphone may pick up background sounds.";
+            UpdateScope();
+        }
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Header);
         DesktopWindow.Center(this, 556, 606, true);
@@ -141,6 +172,12 @@ public sealed partial class ConfirmationWindow : Window
         OutputMode.Text = format.ToUpperInvariant() + (options.SplitChannels
             ? " · 分轨，左声道对方，右声道麦克风" : " · 通话声音与麦克风混音");
         AcceptLabel.Text = preview ? "模拟确认" : video ? "确认录视频" : "确认录音";
+        if (english)
+        {
+            WindowScope.Text = windowLabel + (video ? " · This window only" : " · No video");
+            OutputMode.Text = format.ToUpperInvariant() + (options.SplitChannels ? " · Left: call, right: microphone" : " · Mixed call and microphone");
+            AcceptLabel.Text = preview ? "Simulate" : video ? "Record video" : "Record audio";
+        }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Accept, AcceptLabel.Text);
     }
 

@@ -36,7 +36,7 @@
                 </Border>
                 <StackPanel Grid.Row="1" Margin="5,0" Spacing="9" x:Name="Scope">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
-                        <TextBlock Text="联系人" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ContactLabel" Text="联系人" VerticalAlignment="Center" />
                         <TextBox Grid.Column="1" x:Name="Contact" PlaceholderText="未知联系人" MaxLength="64" AutomationProperties.Name="联系人" />
                     </Grid>
                     <StackPanel x:Name="Choices" Orientation="Horizontal" Spacing="16">
@@ -45,21 +45,21 @@
                     </StackPanel>
                     <Border Style="{StaticResource Card}" Padding="14,12">
                         <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="8">
-                            <TextBlock Text="应用声音" Foreground="{StaticResource Subtle}" />
+                            <TextBlock x:Name="AudioLabel" Text="应用声音" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="ApplicationAudio" Grid.Column="1" TextWrapping="Wrap" />
-                            <TextBlock Grid.Row="1" Text="通话窗口" Foreground="{StaticResource Subtle}" />
+                            <TextBlock Grid.Row="1" x:Name="WindowLabel" Text="通话窗口" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="WindowScope" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" />
-                            <TextBlock Grid.Row="2" Text="麦克风" Foreground="{StaticResource Subtle}" />
+                            <TextBlock Grid.Row="2" x:Name="MicLabel" Text="麦克风" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="Microphone" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" />
-                            <TextBlock Grid.Row="3" Text="录制方式" Foreground="{StaticResource Subtle}" />
+                            <TextBlock Grid.Row="3" x:Name="ModeLabel" Text="录制方式" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="OutputMode" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" />
-                            <TextBlock Grid.Row="4" Text="保存目录" Foreground="{StaticResource Subtle}" />
+                            <TextBlock Grid.Row="4" x:Name="FolderLabel" Text="保存目录" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="DirectoryPath" Grid.Row="4" Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                            <TextBlock Grid.Row="5" Text="后续处理" Foreground="{StaticResource Subtle}" />
+                            <TextBlock Grid.Row="5" x:Name="ProcessLabel" Text="后续处理" Foreground="{StaticResource Subtle}" />
                             <TextBlock x:Name="Processing" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" />
                         </Grid>
                     </Border>
-                    <TextBlock Text="请先征得通话各方同意。麦克风也可能录到环境声。" TextWrapping="Wrap" Style="{StaticResource Hint}" FontSize="13" />
+                    <TextBlock x:Name="ConsentNote" Text="请先征得通话各方同意。麦克风也可能录到环境声。" TextWrapping="Wrap" Style="{StaticResource Hint}" FontSize="13" />
                 </StackPanel>
                 </Grid>
             </ScrollViewer>

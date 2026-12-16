@@ -6,6 +6,7 @@ internal sealed record AppSettings
 {
     public bool AutoRecordEnabled { get; init; } = true;
     public bool Offline { get; init; }
+    public bool English { get; init; }
     public ShortcutSettings Shortcuts { get; init; } = new();
     public SourceSettings Sources { get; init; } = new();
     public string OutputDirectory { get; init; } = UserPaths.Recordings;
