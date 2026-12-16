@@ -52,6 +52,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private string? result;
     internal event Action<RecorderSnapshot>? Changed;
     internal event Action<Guid, string>? RecordingSaved;
+    internal event Action<bool, bool>? RecordingFinished;
     internal event Action<CallIdentity, float, float>? Levels;
     internal RecorderSnapshot Snapshot => new(settings, phase, entries.Values.Select(e => e.Status).ToArray(), result);
     private void Publish() => Changed?.Invoke(Snapshot);
@@ -419,5 +420,6 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         }
         entry.Status = entry.Status with { State = error == null ? target : RecordingState.Failed, Error = message, Alert = CaptureAlert.None };
         Publish();
+        RecordingFinished?.Invoke(error == null && durations is { Count: > 0 }, settings.English);
     }
 }

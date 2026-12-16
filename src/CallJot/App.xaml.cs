@@ -63,6 +63,10 @@ public partial class App : Application
         window.HiddenToTray += tray.Hint;
         window.TrayChanged += tray.Update;
         var queue = window.DispatcherQueue;
+        coordinator.RecordingFinished += (saved, english) => queue.TryEnqueue(() =>
+        {
+            if (!cancel.IsCancellationRequested) tray.Finished(saved, english);
+        });
         showListener = ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) =>
             queue.TryEnqueue(() => window.OpenFromTray(TrayTarget.Home)), null, Timeout.Infinite, false);
         if (!trayOnly) window.Activate();

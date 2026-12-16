@@ -247,10 +247,14 @@ public class RecordingCoordinatorTests
         var c = new RecordingCoordinator(() => session, new RecordingStore(database), Settings with { Ai = new() { AutoTranscribe = enabled } });
         var saved = new List<(Guid, string)>();
         c.RecordingSaved += (owner, file) => saved.Add((owner, file));
+        var notifications = new List<bool>();
+        c.RecordingFinished += (success, _) => notifications.Add(success);
         await c.ObserveAsync([Connected(id)]);
         await Accept(c);
         Assert.IsEmpty(saved);
+        Assert.IsEmpty(notifications);
         await c.StopAsync(id);
+        Assert.AreEqual(!interrupted, notifications.Single());
         if (enabled && !interrupted)
         {
             var record = database.Query().Single();

@@ -9,6 +9,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.NotifyIcon icon;
     private readonly System.Drawing.Icon badge = new(Path.Combine(AppContext.BaseDirectory, "Assets", "CallJot.ico"), 32, 32);
     private bool hinted;
+    private TrayTarget notificationTarget = TrayTarget.Home;
 
     internal TrayController(Action panel, Action<TrayTarget> open, Action<bool> toggle, Action exit)
     {
@@ -27,6 +28,7 @@ internal sealed class TrayController : IDisposable
             Text = "声笺 · CallJot · 等待通话", Visible = true
         };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) panel(); };
+        icon.BalloonTipClicked += (_, _) => open(notificationTarget);
     }
 
     internal void Update(bool enabled, bool recording, string status)
@@ -36,10 +38,20 @@ internal sealed class TrayController : IDisposable
         icon.Text = "声笺 · " + status;
     }
 
+    internal void Finished(bool saved, bool english)
+    {
+        notificationTarget = saved ? TrayTarget.Library : TrayTarget.Home;
+        string title = saved ? (english ? "Recording saved" : "录制已保存") : (english ? "Recording interrupted" : "录制中断");
+        string action = saved ? (english ? "Open the recording library" : "点击打开录制库") :
+            (english ? "View details and retry if the call is active" : "点击查看原因，通话仍在进行时可重新确认录制");
+        icon.ShowBalloonTip(5000, title, action, saved ? Forms.ToolTipIcon.Info : Forms.ToolTipIcon.Warning);
+    }
+
     internal void Hint()
     {
         if (hinted) return;
         hinted = true;
+        notificationTarget = TrayTarget.Home;
         icon.ShowBalloonTip(3000, "声笺 · CallJot", "点击托盘图标打开快捷面板", Forms.ToolTipIcon.Info);
     }
 
