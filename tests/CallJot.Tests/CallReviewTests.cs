@@ -71,6 +71,47 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void ProjectChangesAreReversibleAndReportHasOnlyApprovedLinks()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var a = Sample("报价 10 元，联系 13812345678");
+        var b = Sample("报价 20 元", 1);
+        foreach (var call in new[] { a, b }) { db.Import(call.File); db.SaveVersion(call.Draft!); }
+        var id = new ContactProfile { Name = "同名" };
+        db.LinkContact(a.File, id);
+        db.SetProject("项目", new HashSet<Guid> { a.File.RecordingId, b.File.RecordingId });
+        var scope = ProjectReview.AllDates(db.ProjectMembers("项目"));
+        var cases = db.Review(scope);
+        Assert.HasCount(2, cases);
+        var evidence = ProjectReview.Compare(cases);
+        Assert.HasCount(4, evidence);
+        Assert.AreEqual(2, evidence.Count(e => e.Detail.StartsWith("报价") && e.Detail.Contains("冲突", StringComparison.Ordinal)));
+        Assert.AreEqual(2, evidence.Count(e => e.Detail == "交付"));
+        db.SetProject("项目", new HashSet<Guid> { a.File.RecordingId });
+        Assert.AreEqual(id.Id, db.Review(ProjectReview.AllDates(db.ProjectMembers("项目"))).Single().File.ContactProfileId);
+        var parts = ProjectReview.Parts(db, cases).Where(p => p.Name.EndsWith(".md", StringComparison.Ordinal)).ToArray();
+        string path = Path.Combine(folder.FullName, "report.zip");
+        db.ExportBundle(path, parts, default);
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(path))
+        {
+            Assert.HasCount(4, archive.Entries);
+            using var index = new StreamReader(archive.GetEntry("index.md")!.Open());
+            string links = index.ReadToEnd();
+            foreach (var part in parts)
+            {
+                Assert.Contains($"({part.Name})", links);
+                using var input = new StreamReader(archive.GetEntry(part.Name)!.Open());
+                Assert.DoesNotContain("13812345678", input.ReadToEnd());
+            }
+        }
+        db.SetProtection(a.File, true);
+        Assert.ThrowsExactly<IOException>(() => db.ExportBundle(path + ".second", parts, default));
+        Assert.IsFalse(File.Exists(path + ".second"));
+        db.SetProject("项目", new HashSet<Guid>());
+        Assert.IsEmpty(db.Projects());
+    }
+
+    [TestMethod]
     public void MetricsNeverMixCurrenciesTopicsOrUnits()
     {
         var hits = CallReview.Metrics(new[] { Sample("预算2万元"), Sample("预算100美元", 2), Sample("报价300元", 4), Sample("预算21000元", 6) }).ToArray();

@@ -7,6 +7,8 @@ internal sealed partial class LibraryDatabase
 {
     private const string ReviewSchema = """
         CREATE TABLE IF NOT EXISTS profile_pairs(wechat TEXT PRIMARY KEY, qq TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS project_calls(project TEXT NOT NULL, recording_id TEXT REFERENCES recordings(id) ON DELETE CASCADE,
+            PRIMARY KEY(project,recording_id));
         CREATE TABLE IF NOT EXISTS review_cards(recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
             version_id TEXT REFERENCES transcript_versions(id) ON DELETE CASCADE, body TEXT, hidden INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS chapter_starts(version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE,

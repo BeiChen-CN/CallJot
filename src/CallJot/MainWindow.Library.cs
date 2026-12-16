@@ -311,6 +311,8 @@ public sealed partial class MainWindow
         var db = Database;
         AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
         AddAction(menu, "跨通话回顾", "\uE9D2", db == null ? null : () => CrossCallReviewAsync(db));
+        AddAction(menu, "项目复盘与分享", "\uE8F1", db == null ? null : () => ProjectWorkspaceAsync(db));
+        AddAction(menu, "通话日历", "\uE787", db == null ? null : () => CallCalendarAsync(db));
         AddAction(menu, "待办与承诺", "\uE73A", db == null ? null : () => ManageCommitments(db, null));
         AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
         AddAction(menu, "监听本机文件夹…", "\uE8B7", ChooseWatchFolderAsync);
