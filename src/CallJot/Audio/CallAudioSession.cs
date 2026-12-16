@@ -74,9 +74,18 @@ internal sealed class CallAudioSession : IRecordingSession
          new(32000, 16, 1), new(24000, 16, 1), new(16000, 16, 1), new(8000, 16, 1)];
     private readonly Func<int?, string?, WaveFormat, Task<ICapture>> open;
     private readonly bool splitChannels;
+    internal volatile bool Muted;
+    internal int VoiceGain { get; set; } = 100;
+    internal int MicGain { get; set; } = 100;
     internal CaptureQuality Quality { get; } = new();
     private readonly RealtimeCaptureMixer mixer = new(WaveFormat.CreateIeeeFloatWaveFormat(48000, 2), TimeSpan.FromMilliseconds(20));
-    private readonly Capture weixin = new(ProcessFormats), microphone = new(MicrophoneFormats);
+    private readonly Capture weixin = new(ProcessFormats);
+    private volatile Capture microphone = new(MicrophoneFormats);
+    private readonly SemaphoreSlim routing = new(1, 1);
+    private readonly CancellationTokenSource lifetime = new();
+    private string? endpoint;
+    internal string? Endpoint => endpoint;
+    internal event Action<TimeSpan>? MicrophoneRestored;
     private PcmOutput? output;
     private Task? pump, stopping;
     private volatile bool closing;
@@ -99,6 +108,9 @@ internal sealed class CallAudioSession : IRecordingSession
         private int next;
         public ICapture? Source { get; private set; }
         public bool Started { get; set; }
+        internal ISampleProvider? Track;
+        internal TaskCompletionSource? Ready;
+        internal volatile bool Lost;
         public bool CanRetry(Exception error) => error.HResult == UnsupportedFormat && next < formats.Length;
 
         public async Task OpenAsync(Func<int?, string?, WaveFormat, Task<ICapture>> open,
@@ -130,6 +142,13 @@ internal sealed class CallAudioSession : IRecordingSession
     {
         try
         {
+            if (microphoneDeviceId == null && open == WasapiSource.Open)
+            {
+                using var devices = new MMDeviceEnumerator();
+                using var selected = devices.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+                microphoneDeviceId = selected.ID;
+            }
+            endpoint = microphoneDeviceId;
             await weixin.OpenAsync(open, rootProcessId, null, cancellationToken);
             await microphone.OpenAsync(open, null, microphoneDeviceId, cancellationToken);
             var stream = createOutput();
@@ -156,11 +175,12 @@ internal sealed class CallAudioSession : IRecordingSession
         {
             token.ThrowIfCancellationRequested();
             var source = capture.Source!;
-            SingleChannel? channel = null;
-            var input = mixer.AddInput(source.Format, splitChannels ? provider => channel = new(provider, remote) : null);
+            Track? channel = null;
+            var input = mixer.AddInput(source.Format, provider => channel = new(provider, remote, this, splitChannels));
             try
             {
-                StartSource(source, input, remote);
+                capture.Track = channel ?? input.SampleProvider;
+                StartSource(source, input, remote, capture);
                 capture.Started = true;
                 return;
             }
@@ -175,15 +195,22 @@ internal sealed class CallAudioSession : IRecordingSession
     }
 
     // NAudio has already adapted both inputs to stereo float at the same sample rate.
-    private sealed class SingleChannel(ISampleProvider source, bool left) : ISampleProvider
+    private sealed class Track(ISampleProvider source, bool left, CallAudioSession session, bool split) : ISampleProvider
     {
         public WaveFormat WaveFormat => source.WaveFormat;
         public int Read(Span<float> buffer)
         {
             int count = source.Read(buffer);
+            float gain = (left ? session.VoiceGain : session.Muted ? 0 : session.MicGain) / 100f;
+            if (gain == 0) { buffer[..count].Clear(); return count; }
+            if (!split)
+            {
+                if (gain != 1) for (int i = 0; i < count; i++) buffer[i] *= gain;
+                return count;
+            }
             for (int i = 0; i < count; i += 2)
             {
-                float mono = (buffer[i] + buffer[i + 1]) * .5f;
+                float mono = (buffer[i] + buffer[i + 1]) * (.5f * gain);
                 buffer[i] = left ? mono : 0;
                 buffer[i + 1] = left ? 0 : mono;
             }
@@ -191,13 +218,19 @@ internal sealed class CallAudioSession : IRecordingSession
         }
     }
 
-    private void StartSource(ICapture source, CaptureMixerInput input, bool remote)
+    private void StartSource(ICapture source, CaptureMixerInput input, bool remote, Capture capture)
     {
         bool floating = source.Format.BitsPerSample == 32;
         source.Start(data =>
         {
             if (data.IsEmpty) return;
+            if (!remote && capture != microphone)
+            {
+                capture.Ready?.TrySetResult();
+                return;
+            }
             if (Volatile.Read(ref firstPacket) == 0) Interlocked.CompareExchange(ref firstPacket, Stopwatch.GetTimestamp(), 0);
+            if (!remote && Muted) return;
             input.AddSamples(data);
             float peak = 0;
             if (floating)
@@ -208,8 +241,74 @@ internal sealed class CallAudioSession : IRecordingSession
             if (peak > Volatile.Read(ref meter)) Volatile.Write(ref meter, peak);
         }, error =>
         {
-            if (!closing || error != null) Fail(error ?? new IOException(remote ? "通话音频意外停止" : "麦克风意外停止"));
+            if (!remote && !closing)
+            {
+                capture.Lost = true;
+                if (capture != microphone) { capture.Ready?.TrySetException(error ?? new IOException("新麦克风不可用")); return; }
+                if (endpoint != null && error != null && (error.HResult == unchecked((int)0x88890004) || error.HResult == unchecked((int)0x88890026)))
+                {
+                    _ = Task.Run(() => RecoverAsync(capture, error));
+                    return;
+                }
+            }
+            if ((!closing || error != null) && (remote || capture == microphone)) Fail(error ?? new IOException(remote ? "通话音频意外停止" : "麦克风意外停止"));
         });
+    }
+
+    private async Task RetireAsync(Capture old)
+    {
+        if (old.Track != null && mixer.Output is MixingSampleProvider sum) sum.RemoveMixerInput(old.Track);
+        try { if (old.Started && !old.Lost) old.Source!.Stop(); }
+        finally { if (old.Source != null) await old.Source.DisposeAsync(); }
+    }
+
+    internal async Task SwitchAsync(string id, CancellationToken token = default) => await ReplaceAsync(id, null, token);
+
+    private async Task ReplaceAsync(string id, Capture? lost, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
+        await routing.WaitAsync(linked.Token);
+        try
+        {
+            var old = microphone;
+            if (lost != null && old != lost || id == endpoint && !old.Lost) return;
+            var next = new Capture(MicrophoneFormats) { Ready = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+            try
+            {
+                await next.OpenAsync(open, null, id, linked.Token);
+                await StartCaptureAsync(next, null, id, linked.Token);
+                await next.Ready.Task.WaitAsync(TimeSpan.FromSeconds(2), linked.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                if (next.Lost) throw new IOException("目标麦克风已断开");
+            }
+            catch { await RetireAsync(next); throw; }
+            microphone = next;
+            endpoint = id;
+            if (next.Source is WasapiSource local) Quality.ChangeInput(local.Meter, local.LocalDeviceName);
+            await RetireAsync(old);
+            if (next.Lost) Fail(new IOException("目标麦克风已断开"));
+        }
+        finally { routing.Release(); }
+    }
+
+    private async Task RecoverAsync(Capture lost, Exception cause)
+    {
+        long start = Stopwatch.GetTimestamp();
+        string original = endpoint!;
+        for (int attempt = 0; attempt < 4 && !closing && microphone == lost; attempt++)
+        {
+            try
+            {
+                await Task.Delay(500 * (attempt + 1), lifetime.Token);
+                await ReplaceAsync(original, lost, lifetime.Token);
+                if (!closing && endpoint == original) MicrophoneRestored?.Invoke(Stopwatch.GetElapsedTime(start));
+                return;
+            }
+            catch (OperationCanceledException) when (closing) { return; }
+            catch (Exception e) when (e is IOException or COMException or TimeoutException or InvalidOperationException) { cause = e; }
+            catch (Exception e) { Fail(e); return; }
+        }
+        if (!closing && microphone == lost) Fail(cause);
     }
 
     private void Fail(Exception error)
@@ -247,9 +346,12 @@ internal sealed class CallAudioSession : IRecordingSession
     private async Task FinishAsync()
     {
         closing = true;
+        lifetime.Cancel();
+        await routing.WaitAsync();
+        routing.Release();
         var first = Volatile.Read(ref firstPacket);
         Volatile.Write(ref stopFrames, first == 0 ? 0 : (long)(Stopwatch.GetElapsedTime(first).TotalSeconds * 48000));
-        try { if (microphone.Started) microphone.Source!.Stop(); } catch (Exception e) { Fail(e); }
+        try { if (microphone.Started && !microphone.Lost) microphone.Source!.Stop(); } catch (Exception e) { Fail(e); }
         try { if (weixin.Started) weixin.Source!.Stop(); } catch (Exception e) { Fail(e); }
         try { if (microphone.Source != null) await microphone.Source.DisposeAsync(); } catch (Exception e) { Fail(e); }
         try { if (weixin.Source != null) await weixin.Source.DisposeAsync(); } catch (Exception e) { Fail(e); }

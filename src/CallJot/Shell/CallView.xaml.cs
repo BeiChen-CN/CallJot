@@ -98,6 +98,13 @@ public sealed partial class CallView : UserControl
         if (!s.Active) return;
         if (ShowPause(s.State))
         {
+            InputButton.Content = "切换麦克风";
+            InputButton.IsEnabled = recording;
+            InputButton.Click += (_, _) => owner.SwitchInput(s);
+            MuteButton.Content = s.Muted ? "恢复麦克风" : "录制静音";
+            MuteButton.Visibility = Visibility.Visible;
+            MuteButton.IsEnabled = s.State is RecordingState.Recording or RecordingState.Paused;
+            MuteButton.Click += async (_, _) => await owner.ToggleMuteAsync(s);
             PauseButton.Content = PauseLabel(s.State);
             PauseButton.IsEnabled = CanTogglePause(s);
             PauseButton.Visibility = Visibility.Visible;

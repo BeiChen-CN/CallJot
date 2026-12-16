@@ -17,6 +17,8 @@ public sealed partial class MainWindow
     private long lastPause;
     private int recoveryScan;
 
+    internal Task ToggleMuteAsync(RecordingStatus call) => coordinator.ToggleMuteAsync(call);
+
     internal async void TogglePause(RecordingStatus call)
     {
         if (exiting || !current.Sessions.Contains(call)) return;

@@ -624,6 +624,32 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    internal async void SwitchInput(RecordingStatus call)
+    {
+        try
+        {
+            var available = await Task.Run(() =>
+            {
+                var result = new List<Device>();
+                using var enumerator = new MMDeviceEnumerator();
+                foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+                    using (device) result.Add(new(device.ID, device.FriendlyName));
+                return result;
+            });
+            if (exiting || !current.Sessions.Any(s => s.Id == call.Id && s.State == RecordingState.Recording)) return;
+            var list = new ListView { ItemsSource = available, MaxHeight = 260, SelectionMode = ListViewSelectionMode.Single };
+            var dialog = new ContentDialog { Title = "切换本次录制的麦克风", Content = list, PrimaryButtonText = "验证并切换",
+                IsPrimaryButtonEnabled = false, CloseButtonText = "取消" };
+            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItem != null;
+            if (available.Count == 0) { ShowError("没有可用输入设备"); return; }
+            if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && list.SelectedItem is Device selected && !exiting)
+                await Task.Run(() => coordinator.SwitchMicrophoneAsync(call, selected.Id!));
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or TimeoutException or
+            UnauthorizedAccessException or System.Runtime.InteropServices.COMException or ArgumentException)
+        { ShowError("切换麦克风失败 · " + e.Message); }
+    }
+
     private async void DeviceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!updating && Devices.SelectedItem is Device device && device.Id != current.Settings.MicrophoneDeviceId)

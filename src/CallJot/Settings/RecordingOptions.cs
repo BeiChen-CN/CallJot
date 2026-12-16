@@ -16,6 +16,8 @@ internal sealed record RecordingOptions
     public VideoFormat Video { get; init; }
     public int SampleRate { get; init; } = 48000;
     public bool SplitChannels { get; init; }
+    public int VoiceGain { get; init; } = 100;
+    public int MicGain { get; init; } = 100;
     public int Bitrate { get; init; } = 128;
     public int FrameRate { get; init; } = 30;
     public int SkewThresholdMs { get; init; } = 500;
@@ -24,6 +26,7 @@ internal sealed record RecordingOptions
     internal const string DefaultName = "{日期}_{联系人}";
     internal int Width => Height * 16 / 9;
     internal bool Valid => Enum.IsDefined(Audio) && Enum.IsDefined(Video) && SampleRate is 44100 or 48000 &&
+        VoiceGain is >= 0 and <= 200 && MicGain is >= 0 and <= 200 &&
         Bitrate is 96 or 128 or 192 && FrameRate is 15 or 24 or 30 && Height is 360 or 540 or 720 or 1080 && SkewThresholdMs is 250 or 500 or 1000 &&
         !string.IsNullOrWhiteSpace(Template) && Template.Length <= 96 && Template.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
         !Regex.IsMatch(Regex.Replace(Template, @"\{(日期|时间|联系人|类型|年|月|日)\}", ""), "[{}]");

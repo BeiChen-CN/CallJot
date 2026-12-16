@@ -54,6 +54,10 @@ internal sealed class RecordingDialog : ContentDialog
         var split = new ToggleSwitch { Header = "左右声道分轨录制", OffContent = "混合录制", OnContent = "左声道对方 · 右声道麦克风", IsOn = initial.SplitChannels };
         AutomationProperties.SetName(split, "左右声道分轨录制");
         stack.Children.Add(split);
+        var voiceGain = new NumberBox { Header = "通话声音增益 (%)", Minimum = 0, Maximum = 200, Value = initial.VoiceGain, SmallChange = 5, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        var micGain = new NumberBox { Header = "麦克风增益 (%)", Minimum = 0, Maximum = 200, Value = initial.MicGain, SmallChange = 5, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        stack.Children.Add(voiceGain);
+        stack.Children.Add(micGain);
         var video = Group("视频");
         var container = Field(video, "视频格式", ["MP4", "WMV"], (int)initial.Video);
         var fps = Field(video, "帧率", ["15 fps", "24 fps", "30 fps"], Array.IndexOf(frames, initial.FrameRate));
@@ -67,6 +71,7 @@ internal sealed class RecordingDialog : ContentDialog
             Value = new()
             {
                 Template = template.Text.Trim(), Audio = (AudioFormat)format.SelectedIndex, SplitChannels = split.IsOn,
+                VoiceGain = (int)voiceGain.Value, MicGain = (int)micGain.Value,
                 SampleRate = rates[rate.SelectedIndex], Bitrate = bitrates[bitrate.SelectedIndex],
                 Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex],
                 SkewThresholdMs = limits[skew.SelectedIndex]
@@ -78,6 +83,8 @@ internal sealed class RecordingDialog : ContentDialog
         }
         template.TextChanged += (_, _) => Refresh();
         split.Toggled += (_, _) => Refresh();
+        voiceGain.ValueChanged += (_, _) => Refresh();
+        micGain.ValueChanged += (_, _) => Refresh();
         foreach (var field in new[] { format, rate, bitrate, container, fps, resolution, skew }) field.SelectionChanged += (_, _) => Refresh();
         Refresh();
     }

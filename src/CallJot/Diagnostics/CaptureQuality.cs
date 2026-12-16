@@ -123,6 +123,16 @@ internal sealed class CaptureQuality
         Target = $"{picture} + {sound} · {width}×{height} · {fps} fps · 视频 {bitrate / 1000} kb/s";
     }
 
+    internal void ChangeInput(AudioFrameMeter meter, string? name)
+    {
+        lock (Active)
+        {
+            microphone = meter;
+            selected = true;
+            localDevice = name;
+        }
+    }
+
     internal void Start(AudioFrameMeter remote, AudioFrameMeter local, bool selectedDevice, string? name, bool splitChannels)
     {
         (process, microphone, selected, split) = (remote, local, selectedDevice, splitChannels);

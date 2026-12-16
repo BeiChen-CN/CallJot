@@ -74,6 +74,92 @@ public class CallAudioSessionTests
     private static COMException Unsupported() => new("格式不支持", unchecked((int)0x88890008));
 
     [TestMethod]
+    public async Task ReplacementWaitsForPacketsAndRetainsOriginalOnFailure()
+    {
+        var path = Path.GetTempFileName();
+        var original = new Source(new(48000, 16, 2));
+        var next = new Source(original.Format);
+        var voice = new Source(original.Format);
+        try
+        {
+            await using var session = new CallAudioSession((pid, id, _) => Task.FromResult<ICapture>(pid != null ? voice : id switch
+            { "first" => original, "second" => next, _ => throw new UnauthorizedAccessException() }));
+            await session.StartAsync(1, "first", path, default);
+            voice.Packet!(new byte[19200]);
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => session.SwitchAsync("denied"));
+            Assert.IsFalse(original.Disposed);
+            var changing = session.SwitchAsync("second");
+            Assert.IsFalse(changing.IsCompleted);
+            Assert.AreEqual("first", session.Endpoint);
+            next.Packet!(new byte[3840]);
+            await changing;
+            Assert.IsTrue(original.Disposed);
+            Assert.AreEqual("second", session.Endpoint);
+            Assert.IsFalse(voice.Stopped);
+            await Task.Delay(60);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    public async Task InvalidatedMicrophoneReopensOnlyOriginalEndpoint()
+    {
+        var path = Path.GetTempFileName();
+        var first = new Source(new(48000, 16, 2));
+        var next = new Source(first.Format);
+        var remote = new Source(first.Format);
+        var restored = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int opened = 0;
+        try
+        {
+            await using var session = new CallAudioSession((pid, id, _) =>
+            {
+                if (pid != null) return Task.FromResult<ICapture>(remote);
+                Assert.AreEqual("original", id);
+                return Task.FromResult<ICapture>(++opened == 1 ? first : next);
+            });
+            session.MicrophoneRestored += gap => restored.TrySetResult(gap);
+            await session.StartAsync(1, "original", path, default);
+            remote.Packet!(new byte[3840]);
+            first.End!(new COMException("unplugged", unchecked((int)0x88890004)));
+            using var timeout = new CancellationTokenSource(4000);
+            while (next.Packet == null) await Task.Delay(10, timeout.Token);
+            next.Packet(new byte[3840]);
+            Assert.IsGreaterThan(TimeSpan.Zero, await restored.Task.WaitAsync(timeout.Token));
+            Assert.IsTrue(first.Disposed);
+            Assert.IsFalse(remote.Stopped);
+            Assert.AreEqual(2, opened);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    [DataRow(true, 0)]
+    [DataRow(false, 4000)]
+    public async Task SplitGainClipsAndMuteOnlySilencesMicrophone(bool muted, int expected)
+    {
+        var mic = new Source(new(48000, 16, 2));
+        var remote = new Source(mic.Format);
+        var path = Path.GetTempFileName();
+        try
+        {
+            await using var session = new CallAudioSession((pid, _, _) => Task.FromResult<ICapture>(pid == null ? mic : remote), true)
+                { Muted = muted, MicGain = 50, VoiceGain = 200 };
+            await session.StartAsync(1, "mic", path, default);
+            remote.Packet!(MemoryMarshal.AsBytes(Enumerable.Repeat((short)20000, 9600).ToArray().AsSpan()));
+            mic.Packet!(MemoryMarshal.AsBytes(Enumerable.Repeat((short)8000, 9600).ToArray().AsSpan()));
+            await Task.Delay(95);
+            await session.StopAsync();
+            using var reader = new WaveFileReader(path);
+            var audio = new byte[reader.Length];
+            reader.ReadExactly(audio);
+            Assert.IsGreaterThan((short)32760, BitConverter.ToInt16(audio, 4800));
+            Assert.AreEqual(expected, (int)BitConverter.ToInt16(audio, 4802), 1);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     [DataRow(8000)]
     [DataRow(16000)]
     [DataRow(24000)]

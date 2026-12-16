@@ -20,6 +20,27 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
     private FileStream? lease;
     private RecoveryLog? journal;
     private IRecordingSession? active;
+    private bool muted;
+    private CallAudioSession? Audio => active as CallAudioSession ?? (active as VideoSession)?.Capture;
+    internal void Mute(bool value)
+    {
+        muted = value;
+        if (Audio is { } audio) audio.Muted = value;
+    }
+    internal event Action<TimeSpan>? MicrophoneRestored;
+    internal async Task SwitchAsync(string id)
+    {
+        if (Audio is not { } audio) throw new InvalidOperationException("录制未就绪");
+        await audio.SwitchAsync(id);
+        device = id;
+    }
+    private void ConfigureInput(CallAudioSession audio)
+    {
+        audio.Muted = muted;
+        audio.VoiceGain = options.VoiceGain;
+        audio.MicGain = options.MicGain;
+        audio.MicrophoneRestored += gap => MicrophoneRestored?.Invoke(gap);
+    }
     private RecordingHealth health = new();
     private float localPeak, remotePeak;
 
@@ -87,7 +108,12 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
                     return ReserveSegment();
                 }
             };
-        if (session is CallAudioSession audio) audio.Quality.AudioTarget(options.Audio, options.SampleRate, options.Bitrate);
+        if (session is VideoSession movie) movie.ConfigureAudio = ConfigureInput;
+        if (session is CallAudioSession audio)
+        {
+            ConfigureInput(audio);
+            audio.Quality.AudioTarget(options.Audio, options.SampleRate, options.Bitrate);
+        }
         health = new();
         localPeak = remotePeak = 0;
         session.Levels += (remote, microphone) =>
@@ -102,6 +128,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
             if (active == session && Interlocked.CompareExchange(ref failed, error, null) == null) Failed?.Invoke(error);
         };
         await session.StartAsync(pid, device, file, token);
+        device ??= Audio?.Endpoint;
     }
 
     private string ReserveSegment()

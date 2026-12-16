@@ -14,6 +14,7 @@ internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Acti
     long Started, string? Path, string? Error, long Request = 0, CallDetails? Details = null, bool Video = false,
     TimeSpan Offset = default, bool CanResume = false, CaptureAlert Alert = CaptureAlert.None)
 {
+    internal bool Muted { get; init; }
     internal bool Busy => State is RecordingState.Starting or RecordingState.Recording or RecordingState.Pausing or
         RecordingState.Paused or RecordingState.Resuming or RecordingState.Stopping;
     internal TimeSpan Elapsed => Offset + (State == RecordingState.Recording && Started != 0 ? Stopwatch.GetElapsedTime(Started) : TimeSpan.Zero);
@@ -309,6 +310,27 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         Publish();
     });
 
+    internal Task SwitchMicrophoneAsync(RecordingStatus expected, string deviceId) => Serialize(async () =>
+    {
+        if (!entries.TryGetValue(expected.Id, out var entry) || entry.Status.Request != expected.Request ||
+            entry.Status.State != RecordingState.Recording || entry.Session == null) throw new InvalidOperationException("本次录制已结束或暂停");
+        await entry.Session.SwitchAsync(deviceId);
+        result = "本次录制已切换麦克风";
+        Publish();
+    });
+
+    internal Task ToggleMuteAsync(RecordingStatus expected) => Serialize(() =>
+    {
+        if (entries.TryGetValue(expected.Id, out var entry) && entry.Status.Request == expected.Request &&
+            entry.Status.State is RecordingState.Recording or RecordingState.Paused && entry.Session != null)
+        {
+            entry.Session.Mute(!entry.Status.Muted);
+            entry.Status = entry.Status with { Muted = !entry.Status.Muted };
+            Publish();
+        }
+        return Task.CompletedTask;
+    });
+
     internal Task ShutdownAsync() => Serialize(async () =>
     {
         exiting = true;
@@ -318,7 +340,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private async Task Start(Entry entry, bool video, string? contact)
     {
         result = null;
-        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0, Video = video, CanResume = entry.CanConfirm };
+        entry.Status = entry.Status with { State = RecordingState.Starting, Error = null, Path = null, Started = 0, Video = video, CanResume = entry.CanConfirm, Muted = false };
         Publish();
         try
         {
@@ -351,6 +373,15 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     : new CallAudioSession(options.SplitChannels);
             }
             var session = entry.Session = new SegmentedSession(CreateSegment, options, video);
+            session.MicrophoneRestored += gap => _ = Serialize(() =>
+            {
+                if (entry.Session == session)
+                {
+                    result = $"麦克风已恢复 · {entry.Status.Elapsed:hh\\:mm\\:ss} 前约 {gap.TotalSeconds:F1} 秒输入中断";
+                    Publish();
+                }
+                return Task.CompletedTask;
+            });
             session.Levels += (remote, mic) => Levels?.Invoke(id, remote, mic);
             session.Failed += error => _ = Task.Run(() => Serialize(async () =>
             {

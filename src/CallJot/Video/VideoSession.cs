@@ -10,6 +10,8 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private readonly object gate = new();
     private readonly IRecordingSession? testAudio;
     private IRecordingSession? audio;
+    internal CallAudioSession? Capture => audio as CallAudioSession;
+    internal Action<CallAudioSession>? ConfigureAudio { get; set; }
     private LiveMovie? movie;
     private Task? writing, stopping;
     private string? wav;
@@ -44,8 +46,11 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
                 wav = temp;
                 audio = testAudio ?? new CallAudioSession(splitChannels);
                 if (audio is CallAudioSession capture)
+                {
+                    ConfigureAudio?.Invoke(capture);
                     capture.Quality.VideoTarget(frames.Meter, profile.Video.Subtype, profile.Audio.Subtype,
                         width, height, fps, profile.Video.Bitrate);
+                }
                 audio.Levels += (remote, local) => Levels?.Invoke(remote, local);
                 audio.Failed += Fail;
                 await audio.StartAsync(rootProcessId, microphoneDeviceId, wav, cancellationToken);
