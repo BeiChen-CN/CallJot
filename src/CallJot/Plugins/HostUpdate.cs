@@ -11,7 +11,8 @@ internal sealed record HostInstallation(bool Installed, bool Bundled)
 {
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WeChatCallRecorder";
     internal string Label => $"{(Bundled ? "标准版" : "精简版")} · {(Installed ? "安装版" : "便携版")}";
-    private string Package => $"CallJot{(Bundled ? "" : "-Slim")}{(Installed ? "-Setup" : "")}-win-x64.{(Installed ? "exe" : "zip")}";
+    // In-app upgrades replace only the signed payload. Keep the existing uninstaller and shell integration.
+    private string Package => $"CallJot{(Bundled ? "" : "-Slim")}-win-x64.zip";
 
     internal static bool SameFolder(string directory, string? registered) =>
         !string.IsNullOrWhiteSpace(registered) && Path.IsPathFullyQualified(registered) &&
@@ -140,7 +141,9 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
         using var verified = await LockVerifiedAsync(path, Asset, token);
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
-        using var worker = Process.Start(WorkerStartInfo(folder, path, receipt))
+        var start = WorkerStartInfo(folder, path, receipt);
+        start.Environment["CALLJOT_INSTALLED"] = installation.Installed ? "1" : "0";
+        using var worker = Process.Start(start)
             ?? throw new InvalidOperationException("无法启动更新进程");
         try
         {
@@ -180,7 +183,6 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
     }
 
     // No interpolated script, command line paths, registry commands or remote arguments.
-    // NSIS uses the existing HKCU InstallLocation, retaining shortcut and startup choices.
     private const string Worker = """
         $ErrorActionPreference = 'Stop'
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -192,21 +194,17 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
         try {
             $owner = [Diagnostics.Process]::GetProcessById([int]$env:CALLJOT_PARENT)
             $file = [IO.File]::OpenRead($package)
-            $portable = [IO.Path]::GetExtension($package) -eq '.zip'
-            if ($portable) {
-                Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-            }
+            Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
             [Console]::WriteLine('READY')
             if ([Console]::ReadLine() -ne 'COMMIT') { return }
             $committed = $true
             if (!$owner.WaitForExit(120000)) { throw 'CallJot 未能及时退出' }
-            if (!$portable) {
-                $setup = [Diagnostics.ProcessStartInfo]::new($package, '/S')
-                $setup.UseShellExecute = $false
-                $process = [Diagnostics.Process]::Start($setup)
-                $process.WaitForExit()
-                if ($process.ExitCode -ne 0) { throw ('安装程序退出码 ' + $process.ExitCode) }
-            } else {
+            $registration = $null
+            if ($env:CALLJOT_INSTALLED -eq '1') {
+                $registration = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\WeChatCallRecorder', $true)
+                if (!$registration -or $registration.GetValue('InstallLocation').TrimEnd('\') -ne $folder) { throw '安装位置已变更' }
+            }
+            try {
                 $stage = [IO.Path]::Combine($folder, '.update-' + [guid]::NewGuid().ToString('N'))
                 $payload = [IO.Path]::Combine($stage, 'files')
                 $backup = [IO.Path]::Combine($stage, 'backup')
@@ -258,6 +256,7 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
                         } else { [IO.File]::Move($source, $dest) }
                         $changes.Push($relative)
                     }
+                    if ($registration) { $registration.SetValue('DisplayVersion', [IO.File]::ReadAllText($ready)) }
                 } catch {
                     $failed = $_
                     try {
@@ -273,7 +272,7 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
                     }
                     throw $failed
                 }
-            }
+            } finally { if ($registration) { $registration.Dispose() } }
         } catch {
             if (!$committed) { [Console]::WriteLine($_.Exception.Message); return }
             [IO.File]::AppendAllText($receipt, $_.Exception.Message)

@@ -11,11 +11,11 @@ public class HostUpdateTests
     private static ReleaseAsset Package(string name) => new(name, 1024, new string('a', 64), "x64");
 
     [TestMethod]
-    [DataRow(true, true, "CallJot-Setup-win-x64.exe")]
-    [DataRow(true, false, "CallJot-Slim-Setup-win-x64.exe")]
+    [DataRow(true, true, "CallJot-win-x64.zip")]
+    [DataRow(true, false, SlimPortable)]
     [DataRow(false, true, "CallJot-win-x64.zip")]
     [DataRow(false, false, SlimPortable)]
-    public void SelectsOnlyCurrentInstallModeAndRuntime(bool installed, bool bundled, string expected)
+    public void BothInstallModesSelectTheMatchingTransactionalPayload(bool installed, bool bundled, string expected)
     {
         var release = new ReleaseIndex(Next, "", [Package("CallJot.AI.zip"), Package(SlimPortable),
             Package("CallJot-Setup-win-x64.exe"), Package("CallJot-win-x64.zip"), Package("CallJot-Slim-Setup-win-x64.exe")]);
@@ -38,7 +38,7 @@ public class HostUpdateTests
     [TestMethod]
     public void RefusesAmbiguousWrongArchitectureAndNonUpgradeAssets()
     {
-        var setup = Package("CallJot-Setup-win-x64.exe");
+        var setup = Package("CallJot-win-x64.zip");
         var installation = new HostInstallation(true, true);
         foreach (var assets in new ReleaseAsset[][] { [setup, setup], [setup with { Architecture = "arm64" }],
             [setup with { PluginVersion = Next }], [setup with { Name = "../" + setup.Name }] })
@@ -69,7 +69,7 @@ public class HostUpdateTests
     public void SpecialCharactersInLocalPathsStayOutOfTheCommandLine()
     {
         const string folder = @"C:\录制 & 软件\O'Brien $env:TEMP\[声笺]";
-        string package = Path.Combine(folder, "CallJot-Setup-win-x64.exe");
+        string package = Path.Combine(folder, "CallJot-win-x64.zip");
         var worker = HostUpdate.WorkerStartInfo(folder, package, Path.Combine(folder, "result.txt"));
         Assert.IsFalse(worker.UseShellExecute);
         Assert.IsFalse(worker.ArgumentList.Any(argument => argument.Contains(folder, StringComparison.Ordinal)));
