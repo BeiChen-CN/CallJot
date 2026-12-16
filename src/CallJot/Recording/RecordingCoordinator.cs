@@ -353,6 +353,18 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         Publish();
     });
 
+    internal async Task<CallAudioSession?> CaptionSourceAsync(RecordingStatus expected)
+    {
+        CallAudioSession? source = null;
+        await Serialize(() =>
+        {
+            if (entries.TryGetValue(expected.Id, out var entry) && entry.Status.Request == expected.Request &&
+                entry.Status is { Active: true, Stale: false, State: RecordingState.Recording }) source = entry.Session?.Audio;
+            return Task.CompletedTask;
+        });
+        return source;
+    }
+
     internal Task ToggleMuteAsync(RecordingStatus expected) => Serialize(() =>
     {
         if (entries.TryGetValue(expected.Id, out var entry) && entry.Status.Request == expected.Request &&

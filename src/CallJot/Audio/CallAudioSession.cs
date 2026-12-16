@@ -75,6 +75,7 @@ internal sealed class CallAudioSession : IRecordingSession
     private readonly Func<int?, string?, WaveFormat, Task<ICapture>> open;
     private readonly bool splitChannels;
     internal volatile bool Muted;
+    internal volatile CaptionBuffer? Captions;
     internal int VoiceGain { get; set; } = 100;
     internal int MicGain { get; set; } = 100;
     internal CaptureQuality Quality { get; } = new();
@@ -329,7 +330,11 @@ internal sealed class CallAudioSession : IRecordingSession
                 if (remaining <= 0) break;
                 int read = mixer.Read(buffer, 0, (int)Math.Min(960, remaining) * 2);
                 if (read == 0) await Task.Delay(5);
-                else output!.Write(buffer, read);
+                else
+                {
+                    output!.Write(buffer, read);
+                    Captions?.Push(buffer.AsSpan(0, read));
+                }
                 if (Stopwatch.GetElapsedTime(last).TotalMilliseconds >= 100)
                 {
                     last = Stopwatch.GetTimestamp();

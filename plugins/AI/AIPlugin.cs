@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -22,6 +22,9 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     private int stage;
     private readonly TranscriptionControl control = new();
     public event Action<RecordingFile, Guid>? Completed;
+    public Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token) =>
+        new LocalTranscriber(models).CaptionAsync(mono16Khz, display, token);
+
     public void SetRecording(bool active)
     {
         control.Set(recording: active);

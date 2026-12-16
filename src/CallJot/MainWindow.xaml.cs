@@ -126,6 +126,7 @@ public sealed partial class MainWindow : Window
         island.MarkRequested += () => { if (islandCall != null) MarkCall(islandCall); };
         island.NoteRequested += () => AddIslandBookmark(false);
         island.SnapshotRequested += () => AddIslandBookmark(true);
+        island.CaptionRequested += ToggleCaptions;
         island.PauseRequested += () => { if (islandCall != null) TogglePause(islandCall); };
         clock.Tick += (_, _) => UpdateTime();
     }
@@ -243,6 +244,58 @@ public sealed partial class MainWindow : Window
         if (s != null) views.Add(s.Id, view);
     }
 
+    private RecordingStatus? captionOwner;
+    private CancellationTokenSource? captionCancel;
+    private Audio.CallAudioSession? captionSource;
+    private Task captionWork = Task.CompletedTask;
+    private long captionUntil;
+
+    private void StopCaptions()
+    {
+        if (captionSource != null) captionSource.Captions = null;
+        captionSource = null;
+        captionOwner = null;
+        captionCancel?.Cancel();
+        captionCancel = null;
+        island.Caption = null;
+    }
+
+    private void ToggleCaptions()
+    {
+        if (captionOwner != null) { StopCaptions(); return; }
+        if (!captionWork.IsCompleted || islandCall is not { State: RecordingState.Recording, Stale: false } call) return;
+        if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
+        if (ai is not ILocalCaptions engine) { island.Feedback("请安装 AI 插件"); return; }
+        captionWork = ShowCaptionsAsync(call, engine);
+    }
+
+    private async Task ShowCaptionsAsync(RecordingStatus call, ILocalCaptions engine)
+    {
+        using var cancel = captionCancel = new();
+        captionOwner = call;
+        try
+        {
+            var source = await coordinator.CaptionSourceAsync(call);
+            if (source == null || cancel.IsCancellationRequested) return;
+            captionSource = source;
+            var buffer = source.Captions = new Audio.CaptionBuffer();
+            island.Caption = "等待语音…";
+            var display = new Progress<string>(text =>
+            {
+                if (captionCancel != cancel || exiting) return;
+                island.Caption = text;
+                captionUntil = Environment.TickCount64 + 5400;
+            });
+            await Task.Run(() => engine.RecognizeAsync(buffer.Read(cancel.Token), display, cancel.Token), cancel.Token);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (!exiting && !cancel.IsCancellationRequested) { island.Feedback("字幕不可用"); ShowError("本机字幕 · " + error.Message); }
+        }
+        finally { if (captionCancel == cancel) StopCaptions(); }
+    }
+
     private void UpdateTime()
     {
         RecordingStatus? visible = null;
@@ -261,6 +314,9 @@ public sealed partial class MainWindow : Window
             }
         }
         islandCall = count == 1 && visible?.State is RecordingState.Recording or RecordingState.Paused ? visible : null;
+        if (captionOwner != null && (islandCall is not { State: RecordingState.Recording, Stale: false } ||
+            islandCall.Id != captionOwner.Id || islandCall.Request != captionOwner.Request)) StopCaptions();
+        if (island.Caption != null && Environment.TickCount64 > captionUntil) island.Caption = "等待语音…";
         var warning = CaptureAlert.None;
         foreach (var s in current.Sessions) if (s.Alert > warning) warning = s.Alert;
         island.SnapshotEnabled = islandCall is { Video: true, Stale: false, State: RecordingState.Recording } && Database != null;
@@ -883,6 +939,7 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        StopCaptions();
         activeSearch?.Cancel();
         shortcuts.Dispose();
         var recovery = recoveryWindow?.Completion ?? Task.CompletedTask;
@@ -892,7 +949,7 @@ public sealed partial class MainWindow : Window
         var stopTrial = deviceWindow?.StopTrialAsync() ?? Task.CompletedTask;
         deviceWindow?.Close();
         batchUpdate?.Cancel();
-        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
+        Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(captionWork).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
         island.Dispose();

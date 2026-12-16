@@ -49,6 +49,11 @@ public interface ITranscriptViewer
     void OpenTranscript(RecordingFile file, Guid? versionId = null);
 }
 
+public interface ILocalCaptions
+{
+    Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token);
+}
+
 public interface IBackgroundTranscriber
 {
     void SetRecording(bool active);

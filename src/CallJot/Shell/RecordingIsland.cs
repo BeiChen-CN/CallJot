@@ -76,6 +76,8 @@ internal sealed class RecordingIsland : IDisposable
     internal event Action? NoteRequested;
     internal event Action? SnapshotRequested;
     internal bool SnapshotEnabled { get; set; }
+    internal string? Caption { get; set; }
+    internal event Action? CaptionRequested;
 
     internal RecordingIsland()
     {
@@ -311,6 +313,7 @@ internal sealed class RecordingIsland : IDisposable
                 }
                 else if (action == IslandAction.Stop) StopRequested?.Invoke();
                 else if (action == IslandAction.Pause) PauseRequested?.Invoke();
+                else if (action == IslandAction.Caption) CaptionRequested?.Invoke();
                 else if (action == IslandAction.Note) NoteRequested?.Invoke();
                 else if (action == IslandAction.Picture) SnapshotRequested?.Invoke();
                 else MarkRequested?.Invoke();
@@ -320,13 +323,14 @@ internal sealed class RecordingIsland : IDisposable
         Toggle();
     }
 
-    private enum IslandAction { None, Panel, Bookmark, Pause, Stop, Note, Picture }
+    private enum IslandAction { None, Panel, Bookmark, Pause, Stop, Note, Picture, Caption }
 
     private bool CanInvoke(IslandAction action) => action switch
     {
         IslandAction.Panel => true,
         IslandAction.Bookmark => (canControl || showingPreview) && !paused,
         IslandAction.Note => canControl && !paused,
+        IslandAction.Caption => canControl && !paused,
         IslandAction.Picture => canControl && !paused && SnapshotEnabled,
         IslandAction.Pause => (canControl || showingPreview) && (!paused || canResume),
         IslandAction.Stop => canControl || showingPreview,
@@ -537,12 +541,13 @@ internal sealed class RecordingIsland : IDisposable
         private float Width, Height;
         // Keep the top fixed while the lower edge follows the expansion spring.
         private float CenterY => 8 + Height / 2;
-        private static readonly RectangleF PanelArea = new(-152, 4, 46, 36);
-        private static readonly RectangleF MarkArea = new(-101, 4, 46, 36);
-        private static readonly RectangleF NoteArea = new(-50, 4, 46, 36);
-        private static readonly RectangleF PictureArea = new(1, 4, 46, 36);
-        private static readonly RectangleF PauseArea = new(52, 4, 46, 36);
-        private static readonly RectangleF StopArea = new(103, 4, 49, 36);
+        private static readonly RectangleF PanelArea = new(-152, 4, 40, 36);
+        private static readonly RectangleF MarkArea = new(-108, 4, 40, 36);
+        private static readonly RectangleF NoteArea = new(-64, 4, 40, 36);
+        private static readonly RectangleF PictureArea = new(-20, 4, 40, 36);
+        private static readonly RectangleF CaptionArea = new(24, 4, 40, 36);
+        private static readonly RectangleF PauseArea = new(68, 4, 40, 36);
+        private static readonly RectangleF StopArea = new(112, 4, 40, 36);
 
         internal PointF LogicalPoint(Point point) => new((point.X - size.Width / 2f) / scale, point.Y / scale - CenterY);
         internal IslandAction ActionAt(Point client)
@@ -551,6 +556,7 @@ internal sealed class RecordingIsland : IDisposable
             float x = point.X, y = point.Y;
             if (PanelArea.Contains(x, y)) return IslandAction.Panel;
             if (MarkArea.Contains(x, y)) return IslandAction.Bookmark;
+            if (CaptionArea.Contains(x, y)) return IslandAction.Caption;
             if (NoteArea.Contains(x, y)) return IslandAction.Note;
             if (PictureArea.Contains(x, y)) return IslandAction.Picture;
             if (PauseArea.Contains(x, y)) return IslandAction.Pause;
@@ -706,6 +712,14 @@ internal sealed class RecordingIsland : IDisposable
         private void Paint(Graphics g, bool open, float tap, RecordingIsland model)
         {
             g.ScaleTransform(tap, tap);
+            if (model.Caption is { } caption && model.warning == null && model.notice == null)
+            {
+                float width = open ? 294 : Style == IslandStyle.Compact ? 108 : 168;
+                g.DrawString(caption, label, Ink, new RectangleF(-width / 2, open ? -41 : -15, width, open ? 40 : 30), align);
+                if (!open) return;
+                PaintButtons(g, model);
+                return;
+            }
             if (!open && Style == IslandStyle.Compact)
             {
                 Indicator(g, model, -50, 0);
@@ -735,12 +749,18 @@ internal sealed class RecordingIsland : IDisposable
             }
             Meter(g, "对方", remote, model.shownVoice, -33);
             Meter(g, "麦克风", local, model.shownMic, -15);
+            PaintButtons(g, model);
+        }
+
+        private void PaintButtons(Graphics g, RecordingIsland model)
+        {
             float lift = (1 - (float)model.opacity) * 12;
             g.TranslateTransform(0, lift);
             Button(g, PanelArea, "面板", model, IslandAction.Panel);
             Button(g, MarkArea, "书签", model, IslandAction.Bookmark);
             Button(g, NoteArea, "备注", model, IslandAction.Note);
             Button(g, PictureArea, "截帧", model, IslandAction.Picture);
+            Button(g, CaptionArea, model.Caption == null ? "字幕" : "隐藏", model, IslandAction.Caption);
             Button(g, PauseArea, model.paused ? "继续" : "暂停", model, IslandAction.Pause);
             Button(g, StopArea, model.showingPreview ? "结束" : "保存", model, IslandAction.Stop);
         }

@@ -7,6 +7,31 @@ namespace CallJot.Transcription;
 
 internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBackendFactory? backends = null)
 {
+    internal async Task CaptionAsync(IAsyncEnumerable<float[]> audio, IProgress<string> display, CancellationToken token)
+    {
+        await using var session = new InferenceSession(models, backends, null, null);
+        async Task<string> Decode(float[] samples)
+        {
+            var processor = await session.GetProcessorAsync(token);
+            var text = new System.Text.StringBuilder();
+            await foreach (var part in processor.ProcessAsync(samples, token)) text.Append(part.Text);
+            return Simplify(text.ToString().Trim());
+        }
+        await foreach (var samples in audio.WithCancellation(token))
+        {
+            token.ThrowIfCancellationRequested();
+            string text;
+            try { text = await Decode(samples); }
+            catch (Exception error) when (session.CanRetryOnCpu(error))
+            {
+                await session.SwitchToCpuAsync();
+                text = await Decode(samples);
+            }
+            token.ThrowIfCancellationRequested();
+            if (text.Length != 0) display.Report(text);
+        }
+    }
+
     internal async Task<string> TranscribeAsync(string path, IProgress<int> progress, CancellationToken cancellationToken,
         string? prompt = null, Action<string>? status = null)
     {

@@ -25,7 +25,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
     private IRecordingSession? active;
     private bool muted;
     internal VideoSession? ActiveVideo => active as VideoSession;
-    private CallAudioSession? Audio => active as CallAudioSession ?? (active as VideoSession)?.Capture;
+    internal CallAudioSession? Audio => active as CallAudioSession ?? (active as VideoSession)?.Capture;
     internal void Mute(bool value)
     {
         muted = value;
