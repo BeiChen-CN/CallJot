@@ -28,6 +28,10 @@ public sealed partial class MainWindow
             var dialog = new ContentDialog { Title = file == null ? "联系人与通话时间线" : "关联本次通话", Content = new ScrollViewer { Content = content },
                 PrimaryButtonText = file == null ? "" : "关联", SecondaryButtonText = file?.ContactProfileId != null ? "解除关联" : "", CloseButtonText = "关闭" };
             ContactProfile? changing = null;
+            Guid? review = null;
+            var tasks = new Button { Content = "联系人历史承诺", IsEnabled = false };
+            content.Children.Add(tasks);
+            tasks.Click += (_, _) => { review = (list.SelectedItem as ContactProfile)?.Id; dialog.Hide(); };
             bool create = false;
             RecordingFile? selectedFile = null;
             RecordingFile[] calls = [];
@@ -41,6 +45,7 @@ public sealed partial class MainWindow
             {
                 var p = list.SelectedItem as ContactProfile;
                 edit.IsEnabled = p != null;
+                tasks.IsEnabled = p != null;
                 dialog.IsPrimaryButtonEnabled = p?.Enabled == true;
                 calls = p == null ? [] : recordings.Where(f => f.ContactProfileId == p.Id && f.Source == p.Source).OrderByDescending(f => f.Created).ToArray();
                 timeline.Items.Clear();
@@ -68,6 +73,7 @@ public sealed partial class MainWindow
             Refresh();
             var result = await ShowDialogAsync(dialog);
             if (exiting) return;
+            if (review.HasValue) { await ManageCommitments(db, null, review); return; }
             if (create || changing != null)
             {
                 await EditProfileAsync(changing ?? new() { Name = file?.Contact ?? "", Source = file?.Source ?? (filter.SelectedIndex > 0 ? (string)filter.SelectedItem : sources[0]) }, sources, !create || file != null);

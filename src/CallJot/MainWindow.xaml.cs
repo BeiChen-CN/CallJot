@@ -237,6 +237,8 @@ public sealed partial class MainWindow : Window
             finally { trialStopping = false; }
         }, snapshot.Settings, MicrophoneLabel());
         prompt.Activate();
+        if (Database is { } db && ContactProfile.Resolve(snapshot.Settings, pending.Id, pending.Details) is { } profile)
+            _ = RecallAsync(db, profile.Id, prompt);
     }
 
     private void AddCall(RecordingStatus? s, string idle)
@@ -298,6 +300,16 @@ public sealed partial class MainWindow : Window
             if (!exiting && !cancel.IsCancellationRequested) { island.Feedback("字幕不可用"); ShowError("本机字幕 · " + error.Message); }
         }
         finally { if (captionCancel == cancel) StopCaptions(); }
+    }
+
+    private async Task RecallAsync(LibraryDatabase db, Guid profile, ConfirmationWindow target)
+    {
+        try
+        {
+            var notes = await Task.Run(() => db.Tasks(contactId: profile).Where(t => !t.Done).Take(2).Select(t => t.Title).ToArray());
+            if (!shielded && !exiting && target == prompt && notes.Length > 0) target.ShowRecall(notes);
+        }
+        catch (Exception e) when (LibraryError(e)) { if (!exiting && target == prompt) ShowError("未能读取历史承诺"); }
     }
 
     private void UpdateTime()

@@ -24,6 +24,9 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
             FOREIGN KEY(recording_id,media_id) REFERENCES media(recording_id,id) ON DELETE CASCADE);
         CREATE INDEX IF NOT EXISTS versions_media ON transcript_versions(media_id);
         CREATE INDEX IF NOT EXISTS versions_recording ON transcript_versions(recording_id);
+        CREATE TABLE IF NOT EXISTS commitments(
+            version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE, line_id TEXT NOT NULL,
+            title TEXT NOT NULL, owner TEXT NOT NULL, due TEXT NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(version_id,line_id));
         CREATE TRIGGER IF NOT EXISTS purge_transcript BEFORE DELETE ON media
         WHEN OLD.id=(SELECT media_id FROM transcript_versions WHERE recording_id=OLD.recording_id ORDER BY seq DESC LIMIT 1)
         BEGIN

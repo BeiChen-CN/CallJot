@@ -166,6 +166,13 @@ public sealed partial class ConfirmationWindow : Window
 
     private void VideoChanged(object sender, RoutedEventArgs args) => UpdateScope();
 
+    internal void ShowRecall(string[] tasks)
+    {
+        string text = string.Join(" · ", tasks);
+        string prefix = english ? "Open tasks · " : "待办 · ";
+        Processing.Text += "\n" + prefix + (text.Length > 50 ? text[..50] + "…" : text);
+    }
+
     private void UpdateScope()
     {
         bool video = WithVideo.IsChecked == true;
