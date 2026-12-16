@@ -44,6 +44,35 @@ public sealed class LibrarySearchTests
     }
 
     [TestMethod]
+    public void EditsPreserveSourceAndReindexOnlyTheCurrentDraft()
+    {
+        var db = Open();
+        var file = new RecordingFile(Path.Combine(root.FullName, "revision.wav"), TimeSpan.FromSeconds(3), 128, "已保存");
+        db.Import(file);
+        var first = new TranscriptLine(100, 600, "原句", SpeechChannel.Remote, TimingPrecision.Segment);
+        var second = first with { Id = Guid.NewGuid(), StartMs = 700, EndMs = 1100 };
+        var local = first with { Id = Guid.NewGuid(), Channel = SpeechChannel.Microphone };
+        var original = new TranscriptVersion(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, "Base", "原句", [first, local, second], "旧摘要");
+        db.SaveVersion(original);
+        var edit = TranscriptRevision.Edit(original, first.Id, "修正日期", "客户", true, true, "重要线索", null);
+        db.SaveVersion(edit);
+        Assert.AreEqual(first.Id, edit.Lines[0].Id);
+        Assert.AreEqual(local, edit.Lines[1]);
+        Assert.AreEqual("客户", edit.Lines[2].Speaker(null));
+        Assert.IsNull(edit.Summary);
+        Assert.AreEqual(100L, db.Search("重要线索").Single().StartMs);
+        Assert.AreEqual(edit.Id, db.Search("修正日期").Single().VersionId);
+        Assert.IsTrue(db.Versions(file.MediaId).First().Lines[0].Favorite);
+        Assert.AreEqual("原句", original.Lines[0].Text);
+        StringAssert.Contains(TranscriptExport.Format(file, edit, ".md"), "重要线索");
+        Assert.DoesNotContain("重要线索", TranscriptExport.Format(file, edit, ".srt"));
+        db.SaveVersion(original with { Id = Guid.NewGuid() });
+        Assert.IsEmpty(db.Search("重要线索"));
+        Assert.IsEmpty(db.Search("修正日期"));
+        Assert.HasCount(3, db.Versions(file.MediaId));
+    }
+
+    [TestMethod]
     public void LiteralTermsIncludeShortChineseSupplementaryCharactersAndFtsSyntax()
     {
         var library = Open();

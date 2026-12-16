@@ -10,6 +10,7 @@ internal sealed class SentenceRow(TranscriptLine line, string? contact)
         (line.Precision == TimingPrecision.Chunk ? "≈" : "") + RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs));
     public string Speaker { get; } = line.Speaker(contact);
     public string Body => line.Text;
+    public string EditLabel => line.Favorite ? "已收藏" : line.Annotation != null ? "有批注" : "编辑";
     public override string ToString() => $"{Time} {Speaker} {Body}";
 }
 

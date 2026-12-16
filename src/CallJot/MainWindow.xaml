@@ -223,8 +223,15 @@
                         </Border>
                     </Grid>
                     <Grid Grid.Row="1" x:Name="TranscriptPage" Visibility="Collapsed" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
                             <Button Click="CloseTranscript" ToolTipService.ToolTip="返回录制库" AutomationProperties.Name="返回录制库"><FontIcon Glyph="&#xE72B;" FontSize="16" /></Button>
+                            <DropDownButton Grid.Column="4" Content="更多">
+                                <DropDownButton.Flyout><MenuFlyout>
+                                    <MenuFlyoutItem Text="定位收藏句" Click="ShowFavorites" />
+                                    <MenuFlyoutItem Text="恢复所选历史版本" Click="RestoreTranscript" />
+                                    <MenuFlyoutItem Text="与原稿对照" Click="CompareTranscript" />
+                                </MenuFlyout></DropDownButton.Flyout>
+                            </DropDownButton>
                             <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                 <TextBlock x:Name="TranscriptTitle" Style="{StaticResource SectionHeading}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock x:Name="TranscriptMeta" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
@@ -255,12 +262,13 @@
                                 <ListView x:Name="Sentences" SelectionMode="None" IsItemClickEnabled="True" ItemClick="PlaySentence" AutomationProperties.Name="逐字稿分句" ContainerContentChanging="PrepareSentence">
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Padding="12,11" ColumnDefinitions="92,*" ColumnSpacing="12" CornerRadius="8">
+                                            <Grid Padding="12,11" ColumnDefinitions="92,*,Auto" ColumnSpacing="12" CornerRadius="8">
                                                 <StackPanel Spacing="3">
                                                     <TextBlock Text="{Binding Time}" FontFamily="Consolas" Foreground="{StaticResource Subtle}" />
                                                     <TextBlock Text="{Binding Speaker}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
                                                 </StackPanel>
                                                 <TextBlock Grid.Column="1" Text="{Binding Body}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="15" LineHeight="24" />
+                                                <Button Grid.Column="2" Content="{Binding EditLabel}" Click="EditSentence" Style="{StaticResource QuietButton}" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>

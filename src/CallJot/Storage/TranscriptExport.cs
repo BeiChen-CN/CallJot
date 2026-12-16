@@ -65,6 +65,8 @@ internal static class TranscriptExport
                 output.Append('：');
             }
             AppendMarkdown(output, line.Text);
+            if (line.Favorite) output.Append(" **[收藏]**");
+            if (line.Annotation is { Length: > 0 } annotation) AppendMarkdown(output.Append(" · 批注："), annotation);
             output.Append('\n');
         }
         return output.ToString();

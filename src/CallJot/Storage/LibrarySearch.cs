@@ -84,6 +84,9 @@ internal sealed partial class LibraryDatabase
                 CASE WHEN line.value->>'Precision'<>{(int)TimingPrecision.Unknown} THEN line.value->>'StartMs' END,v.id
             FROM live l JOIN transcript_versions v ON v.seq=l.latest, json_each(CAST(v.lines AS TEXT)) line
             WHERE line.value->>'Text'<>''
+        UNION ALL SELECT l.id,'批注',line.value->>'Annotation',line.value->>'StartMs',v.id
+            FROM live l JOIN transcript_versions v ON v.seq=l.latest, json_each(CAST(v.lines AS TEXT)) line
+            WHERE line.value->>'Annotation'<>''
         UNION ALL SELECT l.id,'书签',printf('书签 %02d:%02d:%02d.%03d',b.ticks/{TimeSpan.TicksPerHour},
                 b.ticks/{TimeSpan.TicksPerMinute}%60,b.ticks/{TimeSpan.TicksPerSecond}%60,
                 b.ticks/{TimeSpan.TicksPerMillisecond}%1000),b.ticks/{TimeSpan.TicksPerMillisecond},NULL

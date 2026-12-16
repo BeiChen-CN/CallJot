@@ -137,8 +137,10 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
 
     private static void ValidateLines(TranscriptLine[] lines)
     {
+        HashSet<Guid> ids = [];
         foreach (var line in lines)
-            if (line == null || line.Id == Guid.Empty || line.StartMs < 0 || line.EndMs < line.StartMs ||
+            if (line == null || line.Id == Guid.Empty || !ids.Add(line.Id) || line.Text == null ||
+                line.Annotation?.Length > 2048 || line.DisplayName?.Length > 64 || line.StartMs < 0 || line.EndMs < line.StartMs ||
                 line.EndMs > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond ||
                 !Enum.IsDefined(line.Channel) || !Enum.IsDefined(line.Precision))
                 throw new InvalidDataException("转写片段时间或声道无效。");

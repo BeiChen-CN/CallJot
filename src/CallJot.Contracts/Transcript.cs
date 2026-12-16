@@ -7,7 +7,13 @@ public enum TimingPrecision { Segment, Chunk, Unknown }
 public sealed record TranscriptLine(long StartMs, long EndMs, string Text, SpeechChannel Channel, TimingPrecision Precision)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
-    public string Speaker(string? contact) => Channel switch
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Annotation { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Favorite { get; init; }
+    public string Speaker(string? contact) => DisplayName ?? Channel switch
     {
         SpeechChannel.Remote => string.IsNullOrWhiteSpace(contact) ? "对方" : contact,
         SpeechChannel.Microphone => "我方",

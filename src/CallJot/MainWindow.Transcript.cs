@@ -239,6 +239,94 @@ public sealed partial class MainWindow
         PaintRow(index);
     }
 
+    private async void EditSentence(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { DataContext: SentenceRow row } || version is not { } original || transcriptFile == null) return;
+        if (original.Lines.Length == 0) { ShowError("旧版转写没有可编辑的分句，请重新转写。"); return; }
+        var line = row.Line;
+        var text = new TextBox { Header = "句子", Text = line.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 150 };
+        var speaker = new TextBox { Header = "说话人显示名", PlaceholderText = row.Speaker, Text = line.DisplayName ?? "", MaxLength = 64 };
+        var track = new CheckBox { Content = "应用到同一声道的所有句子", IsEnabled = line.Channel != SpeechChannel.Mixed };
+        var favorite = new CheckBox { Content = "收藏这句话", IsChecked = line.Favorite };
+        var note = new TextBox { Header = "批注", Text = line.Annotation ?? "", TextWrapping = TextWrapping.Wrap, MaxLength = 2048 };
+        var copy = new Button { Content = "复制本句" };
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(text.Text);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                copy.Content = "已复制";
+            }
+            catch (System.Runtime.InteropServices.COMException) { copy.Content = "复制失败，请重试"; }
+        };
+        var content = new StackPanel { Width = 380, Spacing = 8, Children = { text, copy, speaker, track, favorite, note } };
+        var dialog = new ContentDialog { Title = "编辑分句 · " + row.Time, Content = new ScrollViewer { Content = content },
+            PrimaryButtonText = "保存新版本", CloseButtonText = "取消", IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text) };
+        text.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text);
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting || version != original) return;
+        try
+        {
+            var edited = TranscriptRevision.Edit(original, line.Id, text.Text, speaker.Text, track.IsChecked == true,
+                favorite.IsChecked == true, note.Text, transcriptFile.Contact);
+            if (edited != original) await SaveRevisionAsync(edited, line.Id);
+        }
+        catch (ArgumentException error) { ShowError(error.Message); }
+    }
+
+    private async Task SaveRevisionAsync(TranscriptVersion revision, Guid? lineId)
+    {
+        if (Database is not { } db || transcriptFile is not { } file || file.MediaId != revision.MediaId) return;
+        try
+        {
+            await WriteLibrary(() => Task.Run(() => db.SaveVersion(revision)));
+            if (exiting || activePage != TranscriptPage || transcriptFile != file) return;
+            await OpenTranscriptAsync(file, revision.Id);
+            if (lineId != null && timeline?.Rows.FirstOrDefault(r => r.Line.Id == lineId) is { } row) Sentences.ScrollIntoView(row);
+        }
+        catch (Exception e) when (LibraryError(e)) { ShowError("无法保存版本 · " + e.Message); }
+    }
+
+    private async void RestoreTranscript(object sender, RoutedEventArgs args)
+    {
+        if (version == null || VersionPicker.SelectedIndex <= 0) { ShowError("请先选择一个历史版本。"); return; }
+        var selected = version;
+        if (await ShowDialogAsync(new ContentDialog { Title = "恢复历史版本？", Content = "所选稿件将成为最新版本，已保存的版本都会保留。",
+            PrimaryButtonText = "恢复", CloseButtonText = "取消" }) == ContentDialogResult.Primary && !exiting && version == selected)
+            await SaveRevisionAsync(selected with { Id = Guid.NewGuid(), Created = DateTimeOffset.UtcNow }, null);
+    }
+
+    private async void ShowFavorites(object sender, RoutedEventArgs args)
+    {
+        if (timeline == null) return;
+        var favorites = timeline.Rows.Where(row => row.Line.Favorite).ToArray();
+        if (favorites.Length == 0) { ShowError("可在分句编辑中添加收藏。"); return; }
+        var list = new ListView { ItemsSource = favorites.Select(r => r.ToString()).ToArray(), SelectedIndex = 0, MaxHeight = 340 };
+        if (await ShowDialogAsync(new ContentDialog { Title = "收藏句", Content = list, PrimaryButtonText = "定位", CloseButtonText = "取消" })
+            != ContentDialogResult.Primary || list.SelectedIndex < 0 || exiting) return;
+        FollowPlayback.IsChecked = false;
+        Sentences.ScrollIntoView(favorites[list.SelectedIndex], ScrollIntoViewAlignment.Leading);
+    }
+
+    private async void CompareTranscript(object sender, RoutedEventArgs args)
+    {
+        if (version == null || versions.Length < 2) { ShowError("至少需要两个版本。"); return; }
+        var prior = versions[^1];
+        var currentVersion = version == prior ? versions[0] : version;
+        var list = new ListView { MaxHeight = 420 };
+        var previous = prior.Lines.ToDictionary(line => line.Id);
+        foreach (var line in currentVersion.Lines)
+        {
+            if (previous.Remove(line.Id, out var old) && old == line) continue;
+            list.Items.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 410,
+                Text = $"原稿　{old?.Text ?? "—"}\n当前　{line.Text}" });
+        }
+        foreach (var old in previous.Values) list.Items.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 410, Text = "原稿　" + old.Text });
+        if (list.Items.Count == 0) list.Items.Add("分句相同");
+        await ShowDialogAsync(new ContentDialog { Title = "原稿对照", Content = list, CloseButtonText = "关闭" });
+    }
+
     private async void ExportTimeline(object sender, RoutedEventArgs e)
     {
         if (version is not { } selected || transcriptFile is not { } file || sender is not MenuFlyoutItem { Tag: string extension }) return;
