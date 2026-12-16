@@ -115,7 +115,21 @@ internal sealed partial class PlayerDock
         ScrubArea.PointerCaptureLost += CancelScrub;
         ScrubArea.PointerCanceled += CancelScrub;
         var volumeFlyout = (Flyout)Find<Button>("VolumeButton").Flyout;
-        ((Slider)volumeFlyout.Content).ValueChanged += VolumeChanged;
+        var volumeSlider = (Slider)volumeFlyout.Content;
+        volumeSlider.ValueChanged += VolumeChanged;
+        volumeFlyout.Content = null;
+        var tools = new StackPanel { Spacing = 8, Width = 240 };
+        tools.Children.Add(volumeSlider);
+        var balance = new CheckBox { Content = "响度均衡" };
+        var clean = new CheckBox { Content = "轻量降噪与分轨回声抑制" };
+        var compare = new Button { Content = "试听当前片段（最长 30 秒）" };
+        tools.Children.Add(balance);
+        tools.Children.Add(clean);
+        tools.Children.Add(compare);
+        tools.Children.Add(new TextBlock { Text = "均不勾选试听原声，关闭菜单停止试听。", TextWrapping = TextWrapping.Wrap });
+        volumeFlyout.Content = tools;
+        compare.Click += async (_, _) => await CompareAsync(balance.IsChecked == true, clean.IsChecked == true);
+        volumeFlyout.Closed += (_, _) => StopComparison();
         var rate = Find<ComboBox>("Rate");
         rate.ItemsSource = new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×" };
         rate.SelectedIndex = 2;
@@ -152,6 +166,7 @@ internal sealed partial class PlayerDock
         Release();
         var token = (loading = new()).Token;
         path = file.Path;
+        separateTracks = file.SplitChannels == true;
         mediaId = file.MediaId;
         openPosition = startAt;
         duration = length;
@@ -238,12 +253,14 @@ internal sealed partial class PlayerDock
     internal void SetCaptureActive(bool busy)
     {
         captureActive = busy;
+        if (busy) StopComparison();
         if (busy && path != null) Pause();
         if (ready && !playing) State.Text = busy ? "录音中，回放已暂停" : "已暂停";
     }
 
     private void Start()
     {
+        StopComparison();
         if (!ready || player == null || captureActive) return;
         if (ended || position >= duration) Seek(a ?? TimeSpan.Zero);
         if (player == null) return;
@@ -305,6 +322,7 @@ internal sealed partial class PlayerDock
 
     private void Release()
     {
+        StopComparison();
         CancelScrubbing();
         if (ready) Save();
         StopClock();
@@ -415,10 +433,52 @@ internal sealed partial class PlayerDock
         SyncPosition();
     }
 
+    private bool separateTracks;
+    private CancellationTokenSource? comparing;
+    private MediaPlayer? comparison;
+    private Windows.Storage.Streams.IRandomAccessStream? previewStream;
+    private MediaSource? previewSource;
+
+    private void StopComparison()
+    {
+        comparing?.Cancel();
+        comparing = null;
+        comparison?.Dispose();
+        comparison = null;
+        previewSource?.Dispose();
+        previewSource = null;
+        previewStream?.Dispose();
+        previewStream = null;
+    }
+
+    private async Task CompareAsync(bool balance, bool clean)
+    {
+        if (captureActive || !ready || path is not { } file) return;
+        Pause();
+        StopComparison();
+        using var cancel = comparing = new(TimeSpan.FromSeconds(6));
+        var start = position;
+        bool split = separateTracks;
+        try
+        {
+            var wave = await Task.Run(() => ListeningPreview.Render(file, start, split, balance, clean, cancel.Token), cancel.Token);
+            if (cancel.IsCancellationRequested || captureActive) { wave.Dispose(); return; }
+            previewStream = wave.AsRandomAccessStream();
+            previewSource = MediaSource.CreateFromStream(previewStream, "audio/wav");
+            comparison = new MediaPlayer { AutoPlay = false, Volume = volume, Source = previewSource };
+            comparison.CommandManager.IsEnabled = false;
+            comparison.Play();
+        }
+        catch (OperationCanceledException) { if (comparing == cancel) Notify?.Invoke("试听处理超时，原录音未修改"); }
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
+        { if (comparing == cancel) { StopComparison(); Notify?.Invoke("试听失败 · " + e.Message); } }
+        finally { if (comparing == cancel) comparing = null; }
+    }
     private void VolumeChanged(object sender, RangeBaseValueChangedEventArgs args)
     {
         volume = args.NewValue / 100;
         if (player != null) player.Volume = volume;
+        if (comparison != null) comparison.Volume = volume;
         VolumeIcon.Glyph = volume == 0 ? "\uE74F" : "\uE767";
     }
 
