@@ -110,7 +110,7 @@ public class VideoDesktopTests
             {
                 try
                 {
-                    var options = new RecordingOptions { Height = 360, FrameRate = 15 };
+                    var options = new RecordingOptions { Height = 360, FrameRate = 15, KeepVideoAudio = true };
                     var hwnd = form.Handle;
                     await using var capture = new SegmentedSession(() => new VideoSession(hwnd, Environment.ProcessId, 640, 360, 15, new Tone())
                     { CheckpointInterval = TimeSpan.FromSeconds(1) }, options, true);
@@ -136,6 +136,8 @@ public class VideoDesktopTests
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
             var length = await MovieTools.ValidateAsync(path);
             Assert.IsGreaterThan(1.5, length.TotalSeconds);
+            var raw = SegmentedSession.ValidateAudio(Path.ChangeExtension(path, ".wav"));
+            Assert.AreEqual(length.TotalSeconds, raw.TotalSeconds, .55);
             Assert.IsEmpty(CallJot.Recovery.RecoveryService.Scan(folder.FullName));
         }
         finally { if (thread.Join(2000)) folder.Delete(true); }

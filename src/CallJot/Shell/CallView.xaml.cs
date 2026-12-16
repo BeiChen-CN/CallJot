@@ -128,6 +128,8 @@ public sealed partial class CallView : UserControl
         if (s == null) return;
         Signal.Fill = DesktopWindow.Brush(s.State is RecordingState.Recording or RecordingState.Failed ? "Danger" : "Accent");
         var hint = s.Alert != CaptureAlert.None ? s.Alert.Detail() : ResumeHint(s) ?? (s.Stale ? "通话状态暂不可读" : null);
+        if (hint == null && recording && s.RemainingMinutes is int remaining)
+            hint = remaining == 0 ? "预计剩余不足 1 分钟" : $"预计还可录制约 {remaining} 分钟";
         if (multiple || hint != null)
         {
             Detail.Text = multiple ? $"进程 {s.Id.RootProcessId}" + (hint == null ? "" : $" · {hint}") : hint!;

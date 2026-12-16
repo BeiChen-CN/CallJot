@@ -17,6 +17,8 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
     private LiveMovie? movie;
     private Task? writing, stopping;
     private string? wav;
+    internal bool KeepAudio { get; set; }
+    internal string? AudioPath => wav;
     private Exception? failure;
     private volatile bool ending;
     internal Diagnostics.CaptureQuality? Quality => (audio as CallAudioSession)?.Quality;
@@ -131,6 +133,7 @@ internal sealed class VideoSession(nint hwnd, int windowPid, int width, int heig
         try { frames.Dispose(); } catch (Exception ex) { Fail(ex); }
         if (wav != null)
         {
+            if (failure == null && KeepAudio && new FileInfo(wav).Length > 46) return;
             if (failure == null || new FileInfo(wav).Length <= 46) File.Delete(wav);
             else
             {

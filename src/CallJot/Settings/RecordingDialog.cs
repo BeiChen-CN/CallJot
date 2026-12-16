@@ -67,6 +67,8 @@ internal sealed class RecordingDialog : ContentDialog
         var target = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Hint"] };
         stack.Children.Add(quality);
         stack.Children.Add(target);
+        var keep = new CheckBox { Content = "视频另存原始音轨（48 kHz WAV）", IsChecked = initial.KeepVideoAudio };
+        stack.Children.Add(keep);
         int[] limits = [250, 500, 1000];
         var thresholds = new Grid();
         var skew = Field(thresholds, "音画偏差提醒阈值", ["250 ms", "500 ms", "1000 ms"], Array.IndexOf(limits, initial.SkewThresholdMs));
@@ -77,6 +79,7 @@ internal sealed class RecordingDialog : ContentDialog
             {
                 Template = template.Text.Trim(), Audio = (AudioFormat)format.SelectedIndex, SplitChannels = split.IsOn,
                 VoiceGain = (int)voiceGain.Value, MicGain = (int)micGain.Value,
+                KeepVideoAudio = keep.IsChecked == true,
                 SampleRate = rates[rate.SelectedIndex], Bitrate = bitrates[bitrate.SelectedIndex],
                 Video = (VideoFormat)container.SelectedIndex, FrameRate = frames[fps.SelectedIndex], Height = heights[resolution.SelectedIndex],
                 Quality = (VideoQuality)quality.SelectedIndex, SkewThresholdMs = limits[skew.SelectedIndex]
@@ -89,6 +92,8 @@ internal sealed class RecordingDialog : ContentDialog
         }
         template.TextChanged += (_, _) => Refresh();
         quality.SelectionChanged += (_, _) => Refresh();
+        keep.Checked += (_, _) => Refresh();
+        keep.Unchecked += (_, _) => Refresh();
         split.Toggled += (_, _) => Refresh();
         voiceGain.ValueChanged += (_, _) => Refresh();
         micGain.ValueChanged += (_, _) => Refresh();

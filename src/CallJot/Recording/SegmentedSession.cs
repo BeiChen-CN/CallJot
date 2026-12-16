@@ -12,6 +12,9 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
 {
     internal const string WorkFolder = ".calljot";
     private readonly List<string> paths = [];
+    private readonly List<string> rawTracks = [];
+    internal string? SavedAudio { get; private set; }
+    internal string? AudioWarning { get; private set; }
     private readonly List<TimeSpan> durations = [];
     private readonly object journalLock = new();
     private string folder = "", destination = "";
@@ -112,6 +115,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         if (session is VideoSession movie)
         {
             movie.Preset = options.Quality;
+            movie.KeepAudio = options.KeepVideoAudio;
             movie.ConfigureAudio = ConfigureInput;
         }
         if (session is CallAudioSession audio)
@@ -160,6 +164,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         active = null;
         try { await session.StopAsync(); }
         finally { await session.DisposeAsync(); }
+        if (session is VideoSession { KeepAudio: true, AudioPath: { } wav }) rawTracks.Add(wav);
         var path = paths[^1];
         var duration = video ? Storage.RecordingStore.Read(new FileInfo(path)).Length ?? throw new InvalidDataException("视频分段无法读取")
             : ValidateAudio(path);
@@ -234,6 +239,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
             var length = video ? await MovieTools.ValidateAsync(destination) : ValidateAudio(destination);
             if (Math.Abs((length - Recorded).TotalSeconds) > Math.Max(.55, .15 * paths.Count))
                 throw new InvalidDataException("成品与录制时长不符，已保留临时段");
+            if (video && options.KeepVideoAudio) SaveRawTrack(length);
             Checkpoint(true, true);
             saved = true;
         }
@@ -255,6 +261,7 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
                 try
                 {
                     foreach (var file in paths) File.Delete(file);
+                    if (SavedAudio != null) foreach (var track in rawTracks) File.Delete(track);
                     File.Delete(Path.Combine(folder, "merged.wav"));
                     File.Delete(Path.Combine(folder, RecoveryLog.FileName));
                     File.Delete(Path.Combine(folder, "owner.lock"));
@@ -263,6 +270,27 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* A saved journal is ignored by recovery. */ }
             }
         }
+    }
+
+    private void SaveRawTrack(TimeSpan length)
+    {
+        try
+        {
+            if (rawTracks.Count == 0) throw new IOException("未找到原始音轨");
+            var merged = Path.Combine(folder, "merged.wav");
+            JoinWaves(rawTracks, merged);
+            if (Math.Abs((ValidateAudio(merged) - length).TotalSeconds) > Math.Max(.55, .15 * paths.Count))
+                throw new InvalidDataException("音轨与视频时长不符");
+            var stem = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetFileNameWithoutExtension(destination));
+            for (int i = 0; ; i++)
+            {
+                var output = stem + (i == 0 ? "" : $" ({i})") + ".wav";
+                try { File.Move(merged, output); SavedAudio = output; break; }
+                catch (IOException) when (File.Exists(output)) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or FormatException)
+        { AudioWarning = $"音轨另存失败 · {e.Message} · 临时文件保留于 {folder}"; }
     }
 
     private async Task CompileAsync()

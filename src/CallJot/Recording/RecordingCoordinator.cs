@@ -15,6 +15,7 @@ internal record RecordingStatus(CallIdentity Id, RecordingState State, bool Acti
     TimeSpan Offset = default, bool CanResume = false, CaptureAlert Alert = CaptureAlert.None)
 {
     internal bool Muted { get; init; }
+    internal int? RemainingMinutes { get; init; }
     internal bool Busy => State is RecordingState.Starting or RecordingState.Recording or RecordingState.Pausing or
         RecordingState.Paused or RecordingState.Resuming or RecordingState.Stopping;
     internal TimeSpan Elapsed => Offset + (State == RecordingState.Recording && Started != 0 ? Stopwatch.GetElapsedTime(Started) : TimeSpan.Zero);
@@ -42,6 +43,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal bool AutoTranscribe;
         internal bool LowSpace;
         internal long LastCheck;
+        internal long PreviousFree;
+        internal TimeSpan PreviousElapsed;
         internal RecordingOptions Options = new();
     }
 
@@ -170,7 +173,16 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             return true;
         }
         bool low = DiskGuard.Low(entry.Options, entry.Status.Video, elapsed, free);
-        if (entry.LowSpace == low) return false;
+        long rate = DiskGuard.BytesPerSecond(entry.Options, entry.Status.Video);
+        var delta = (elapsed - entry.PreviousElapsed).TotalSeconds;
+        if (entry.PreviousFree > free && delta >= 1) rate = Math.Max(rate, (long)((entry.PreviousFree - free) / delta));
+        entry.PreviousFree = free;
+        entry.PreviousElapsed = elapsed;
+        long usable = free - DiskGuard.Reserve(entry.Options, entry.Status.Video, elapsed);
+        int minutes = (int)Math.Min(int.MaxValue, usable / (double)rate / 120);
+        bool changed = minutes != entry.Status.RemainingMinutes;
+        if (changed) entry.Status = entry.Status with { RemainingMinutes = minutes };
+        if (entry.LowSpace == low) return changed;
         entry.LowSpace = low;
         result = low ? "磁盘空间不足，请尽快释放空间" : null;
         return true;
@@ -371,6 +383,9 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             long free = available(settings.OutputDirectory);
             if (free <= DiskGuard.Reserve(options, video, TimeSpan.Zero)) throw new IOException("磁盘空间不足，请更换目录或释放空间");
             entry.LowSpace = DiskGuard.Low(options, video, TimeSpan.Zero, free);
+            entry.PreviousFree = free;
+            entry.PreviousElapsed = TimeSpan.Zero;
+            entry.Status = entry.Status with { RemainingMinutes = null };
             if (entry.LowSpace) result = "磁盘空间不足，请尽快释放空间";
             entry.LastCheck = Environment.TickCount64 - 2000;
             if (video && (details is not { IsVideo: true, Window: not 0, WindowPid: > 0 } || entry.Status.Stale))
@@ -419,6 +434,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private async Task Stop(Entry entry, RecordingState target, Exception? error = null)
     {
         IReadOnlyList<TimeSpan>? durations = null;
+        string? audio = null, audioWarning = null;
         if (entry.Session is { } session)
         {
             entry.Status = entry.Status with { Offset = entry.Status.Elapsed, State = RecordingState.Stopping };
@@ -426,6 +442,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             try { await session.StopAsync(); } catch (Exception e) { error ??= e; }
             try { await session.DisposeAsync(); } catch (Exception e) { error ??= e; }
             durations = session.Durations;
+            audio = session.SavedAudio;
+            audioWarning = session.AudioWarning;
             entry.Session = null;
         }
         else if (error == null) return;
@@ -437,12 +455,16 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += " · " + e.Message; }
         }
         result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录制中断";
+        if (audioWarning != null) result += " · " + audioWarning;
+        else if (audio != null) result += " · 已另存 WAV";
         if (entry.Database != null && entry.Status.Path is { } finalized)
         {
             try
             {
                 entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks,
                     durations, entry.Status.Id.Source.Label(), entry.Notes, entry.Pictures);
+                if (audio != null) entry.Database.EndCapture(audio, entry.RecordingId, entry.Contact, entry.Options.SplitChannels,
+                    entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label(), entry.Notes);
                 if (error == null && entry.AutoTranscribe && settings.Ai.AutoTranscribe && durations is { Count: > 0 })
                     RecordingSaved?.Invoke(entry.RecordingId, finalized);
                 entry.Marks = null;

@@ -18,6 +18,7 @@ internal sealed record RecordingOptions
     public VideoFormat Video { get; init; }
     public int SampleRate { get; init; } = 48000;
     public bool SplitChannels { get; init; }
+    public bool KeepVideoAudio { get; init; }
     public int VoiceGain { get; init; } = 100;
     public int MicGain { get; init; } = 100;
     public int Bitrate { get; init; } = 128;
