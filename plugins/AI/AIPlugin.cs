@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -20,6 +20,13 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
     private readonly IPluginServices services;
     private readonly ModelLibrary models;
     private int stage;
+    private readonly TranscriptionControl control = new();
+    public event Action<RecordingFile, Guid>? Completed;
+    public void SetRecording(bool active)
+    {
+        control.Set(recording: active);
+        if (workspace.Pausable) workspace.PauseState(control);
+    }
 
     public AIPlugin(IPluginServices services)
     {
@@ -38,6 +45,11 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
         this.save = save;
         this.notify = notify;
         workspace = new(ConfigureAsync, ManageModelAsync, openLibrary, TranscribeAsync, Cancel, notify, owner, services);
+        workspace.PauseRequested += () =>
+        {
+            control.Set(manual: !control.Manual);
+            workspace.PauseState(control);
+        };
         workspace.SetMode(settings);
         RefreshModel();
         InitializeQueue();
@@ -68,11 +80,60 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
 
     private Task ManageModelAsync() => RunAsync("模型操作失败", token => ChooseModelAsync(token));
 
+    private async Task SelectBackendAsync(CancellationToken token)
+    {
+        var preferred = models.Preferred;
+        var options = new ComboBox { Header = "本机推理后端", ItemsSource = new[] { "CPU", "Vulkan", "CUDA 13" },
+            SelectedIndex = Array.FindIndex(RuntimePackage.All, p => p == preferred) + 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var info = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 370 };
+        var panel = new StackPanel { Spacing = 12, Children = { options, info } };
+        var dialog = new ContentDialog { Title = "可选加速", Content = panel, CloseButtonText = "取消" };
+        RuntimePackage? Selected() => options.SelectedIndex > 0 ? RuntimePackage.All[options.SelectedIndex - 1] : null;
+        void Update()
+        {
+            var package = Selected();
+            bool installed = package == null || package.Installed(models.DataDirectory);
+            dialog.PrimaryButtonText = installed ? "使用此后端" : "从 NuGet 下载并启用";
+            dialog.IsPrimaryButtonEnabled = installed || !NetworkPolicy.Offline;
+            dialog.SecondaryButtonText = package == null ? "" : "导入本机包";
+            info.Text = (package == null ? "无需扩展。" : $"Whisper.net.Runtime.{package.Id} 1.9.1 · {WhisperModel.FormatSize(package.Size)} · MIT\n" +
+                (package.Name == "Vulkan" ? "需要支持 Vulkan 的显卡和驱动。" : "需要 NVIDIA 显卡和 CUDA Toolkit 13.0.1 或更高版本。")) +
+                "\n更改在下次加载推理库时生效。若已转写过，请重启应用。加载失败时尝试 CPU。";
+        }
+        options.SelectionChanged += (_, _) => Update();
+        Update();
+        var decision = await ShowAsync(dialog, token);
+        if (decision == ContentDialogResult.None) return;
+        var selected = Selected();
+        if (selected != null && (decision == ContentDialogResult.Secondary || !selected.Installed(models.DataDirectory)))
+        {
+            string? path = null;
+            if (decision == ContentDialogResult.Secondary)
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                picker.FileTypeFilter.Add(".nupkg");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
+                path = (await picker.PickSingleFileAsync().AsTask(token))?.Path;
+                if (path == null) return;
+            }
+            workspace.SetBusy(true);
+            var progress = ProgressFor<long>(token, value => workspace.Status($"校验加速包 · {WhisperModel.FormatSize(value)}", (int)(value * 100 / selected.Size)));
+            await selected.InstallAsync(models.DataDirectory, path, progress, token);
+        }
+        models.SelectBackend(selected);
+        workspace.Status("已选择 " + (selected?.Name ?? "CPU") + " · 已加载的推理库需重启后切换");
+    }
+
     private async Task<bool> ChooseModelAsync(CancellationToken token)
     {
         var hardware = await Task.Run(models.Hardware, token);
         var chooser = new ModelLibraryDialog(models, hardware);
         var decision = await ShowAsync(chooser, token);
+        if (chooser.ConfigureBackend)
+        {
+            await SelectBackendAsync(token);
+            return false;
+        }
         if (chooser.Removing)
         {
             var selected = chooser.Model;

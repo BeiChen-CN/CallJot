@@ -39,6 +39,7 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
             file.RecordingId, file.MediaId, file.Bytes, file.ModifiedTicks, file.SplitChannels, model,
             Url = plan.Speech?.Endpoint().AbsoluteUri, plan.SpeechPrompt, Format = 1
         });
+        if (plan.Normalize || plan.Denoise) settings += $"|{plan.Normalize}|{plan.Denoise}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings)));
     }
 

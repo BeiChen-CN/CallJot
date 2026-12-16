@@ -15,17 +15,18 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
     }
 
     internal async Task<TranscriptLine[]> TranscribeTimelineAsync(string path, bool split, IProgress<int> progress,
-        CancellationToken cancellationToken, string? prompt = null, Action<string>? status = null)
+        CancellationToken cancellationToken, string? prompt = null, Action<string>? status = null, ChunkSession? chunks = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress.Report(0);
         using var reader = Open(path);
-        await using var session = new InferenceSession(models, backends, prompt);
+        await using var session = new InferenceSession(models, backends, prompt, status);
         var lines = new List<TranscriptLine>();
         var estimatedSamples = EstimatedSamples(reader);
         var totalWork = Math.Max(1, estimatedSamples * (split ? 2 : 1));
         var samples = new float[Math.Clamp(estimatedSamples + SampleRate, 20 * SampleRate, 90 * SampleRate)];
         int lastPercent = 0;
+        int ordinal = 0;
 
         void ReportPosition(long position)
         {
@@ -51,7 +52,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
 
         async Task TranscribeChannelAsync(SpeechChannel channel, long completed)
         {
-            var source = SpeechSamples(reader, channel);
+            var source = SpeechSamples(reader, channel, chunks?.Normalize == true, chunks?.Denoise == true);
             long offset = 0;
             int buffered = 0;
 
@@ -63,6 +64,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 await foreach (var segment in processor.ProcessAsync(audio, cancellationToken))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (chunks != null) await chunks.Control.WaitAsync(cancellationToken);
                     var text = segment.Text.Trim();
                     if (text.Length != 0)
                     {
@@ -70,12 +72,14 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                             (origin + segment.End.Ticks) / TimeSpan.TicksPerMillisecond, Simplify(text),
                             channel, TimingPrecision.Segment));
                     }
+                    if (text.Length > 0) chunks?.Preview.Report(text);
                     ReportPosition(completed + offset + Math.Min(length, start + segment.End.Ticks / ticksPerSample));
                 }
             }
 
             while (true)
             {
+                if (chunks != null) await chunks.Control.WaitAsync(cancellationToken);
                 while (buffered < samples.Length)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -87,7 +91,14 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 var length = buffered == samples.Length ? FindPause(samples) : buffered;
                 // Keep context for detection, retaining the skipped silence in the recording time.
                 var first = samples.AsSpan(0, length).IndexOfAnyExcept(0f);
-                if (first >= 0)
+                int before = lines.Count;
+                bool cached = false;
+                if (length > 0 && chunks != null && chunks.Completed.TryGetValue(ordinal, out var previous))
+                {
+                    lines.AddRange(previous);
+                    cached = true;
+                }
+                else if (first >= 0)
                 {
                     var start = Math.Max(0, first - SampleRate / 4);
                     var last = samples.AsSpan(0, length).LastIndexOfAnyExcept(0f);
@@ -106,6 +117,9 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                     }
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+                if (length > 0 && chunks != null && !cached) chunks.Save(ordinal, lines.GetRange(before, lines.Count - before).ToArray());
+                ordinal++;
                 offset += length;
                 if (length == buffered) break;
                 ReportPosition(completed + offset);
@@ -131,7 +145,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt) : IAsyncDisposable
+    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt, Action<string>? status) : IAsyncDisposable
     {
         private IInferenceBackend? processor;
         private bool? useGpu;
@@ -145,9 +159,12 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 if (library == null) throw new InvalidOperationException("请先选择本地转写模型。");
                 var path = await library.VerifiedPathAsync(library.Selected, token);
                 token.ThrowIfCancellationRequested();
+                await library.PrepareBackendAsync(token, status);
                 backends = new WhisperBackendFactory(path);
             }
             useGpu ??= backends.SupportsGpu;
+            if (library?.Preferred is { } requested && useGpu == false)
+                status?.Invoke($"{requested.Name} 未能加载，请检查驱动和依赖。当前使用 CPU。");
             token.ThrowIfCancellationRequested();
             return processor = backends.Create(useGpu.Value, prompt);
         }

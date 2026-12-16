@@ -408,6 +408,16 @@ public sealed partial class MainWindow
         AiWelcome.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    internal event Action<Action>? TranscriptReady;
+    private void TranscriptionFinished(RecordingFile file, Guid version)
+    {
+        if (!exiting && activePage != AiPage) TranscriptReady?.Invoke(() =>
+        {
+            OpenFromTray(TrayTarget.Library);
+            _ = OpenTranscriptAsync(file, version);
+        });
+    }
+
     private void LoadAi()
     {
         if (ai != null || !plugins.Enabled(ExtensionId.AI)) return;
@@ -423,6 +433,12 @@ public sealed partial class MainWindow
             plugin.SetFiles(recordings);
             AiHost.Children.Add(plugin.View);
             ai = plugin;
+            if (plugin is IBackgroundTranscriber background)
+            {
+                background.SetRecording(captureBusy);
+                background.Completed -= TranscriptionFinished;
+                background.Completed += TranscriptionFinished;
+            }
         }
         catch (Exception ex)
         {

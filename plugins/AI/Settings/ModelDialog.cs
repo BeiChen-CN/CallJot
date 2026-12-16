@@ -21,6 +21,10 @@ internal sealed class ModelDialog : ContentDialog
         var summary = new ServiceEditor(ModelMode.Chat, settings.Service(ModelMode.Chat));
         var automatic = new CheckBox { Content = "录制完成后自动用本地 Whisper 转写", IsChecked = settings.AutoTranscribe };
         speech.Children.Insert(1, automatic);
+        var normalize = new CheckBox { Content = "转写前均衡音量", IsChecked = settings.NormalizeSpeech };
+        var denoise = new CheckBox { Content = "转写前减弱低频噪声", IsChecked = settings.DenoiseSpeech };
+        speech.Children.Insert(2, normalize);
+        speech.Children.Insert(3, denoise);
         var context = new NumberBox { Header = "摘要上下文上限（Token）", Minimum = 2048, Maximum = 131072,
             SmallChange = 1024, LargeChange = 4096, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Value = Math.Clamp(settings.ContextTokens, 2048, 131072) };
@@ -82,7 +86,8 @@ internal sealed class ModelDialog : ContentDialog
                 Value = settings.WithServices(voice, digest) with
                 {
                     SummaryPreset = active, SummaryTemplates = edits.Count == 0 ? null : edits, Hotwords = words.Value,
-                    ContextTokens = (int)context.Value, AutoTranscribe = automatic.IsChecked == true
+                    ContextTokens = (int)context.Value, AutoTranscribe = automatic.IsChecked == true,
+                    NormalizeSpeech = normalize.IsChecked == true, DenoiseSpeech = denoise.IsChecked == true
                 };
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.Security.Cryptography.CryptographicException)

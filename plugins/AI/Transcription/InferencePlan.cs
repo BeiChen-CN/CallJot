@@ -5,6 +5,8 @@ namespace CallJot.Transcription;
 internal sealed record InferencePlan(ModelSettings? Speech, ModelSettings? Summary, string SpeechPrompt, string SummaryPrompt)
 {
     public override string ToString() => $"Speech={Speech?.Mode ?? ModelMode.Local}, Summary={Summary != null}";
+    internal bool Normalize { get; init; }
+    internal bool Denoise { get; init; }
 
     internal static InferencePlan Create(ModelSettings settings, string prompt, bool offline)
     {
@@ -24,7 +26,8 @@ internal sealed record InferencePlan(ModelSettings? Speech, ModelSettings? Summa
         // A summary instruction must never be silently forwarded to the speech provider.
         bool summarize = summary != null || settings.Service(ModelMode.Chat).Enabled;
         string hint = Hotwords.Prompt(Hotwords.Normalize(settings.Hotwords), summarize ? "" : prompt);
-        return new(speech, summary, hint, summary == null ? "" : prompt);
+        return new(speech, summary, hint, summary == null ? "" : prompt)
+            { Normalize = settings.NormalizeSpeech, Denoise = settings.DenoiseSpeech };
     }
 
     internal string Consent(ModelSettings request, string fileName, int bookmarks = 0)

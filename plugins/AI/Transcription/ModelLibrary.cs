@@ -42,6 +42,34 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
 
     private string Cached(WhisperModel model) => Path.Combine(dataDirectory, "Models", model.FileName);
     internal InferenceHardware Hardware() => InferenceHardware.Read(dataDirectory);
+    internal string DataDirectory => dataDirectory;
+    private string Preference => Path.Combine(dataDirectory, "inference-backend.txt");
+    internal RuntimePackage? Preferred => File.Exists(Preference) ? RuntimePackage.All.FirstOrDefault(p => p.Id == File.ReadAllText(Preference)) : null;
+    internal void SelectBackend(RuntimePackage? package)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        File.WriteAllText(Preference, package?.Id ?? "cpu");
+    }
+
+    internal async Task PrepareBackendAsync(CancellationToken token, Action<string>? status)
+    {
+        var preferred = Preferred;
+        if (Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary == null)
+        {
+            if (preferred != null)
+            {
+                try { await preferred.PrepareAsync(dataDirectory, Path.GetDirectoryName(typeof(Whisper.net.WhisperFactory).Assembly.Location)!, token); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    status?.Invoke("加速包不可用，已回退 CPU · " + e.Message);
+                    preferred = null;
+                }
+            }
+            Whisper.net.LibraryLoader.RuntimeOptions.RuntimeLibraryOrder = preferred == null
+                ? [Whisper.net.LibraryLoader.RuntimeLibrary.Cpu, Whisper.net.LibraryLoader.RuntimeLibrary.CpuNoAvx]
+                : [preferred.Backend, Whisper.net.LibraryLoader.RuntimeLibrary.Cpu, Whisper.net.LibraryLoader.RuntimeLibrary.CpuNoAvx];
+        }
+    }
 
     internal string? Find(WhisperModel model)
     {

@@ -188,6 +188,7 @@ public sealed partial class MainWindow : Window
         SourceButton.IsEnabled = Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
         var preset = snapshot.Settings.Recording;
         RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.SampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
+        if (busy != captureBusy && ai is IBackgroundTranscriber background) background.SetRecording(busy);
         captureBusy = busy;
         activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch

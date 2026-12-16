@@ -16,6 +16,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
         ItemsSource = new[] { "Hugging Face 官方", "国内镜像 · hf-mirror.com（第三方）" }, SelectedIndex = 0 };
     private readonly Button remove = new() { Content = "移除本机模型" };
     internal bool Removing { get; private set; }
+    internal bool ConfigureBackend { get; private set; }
     private readonly WhisperModel active;
     private readonly ModelLibrary library;
 
@@ -43,6 +44,9 @@ internal sealed class ModelLibraryDialog : ContentDialog
         Recommend();
         panel.Children.Add(chinese);
         panel.Children.Add(suggestion);
+        var accelerator = new Button { Content = "推理后端 · " + (library.Preferred?.Name ?? "CPU") };
+        accelerator.Click += (_, _) => { ConfigureBackend = true; Hide(); };
+        panel.Children.Add(accelerator);
         var devices = string.Join("\n", hardware.Devices.GroupBy(d => d).Select(group =>
         {
             var d = group.Key;

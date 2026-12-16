@@ -183,7 +183,7 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
 
     internal Task<TranscriptLine[]> TranscribeTimelineAsync(string path, bool split, string prompt,
         IReadOnlyDictionary<int, TranscriptLine[]>? completed, Action<int, TranscriptLine[]>? save,
-        IProgress<int>? progress, CancellationToken token) => Task.Run(async () =>
+        IProgress<int>? progress, CancellationToken token, ChunkSession? session = null) => Task.Run(async () =>
     {
         if (settings.Mode != ModelMode.Audio) throw new InvalidOperationException("请选择语音转写接口。");
         NetworkPolicy.RequireLocal(path);
@@ -198,9 +198,10 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
         var result = new List<TranscriptLine>();
         int index = 0, previousStart = 0;
         bool hasSegmentTimes = false;
-        foreach (var chunk in RemoteTimeline.Read(path, split, waveBudget, () => hasSegmentTimes, progress, token))
+        foreach (var chunk in RemoteTimeline.Read(path, split, waveBudget, () => hasSegmentTimes, progress, token, session))
         {
             token.ThrowIfCancellationRequested();
+            if (session != null) await session.Control.WaitAsync(token);
             if (completed == null || !completed.TryGetValue(index, out var lines))
             {
                 if (chunk.Wave.Count == 0) lines = [];
@@ -219,8 +220,10 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
                         return RemoteTimeline.Parse(json.RootElement, chunk);
                     }).ConfigureAwait(false);
                 }
+                token.ThrowIfCancellationRequested();
                 save?.Invoke(index, lines);
             }
+            if (session != null) foreach (var line in lines) session.Preview.Report(line.Text);
             int currentStart = result.Count;
             RemoteTimeline.Append(result, previousStart, lines, chunk);
             previousStart = currentStart;

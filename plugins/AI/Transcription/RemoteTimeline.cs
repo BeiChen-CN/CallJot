@@ -17,7 +17,7 @@ internal static class RemoteTimeline
         ArraySegment<byte> Wave);
 
     internal static IEnumerable<Chunk> Read(string path, bool split, long waveBudget, Func<bool> hasSegmentTimes,
-        IProgress<int>? progress, CancellationToken token)
+        IProgress<int>? progress, CancellationToken token, ChunkSession? session = null)
     {
         token.ThrowIfCancellationRequested();
         progress?.Report(0);
@@ -41,7 +41,7 @@ internal static class RemoteTimeline
         {
             if (track != 0) reader.Position = 0;
             var channel = !split ? SpeechChannel.Mixed : track == 0 ? SpeechChannel.Remote : SpeechChannel.Microphone;
-            var source = SpeechSamples(reader, channel).ToWaveProvider16();
+            var source = SpeechSamples(reader, channel, session?.Normalize == true, session?.Denoise == true).ToWaveProvider16();
             long offset = 0;
             int kept = 0, overlapMs = 0;
             while (true)

@@ -140,6 +140,25 @@ public class ModelLibraryTests
     }
 
     [TestMethod]
+    public async Task RuntimeImportRejectsUntrustedBinariesWithoutChangingSelection()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(root.FullName, "untrusted.nupkg");
+            File.WriteAllBytes(path, [1, 2, 3]);
+            var model = new ModelLibrary(root.FullName, root.FullName);
+            foreach (var package in RuntimePackage.All)
+            {
+                await Assert.ThrowsExactlyAsync<InvalidDataException>(() => package.InstallAsync(root.FullName, path, new Progress<long>(), default));
+                Assert.IsFalse(package.Installed(root.FullName));
+                Assert.IsNull(model.Preferred);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public void RecommendationsSeparateSharedMemoryAndHonorFreeSpaceAndLanguage()
     {
         const long gib = 1L << 30;

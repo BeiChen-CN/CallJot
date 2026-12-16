@@ -42,6 +42,20 @@ internal sealed class TranscriptionWindow
     private readonly Button configure = new() { Content = "AI 设置" };
     private readonly Button manage = new();
     private readonly Button batch = new() { Content = "批量转写" };
+    private readonly Button pause = new() { Content = "暂停", Visibility = Visibility.Collapsed };
+    internal event Action? PauseRequested;
+    internal bool Pausable => pause.Visibility == Visibility.Visible;
+    internal void PauseState(TranscriptionControl? control)
+    {
+        pause.Visibility = control == null ? Visibility.Collapsed : Visibility.Visible;
+        pause.Content = control?.Manual == true ? "继续" : "暂停";
+        if (control != null) Status(control.Recording ? "录制优先 · 等待录制结束" : control.Manual ? "暂停中 · 保留当前进度" : "正在转写…");
+    }
+    internal void Draft(string text)
+    {
+        preview.Visibility = Visibility.Visible;
+        summary.Text = "临时转写 · " + text;
+    }
     private readonly Button versions = new() { Content = "历史版本", IsEnabled = false };
     private readonly Button review = new() { Content = "逐字稿", IsEnabled = false };
     private RecordingFile? displayedFile;
@@ -94,7 +108,8 @@ internal sealed class TranscriptionWindow
         inputs.Children.Add(Row(Heading("最近文件"), batch, library));
         inputs.Children.Add(files);
         inputs.Children.Add(prompt);
-        inputs.Children.Add(Row(status, start, cancel));
+        inputs.Children.Add(Row(status, start, pause, cancel));
+        pause.Click += (_, _) => PauseRequested?.Invoke();
         inputs.Children.Add(progress);
         var output = new StackPanel { Spacing = 10 };
         output.Children.Add(Row(Heading("转写结果"), review, versions, copy, export));

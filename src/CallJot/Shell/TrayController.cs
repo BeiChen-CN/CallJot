@@ -28,7 +28,12 @@ internal sealed class TrayController : IDisposable
             Text = "声笺 · CallJot · 等待通话", Visible = true
         };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) panel(); };
-        icon.BalloonTipClicked += (_, _) => open(notificationTarget);
+        icon.BalloonTipClicked += (_, _) =>
+        {
+            var action = resultAction;
+            resultAction = null;
+            if (action != null) action(); else open(notificationTarget);
+        };
     }
 
     internal void Update(bool enabled, bool recording, string status)
@@ -38,8 +43,16 @@ internal sealed class TrayController : IDisposable
         icon.Text = "声笺 · " + status;
     }
 
+    private Action? resultAction;
+    internal void Transcribed(Action action)
+    {
+        resultAction = action;
+        icon.ShowBalloonTip(5000, "转写完成", "点击查看逐字稿", Forms.ToolTipIcon.Info);
+    }
+
     internal void Finished(bool saved, bool english)
     {
+        resultAction = null;
         notificationTarget = saved ? TrayTarget.Library : TrayTarget.Home;
         string title = saved ? (english ? "Recording saved" : "录制已保存") : (english ? "Recording interrupted" : "录制中断");
         string action = saved ? (english ? "Open the recording library" : "点击打开录制库") :
@@ -51,6 +64,7 @@ internal sealed class TrayController : IDisposable
     {
         if (hinted) return;
         hinted = true;
+        resultAction = null;
         notificationTarget = TrayTarget.Home;
         icon.ShowBalloonTip(3000, "声笺 · CallJot", "点击托盘图标打开快捷面板", Forms.ToolTipIcon.Info);
     }

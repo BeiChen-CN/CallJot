@@ -60,7 +60,8 @@ internal sealed partial class AIPlugin
     }, showProgress: false);
 
     private string ModelName(InferencePlan plan) => plan.Speech?.Model ?? $"Whisper {models.Selected.Name}";
-    private InferencePlan LocalOnly() => new(null, null, Hotwords.Prompt(Hotwords.Normalize(settings.Hotwords), ""), "");
+    private InferencePlan LocalOnly() => new(null, null, Hotwords.Prompt(Hotwords.Normalize(settings.Hotwords), ""), "")
+        { Normalize = settings.NormalizeSpeech, Denoise = settings.DenoiseSpeech };
 
     public void EnqueueLocal(RecordingFile file)
     {
@@ -120,7 +121,7 @@ internal sealed partial class AIPlugin
                 queue.Update(work.Job.Id, JobState.Failed, -1, e.Message);
                 workspace.Status("任务失败 · " + e.Message, error: true);
             }
-            finally { stage++; workspace.ClearSummaryPreview(); }
+            finally { stage++; control.Set(manual: false); workspace.PauseState(null); workspace.ClearSummaryPreview(); }
         }
     }
 
@@ -134,6 +135,8 @@ internal sealed partial class AIPlugin
             throw new IOException("文件或模型已变更，请重新选择。");
         TranscriptQueue.VerifyFile(file);
         workspace.Select(file);
+        if (control.Recording) workspace.Status("录制优先 · 等待录制结束");
+        await control.WaitAsync(token);
         if (plan.Speech is { } speech)
         {
             if (NetworkPolicy.Offline && !ModelSettings.IsLocalEndpoint(speech.Endpoint()))
@@ -170,7 +173,7 @@ internal sealed partial class AIPlugin
         workspace.Status(label + " · 正在转写…");
         var progress = ProgressFor<int>(token, value =>
         {
-            workspace.Status($"{label} · {value}%", value);
+            if (!control.Manual && !control.Recording) workspace.Status($"{label} · {value}%", value);
             if (value - savedPercent < 5 && value < 99) return;
             savedPercent = value;
             try { queue.Update(job.Id, JobState.Running, Math.Min(99, value)); }
@@ -181,23 +184,28 @@ internal sealed partial class AIPlugin
             }
         });
         TranscriptLine[] lines;
+        workspace.PauseState(control);
+        var checkpoints = new ChunkSession(control, store?.Chunks(job.Id) ?? [], (i, chunk) => store?.SaveChunk(job.Id, i, chunk),
+            ProgressFor<string>(token, workspace.Draft), plan.Normalize, plan.Denoise);
         using (var input = File.OpenHandle(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             TranscriptQueue.VerifyFile(file);
             if (plan.Speech is { } selected)
             {
-                var done = store?.Chunks(job.Id) ?? [];
                 lines = await new ModelClient(selected).TranscribeTimelineAsync(file.Path, split, plan.SpeechPrompt,
-                    done, (i, chunk) => store?.SaveChunk(job.Id, i, chunk), progress, token);
+                    checkpoints.Completed, checkpoints.Save, progress, token, checkpoints);
             }
             else
             {
                 var backend = ProgressFor<string>(token, message => { label += " · CPU"; workspace.Status(message); });
                 lines = await Task.Run(() => new LocalTranscriber(models).TranscribeTimelineAsync(file.Path, split, progress,
-                    token, plan.SpeechPrompt, backend.Report), token);
+                    token, plan.SpeechPrompt, backend.Report, checkpoints), token);
             }
         }
+        await control.WaitAsync(token);
         stage++;
+        workspace.ClearSummaryPreview();
+        workspace.PauseState(null);
         token.ThrowIfCancellationRequested();
         string text = TranscriptQueue.Format(lines, split && file.Source is "微信" or "QQ" ? file.Contact : null);
         var version = new TranscriptVersion(job.Id, file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, job.Model, text, lines);
@@ -209,6 +217,7 @@ internal sealed partial class AIPlugin
         }
         else if (text.Length > 0) await services.SaveTextAsync(file, text, null);
         queue.Update(job.Id, JobState.Complete, 100);
+        if (store != null && !shuttingDown) Completed?.Invoke(file, version.Id);
         Host?.RefreshLibrary();
         workspace.Status(text.Length == 0 ? "未识别到语音" : NetworkPolicy.Offline && settings.Service(ModelMode.Chat).Enabled && plan.Summary == null && !job.Automatic
             ? "已完成转写，完全离线模式下跳过远程摘要" : "转写完成，请核对原音");

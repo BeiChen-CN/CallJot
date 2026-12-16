@@ -49,6 +49,12 @@ public interface ITranscriptViewer
     void OpenTranscript(RecordingFile file, Guid? versionId = null);
 }
 
+public interface IBackgroundTranscriber
+{
+    void SetRecording(bool active);
+    event Action<RecordingFile, Guid>? Completed;
+}
+
 public interface IAutomaticTranscriber
 {
     void EnqueueLocal(RecordingFile file);

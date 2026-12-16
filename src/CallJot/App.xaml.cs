@@ -63,6 +63,7 @@ public partial class App : Application
         window.HiddenToTray += tray.Hint;
         window.TrayChanged += tray.Update;
         var queue = window.DispatcherQueue;
+        window.TranscriptReady += tray.Transcribed;
         coordinator.RecordingFinished += (saved, english) => queue.TryEnqueue(() =>
         {
             if (!cancel.IsCancellationRequested) tray.Finished(saved, english);

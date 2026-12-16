@@ -86,6 +86,41 @@ public class TranscriptQueueTests
     }
 
     [TestMethod]
+    public async Task RecordingAndUserPauseAreIndependentAndCancellationReleasesWaiter()
+    {
+        var control = new TranscriptionControl();
+        control.Set(manual: true);
+        var task = control.WaitAsync(default);
+        control.Set(recording: true);
+        control.Set(manual: false);
+        Assert.IsFalse(task.IsCompleted);
+        control.Set(recording: false);
+        await task.WaitAsync(TimeSpan.FromSeconds(1));
+        control.Set(manual: true);
+        using var cancel = new CancellationTokenSource();
+        var interrupted = control.WaitAsync(cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => interrupted);
+        Assert.IsFalse(control.WaitAsync(default).IsCompleted);
+        control.Set(manual: false);
+    }
+
+    [TestMethod]
+    public async Task LocalCheckpointResumesWithoutLoadingModelOrDuplicatingSentences()
+    {
+        string path = Path.Combine(root.FullName, "checkpoint.wav");
+        using (var writer = new NAudio.Wave.WaveFileWriter(path, new NAudio.Wave.WaveFormat(16000, 16, 1)))
+            writer.WriteSamples(Enumerable.Repeat(.05f, 16000).ToArray(), 0, 16000);
+        var file = RecordingStore.Read(new FileInfo(path));
+        var line = new TranscriptLine(0, 1, "旧片段", SpeechChannel.Mixed, TimingPrecision.Segment);
+        var session = new ChunkSession(new(), new Dictionary<int, TranscriptLine[]> { [0] = [line] },
+            (_, _) => Assert.Fail("不应重复保存"), new Progress<string>(), false, false);
+        var result = await new LocalTranscriber().TranscribeTimelineAsync(file.Path, false, new Progress<int>(), default, chunks: session);
+        Assert.AreEqual(line, result.Single());
+        Assert.AreNotEqual(TranscriptQueue.Fingerprint(file, Local, "Base"), TranscriptQueue.Fingerprint(file, Local with { Denoise = true }, "Base"));
+    }
+
+    [TestMethod]
     public void ChannelLabelsPreserveOverlapAndMarkApproximateTextOnlyResponses()
     {
         TranscriptLine[] lines = [new(1000, 2400, "你好", SpeechChannel.Remote, TimingPrecision.Segment),
