@@ -66,7 +66,7 @@ internal sealed partial class LibraryDatabase
             SELECT m.id, m.recording_id, m.path,
                    (SELECT max(seq) FROM transcript_versions WHERE media_id=m.id) AS latest,
                    NOT EXISTS(SELECT 1 FROM media s WHERE s.recording_id=m.recording_id AND s.id<>m.id) AS sole
-            FROM search_pending p CROSS JOIN media m ON m.id=p.media_id WHERE m.original_path IS NULL
+            FROM search_pending p CROSS JOIN media m ON m.id=p.media_id WHERE m.original_path IS NULL OR m.id IN (SELECT media_id FROM retained_text)
         )
         INSERT INTO search_entries(media_id,field,body,start_ms,version_id)
         SELECT l.id,'文件名',leaf_name(l.path),NULL,NULL FROM live l

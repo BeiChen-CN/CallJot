@@ -51,7 +51,7 @@ internal sealed partial class LibraryDatabase
         return Query().Where(f => f.Created < cutoff).Select(f => new RetentionCandidate(f, Skip(f))).ToArray();
     }
 
-    private static string? Skip(RecordingFile file) => file.Protected ? "已保护" : file.Favorite ? "已收藏" : file.Pinned ? "已置顶" :
+    private static string? Skip(RecordingFile file) => file.TextOnly ? "仅文字" : file.Protected ? "已保护" : file.Favorite ? "已收藏" : file.Pinned ? "已置顶" :
         file.Referenced ? "外部引用" : file.Missing ? "文件缺失" : !file.Managed ? "非应用录制" :
         file.Status != "已保存" ? "录制异常" : NetworkPolicy.IsNetworkPath(file.Path) ? "网络文件" : null;
 

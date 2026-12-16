@@ -22,6 +22,7 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public bool Referenced { get; init; }
     public bool Protected { get; init; }
     public bool Managed { get; init; }
+    public bool TextOnly { get; init; }
     public string DisplayTitle => (Pinned ? "[置顶] " : "") + (Favorite ? "[收藏] " : "") + (Title ?? Name);
     public string PersonalVocabulary { get; init; } = "";
     public string PersonalTemplate { get; init; } = "";
@@ -35,7 +36,7 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public TimeSpan[] Bookmarks { get; init; } = [];
     internal IRecordingDatabase? Database { get; init; }
     internal string? StoredStatus { get; init; }
-    public bool Playable => !Missing && Length.HasValue && OriginalPath == null;
+    public bool Playable => !TextOnly && !Missing && Length.HasValue && OriginalPath == null;
     public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
     public bool IsVideo => Format is "MP4" or "WMV";
     public string PlayGlyph => IsVideo ? "\uE714" : "\uE768";

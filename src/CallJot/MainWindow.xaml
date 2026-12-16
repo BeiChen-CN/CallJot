@@ -307,7 +307,7 @@
                                 <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
                             </Grid>
                             <ComboBox Grid.Column="1" x:Name="Filter" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制状态">
-                                <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String><x:String>文件缺失</x:String>
+                                <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String><x:String>文件缺失</x:String><x:String>仅文字</x:String>
                             </ComboBox>
                             <ComboBox Grid.Column="2" x:Name="SortOrder" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制排序">
                                 <x:String>最新优先</x:String><x:String>最早优先</x:String><x:String>时长最长</x:String><x:String>文件最大</x:String>

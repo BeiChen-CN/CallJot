@@ -18,7 +18,7 @@ internal sealed partial class LibraryDatabase
         TranscriptVersion[]? Versions = null, RecordingLabels? Labels = null);
     private sealed record ArchivedMedia(Guid MediaId, string Name, long Bytes, long ModifiedTicks, string Status,
         TimeSpan Resume, TimeSpan[] Bookmarks, bool Missing, TimeSpan? Length = null, string? OriginalName = null,
-        string? Sha256 = null, Dictionary<long, string>? BookmarkNotes = null);
+        string? Sha256 = null, Dictionary<long, string>? BookmarkNotes = null, bool TextOnly = false);
 
     private static readonly JsonSerializerOptions ArchiveJson = new()
     {
@@ -47,11 +47,12 @@ internal sealed partial class LibraryDatabase
                     using var db = Open();
                     var versions = ReadVersions(db).ToLookup(v => v.RecordingId);
                     var notes = ReadBookmarkNotes(db).ToLookup(n => n.MediaId);
-                    var calls = Rows(db, null, false).Concat(Rows(db, null, true)).GroupBy(f => f.RecordingId).Select(group =>
+                    var calls = Rows(db, null, false).Where(f => f.OriginalPath == null).Concat(Rows(db, null, true)).GroupBy(f => f.RecordingId).Select(group =>
                     {
                         var first = group.First();
                         var media = group.Select(file => BackupMedia(zip, file, buffer) with
                         {
+                            TextOnly = file.TextOnly,
                             BookmarkNotes = notes.Contains(file.MediaId) ? notes[file.MediaId].ToDictionary(n => n.Ticks, n => n.Note) : null
                         }).ToArray();
                         return new ArchivedCall(group.Key, first.Source, first.Created, media, first.Contact,
@@ -156,6 +157,7 @@ internal sealed partial class LibraryDatabase
                             Favorite = call.Labels?.Favorite == true, Pinned = call.Labels?.Pinned == true,
                             Created = call.Created, SplitChannels = call.SplitChannels, Text = call.Text, Summary = call.Summary,
                             Resume = item.Resume, Bookmarks = item.Bookmarks, Missing = item.Missing, ModifiedTicks = modified,
+                            TextOnly = item.TextOnly,
                             OriginalPath = item.OriginalName == null ? null : Path.Combine(child, item.OriginalName)
                         });
                     }

@@ -16,8 +16,8 @@ internal sealed partial class LibraryDatabase
     internal void Move(RecordingFile file, string folder) =>
         ChangePath(file, Path.Combine(Path.GetFullPath(folder), file.Name), FileChange.Move);
 
-    internal void Recycle(RecordingFile file) =>
-        ChangePath(file, Path.Combine(Root, "Trash", file.MediaId.ToString("N"), file.Name), FileChange.Recycle);
+    internal void Recycle(RecordingFile file, bool keepText = false) =>
+        ChangePath(file, Path.Combine(Root, "Trash", file.MediaId.ToString("N"), file.Name), FileChange.Recycle, keepText);
 
     internal void RestoreFile(RecordingFile file, string? newName = null)
     {
@@ -52,7 +52,7 @@ internal sealed partial class LibraryDatabase
         return row.ExecuteScalar() != null;
     }
 
-    private void ChangePath(RecordingFile file, string target, FileChange change)
+    private void ChangePath(RecordingFile file, string target, FileChange change, bool keepText = false)
     {
         bool relink = change == FileChange.Relink;
         if (!relink && file.Referenced) throw new IOException("外部引用不会移动或删除原文件。");
@@ -73,10 +73,20 @@ internal sealed partial class LibraryDatabase
             {
                 using var protect = Sql(db, tx, "SELECT 1 FROM protected_calls WHERE id=@p0", file.RecordingId.ToString("N"));
                 if (protect.ExecuteScalar() != null) throw new IOException("请先解除重要项目保护。");
+                if (keepText)
+                {
+                    var latest = ReadVersions(db, file.MediaId, tx).FirstOrDefault();
+                    if (latest == null || string.IsNullOrWhiteSpace(latest.Text)) throw new IOException("需要完整的逐字稿版本才能仅回收媒体。");
+                    using var images = Sql(db, tx, "SELECT 1 FROM bookmark_images WHERE media_id=@p0 AND length(png)=0", file.MediaId.ToString("N"));
+                    if (images.ExecuteScalar() != null) throw new IOException("截帧附件不完整，请先检查资料库。");
+                    Execute(db, tx, "INSERT INTO retained_text VALUES(@p0)", file.MediaId.ToString("N"));
+                }
             }
             if (writing.Contains(target) || HasMedia(db, tx, target, file.MediaId))
                 throw new IOException("目标文件正在录制或已作为另一条录音加入资料库，无法合并。请选择其他文件或名称。");
 
+            if (change is FileChange.Restore or FileChange.Relink)
+                Execute(db, tx, "DELETE FROM retained_text WHERE media_id=@p0", file.MediaId.ToString("N"));
             bool samePath = file.Path.Equals(target, StringComparison.OrdinalIgnoreCase);
             bool sourceOccupied = relink && Path.Exists(file.Path);
             if (sourceOccupied && !samePath && !HasMedia(db, tx, file.Path, file.MediaId))
@@ -168,6 +178,13 @@ internal sealed partial class LibraryDatabase
                 throw new IOException("回收站中的文件已更改，无法彻底删除。");
             var markerPath = file.Path + ".interrupted";
             using var marker = Path.Exists(markerPath) ? OpenForDeletion(markerPath) : null;
+            using var keep = Sql(db, tx, "SELECT 1 FROM retained_text WHERE media_id=@p0", file.MediaId.ToString("N"));
+            if (keep.ExecuteScalar() != null)
+            {
+                Execute(db, tx, "UPDATE media SET missing=1,original_path=NULL,path=@p1 WHERE id=@p0", file.MediaId.ToString("N"), file.OriginalPath);
+                DeleteOnCommit(marker, () => DeleteOnCommit(media, tx.Commit));
+                return;
+            }
             if (Execute(db, tx, "DELETE FROM media WHERE id=@p0", file.MediaId.ToString("N")) != 1)
                 throw new IOException("无法移除文件记录。");
             Execute(db, tx, "DELETE FROM recordings WHERE id=@p0 AND NOT EXISTS(SELECT 1 FROM media WHERE recording_id=@p0)",

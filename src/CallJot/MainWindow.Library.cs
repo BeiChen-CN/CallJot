@@ -35,7 +35,7 @@ public sealed partial class MainWindow
                 if (path != null && await ConfirmLibrary("重新指定文件？", $"原路径\n{file.Path}\n\n新路径\n{path}\n\n请确认是同一份录制。书签和播放进度将关联到新路径。", "关联"))
                     await ChangeFile(() => db.Relink(file, path), "已重新关联录制");
             });
-        else if (!file.Referenced)
+        else if (!file.Referenced && !file.TextOnly)
         {
             AddAction(menu, "重命名…", "\uE8AC", async () =>
             {
@@ -48,6 +48,11 @@ public sealed partial class MainWindow
                     await ChangeFile(() => db.Move(file, folder), "已移到 · " + folder);
             });
             menu.Items.Add(new MenuFlyoutSeparator());
+            AddAction(menu, "保留逐字稿，仅回收媒体…", "\uE8A5", async () =>
+            {
+                if (await ConfirmLibrary("仅回收媒体？", "原媒体移至回收站。逐字稿、摘要、书签和截帧继续保存在资料库中。", "保留文字"))
+                    await ChangeFile(() => db.Recycle(file, true), "已保留逐字稿");
+            });
             AddAction(menu, "移至回收站…", "\uE74D", async () =>
             {
                 if (await ConfirmLibrary("移至回收站？", $"{file.Path}\n\n可从录制库的“资料库管理”中还原。", "移至回收站"))
@@ -407,7 +412,7 @@ public sealed partial class MainWindow
             {
                 if (clear)
                 {
-                    if (await ConfirmLibrary("清空回收站？", $"将永久删除全部 {files.Length:N0} 份录制及其书签，无法撤销。", "永久删除全部"))
+                    if (await ConfirmLibrary("清空回收站？", $"将永久删除 {files.Length:N0} 份媒体。仅文字项目保留逐字稿及附件，其他项目同时删除书签和文字。无法撤销。", "永久删除全部"))
                         await WriteLibrary(() => Task.Run(() => { foreach (var file in files) db.Purge(file); }));
                 }
                 else if (list.SelectedItem is RecordingFile selected)
@@ -417,7 +422,7 @@ public sealed partial class MainWindow
                         if (await EditFileName(selected.OriginalPath!, true) is { } name)
                             await ChangeFile(() => db.RestoreFile(selected, name), "已还原 · " + name);
                     }
-                    else if (await ConfirmLibrary("永久删除此录制？", $"{selected.OriginalPath}\n\n录制和书签将永久删除，无法撤销。", "永久删除"))
+                    else if (await ConfirmLibrary("永久删除此录制？", selected.OriginalPath + (selected.TextOnly ? "\n仅永久删除媒体，逐字稿和附件将保留。" : "\n录制和书签将永久删除，无法撤销。"), "永久删除"))
                         await WriteLibrary(() => Task.Run(() => db.Purge(selected)));
                 }
             }

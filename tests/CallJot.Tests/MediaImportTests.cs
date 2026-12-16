@@ -16,6 +16,32 @@ public class MediaImportTests
         return path;
     }
     [TestMethod]
+    public void MediaOnlyRecycleKeepsSearchSummaryAndBookmarkAfterPurge()
+    {
+        var db = new LibraryDatabase(root.FullName);
+        string path = Wave("keep", .1f);
+        var mark = TimeSpan.FromMilliseconds(250);
+        db.EndCapture(path, Guid.NewGuid(), null, false, DateTimeOffset.Now, new[] { mark });
+        var file = db.Query().Single();
+        Assert.ThrowsExactly<IOException>(() => db.Recycle(file, true));
+        Assert.IsTrue(File.Exists(path));
+        db.SaveVersion(new(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.Now, "model", "交付时间",
+            [new(0, 900, "交付时间", Plugins.SpeechChannel.Mixed, Plugins.TimingPrecision.Segment)], "周四"));
+        db.Recycle(file, true);
+        Assert.IsFalse(db.Query().Single().Playable);
+        Assert.AreEqual(file.MediaId, db.Search("交付时间").Single().MediaId);
+        db.RestoreFile(db.Query(true).Single());
+        Assert.IsTrue(db.Query().Single().Playable);
+        db.Recycle(db.Query().Single(), true);
+        db.Purge(db.Query(true).Single());
+        Assert.IsEmpty(db.Query(true));
+        Assert.AreEqual("仅文字", db.Query().Single().Status);
+        Assert.AreEqual("周四", db.Versions(file.MediaId).Single().Summary);
+        Assert.AreEqual(mark, db.LoadHistory(file.MediaId).Bookmarks.Single());
+        Assert.AreEqual(file.MediaId, db.Search("交付时间").Single().MediaId);
+    }
+
+    [TestMethod]
     public void RetentionRequiresPreviewAndRechecksProtectionWhenRecordingChanges()
     {
         var db = new LibraryDatabase(root.FullName);

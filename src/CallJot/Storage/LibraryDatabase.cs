@@ -28,6 +28,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS bookmarks(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL, note TEXT,
             PRIMARY KEY(media_id,ticks));
+        CREATE TABLE IF NOT EXISTS retained_text(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS managed_media(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS protected_calls(id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS external_media(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
@@ -124,6 +125,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             """, media, recording, Path.GetFullPath(file.Path), file.OriginalPath, file.Bytes, file.ModifiedTicks,
             file.Length?.Ticks, file.Status, file.Resume.Ticks, file.Missing);
         if (file.Referenced) Execute(db, tx, "INSERT INTO external_media VALUES(@p0)", media);
+        if (file.TextOnly) Execute(db, tx, "INSERT INTO retained_text VALUES(@p0)", media);
         if (file.Title != null || file.Tags.Length != 0 || file.Favorite || file.Pinned)
             Execute(db, tx, "INSERT OR IGNORE INTO recording_labels VALUES(@p0,@p1,@p2,@p3,@p4)", recording,
                 file.Title, file.Tags, file.Favorite, file.Pinned);
@@ -150,9 +152,11 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                    (SELECT group_concat(ticks) FROM bookmarks WHERE media_id=m.id ORDER BY ticks),
                    (SELECT profile FROM contact_links WHERE recording_id=r.id), labels.title, labels.tags, labels.favorite, labels.pinned,
                    EXISTS(SELECT 1 FROM external_media WHERE media_id=m.id),
-                   EXISTS(SELECT 1 FROM protected_calls WHERE id=r.id), EXISTS(SELECT 1 FROM managed_media WHERE media_id=m.id)
+                   EXISTS(SELECT 1 FROM protected_calls WHERE id=r.id), EXISTS(SELECT 1 FROM managed_media WHERE media_id=m.id),
+                   EXISTS(SELECT 1 FROM retained_text WHERE media_id=m.id)
             FROM media m JOIN recordings r ON r.id=m.recording_id LEFT JOIN recording_labels labels ON labels.recording_id=r.id
-            WHERE (m.original_path IS NOT NULL)=@p0 ORDER BY m.modified_ticks DESC, m.path
+            WHERE (m.original_path IS NOT NULL)=@p0 OR (@p0=0 AND m.id IN (SELECT media_id FROM retained_text))
+            ORDER BY m.modified_ticks DESC, m.path
             """, trash);
         using var reader = command.ExecuteReader();
         var rows = new List<RecordingFile>();
@@ -161,7 +165,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         {
             bool missing = reader.GetBoolean(7);
             rows.Add(new(reader.GetString(2), reader.IsDBNull(3) ? null : TimeSpan.FromTicks(reader.GetInt64(3)),
-                reader.GetInt64(4), missing ? "文件缺失" : reader.GetString(5))
+                reader.GetInt64(4), reader.GetBoolean(25) && !trash ? "仅文字" : missing ? "文件缺失" : reader.GetString(5))
             {
                 Database = this, StoredStatus = reader.GetString(5), MediaId = Guid.Parse(reader.GetString(0)), RecordingId = Guid.Parse(reader.GetString(1)),
                 OriginalPath = Optional(6), Missing = missing, ModifiedTicks = reader.GetInt64(8),
@@ -170,6 +174,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 Title = Optional(18), Tags = Optional(19) ?? "", Favorite = !reader.IsDBNull(20) && reader.GetBoolean(20),
                 Pinned = !reader.IsDBNull(21) && reader.GetBoolean(21),
                 Referenced = reader.GetBoolean(22), Protected = reader.GetBoolean(23), Managed = reader.GetBoolean(24),
+                TextOnly = reader.GetBoolean(25),
                 Created = DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture), Text = Optional(13), Summary = Optional(14),
                 Resume = TimeSpan.FromTicks(reader.GetInt64(15)),
                 Bookmarks = Optional(16)?.Split(',').Select(s => TimeSpan.FromTicks(long.Parse(s, CultureInfo.InvariantCulture))).Order().ToArray() ?? []
@@ -254,7 +259,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             using var db = Open();
             using var tx = db.BeginTransaction();
             var existing = Rows(db, tx, false);
-            var old = existing.Where(f => !f.Missing).ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+            var old = existing.Where(f => !f.Missing && !f.TextOnly).ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
             bool changed = false;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int imported = 0;
