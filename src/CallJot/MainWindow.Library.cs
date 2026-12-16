@@ -38,6 +38,18 @@ public sealed partial class MainWindow
             });
         else if (!file.Referenced && !file.TextOnly)
         {
+            if (!string.IsNullOrWhiteSpace(file.Title)) AddAction(menu, "按确认标题重命名…", "\uE8AC", async () =>
+            {
+                string next = TranscriptReview.SuggestedName(file);
+                if (next == file.Name) { ShowError("文件名已与标题一致"); return; }
+                if (!await ConfirmLibrary("按标题重命名？", $"{file.Name} → {next}", "确认重命名")) return;
+                await ChangeFile(() => db.Rename(file, next), "已按标题重命名");
+                if (!exiting && await ConfirmLibrary("重命名完成", next, "撤销重命名"))
+                {
+                    var changed = db.Query().Single(f => f.MediaId == file.MediaId && f.Name == next);
+                    await ChangeFile(() => db.Rename(changed, file.Name), "已恢复原文件名");
+                }
+            });
             AddAction(menu, "重命名…", "\uE8AC", async () =>
             {
                 if (await EditFileName(file.Path, false) is { } name)
@@ -264,6 +276,7 @@ public sealed partial class MainWindow
         AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
         AddAction(menu, "待办与承诺", "\uE73A", db == null ? null : () => ManageCommitments(db, null));
         AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
+        AddAction(menu, "监听本机文件夹…", "\uE8B7", ChooseWatchFolderAsync);
         AddAction(menu, "分组与批量整理", "\uE762", db == null ? null : () => OrganizeAsync(db));
         AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
         AddAction(menu, "历史录音自动压缩…", "\uE74E", db == null ? null : () => CompressionSettingsAsync(db));

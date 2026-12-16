@@ -234,6 +234,8 @@
                                     <MenuFlyoutItem Text="恢复所选历史版本" Click="RestoreTranscript" />
                                     <MenuFlyoutItem Text="与原稿对照" Click="CompareTranscript" />
                                     <MenuFlyoutItem Text="用插件整理空格" Click="ProcessTranscript" />
+                                    <MenuFlyoutItem Text="摘要版本与比较" Click="ManageSummaries" />
+                                    <MenuFlyoutItem Text="建议复听" Click="ReviewCandidates" />
                                 </MenuFlyout></DropDownButton.Flyout>
                             </DropDownButton>
                             <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">

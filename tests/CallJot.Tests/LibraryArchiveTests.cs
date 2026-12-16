@@ -57,6 +57,32 @@ public class LibraryArchiveTests
     }
 
     [TestMethod]
+    public void RestoringTwiceRetainsEachSummaryTimelineAndDoesNotGrantFolderAccess()
+    {
+        var db = Database("original");
+        var file = Audio("recordings", 9);
+        db.Import(file);
+        var version = new Plugins.TranscriptVersion(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.Now, "Base", "原句", []);
+        db.SaveVersion(version);
+        db.SaveSummary(new(Guid.NewGuid(), version.Id, DateTimeOffset.Now, "会议纪要", "local", "首份摘要"));
+        db.SaveSummary(new(Guid.NewGuid(), version.Id, DateTimeOffset.Now, "待办清单", "local", "第二份摘要"));
+        db.Backup(Archive, new() { WatchFolder = root.FullName });
+        var restored = Database("restored");
+        Assert.AreEqual("", restored.Restore(Archive, Destination).WatchFolder);
+        restored.Restore(Archive, Destination);
+        var files = restored.Query();
+        Assert.HasCount(2, files);
+        foreach (var copy in files)
+        {
+            var versions = restored.Versions(copy.MediaId);
+            Assert.HasCount(2, versions);
+            Assert.AreEqual("测试摘要", restored.Summaries(versions.Single(v => v.Text == "测试文字").Id).Single().Text);
+            var draft = versions.Single(v => v.Text == "原句");
+            CollectionAssert.AreEqual(new[] { "第二份摘要", "首份摘要" }, restored.Summaries(draft.Id).Select(s => s.Text).ToArray());
+        }
+    }
+
+    [TestMethod]
     public void EncryptedBackupRejectsWrongPasswordAndTamperingAndRestoresOffline()
     {
         var source = Database("from");

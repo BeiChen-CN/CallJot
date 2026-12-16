@@ -42,6 +42,8 @@ internal sealed class TranscriptionWindow
     private readonly Button configure = new() { Content = "AI 设置" };
     private readonly Button manage = new();
     private readonly Button batch = new() { Content = "批量转写" };
+    private readonly Button benchmark = new() { Content = "本机评测" };
+    internal event Func<RecordingFile, Task>? BenchmarkRequested;
     private readonly Button pause = new() { Content = "暂停", Visibility = Visibility.Collapsed };
     internal event Action? PauseRequested;
     internal bool Pausable => pause.Visibility == Visibility.Visible;
@@ -66,6 +68,7 @@ internal sealed class TranscriptionWindow
     private TranscriptJob[] tasks = [];
     private IReadOnlyDictionary<Guid, RecordingFile> taskFiles = new Dictionary<Guid, RecordingFile>();
     internal event Func<Task>? BatchRequested;
+    internal event Func<Task>? OrderRequested;
     internal event Func<RecordingFile, Task>? VersionsRequested;
     internal event Func<TranscriptJob, Task>? RetryRequested;
     private readonly Button start = new() { Content = "开始转写", IsEnabled = false, Style = PluginUi.Style("AccentButtonStyle") };
@@ -99,7 +102,8 @@ internal sealed class TranscriptionWindow
         banner.Children.Add(heading);
         modelPanel.Children.Add(Row(banner, configure));
         modelPanel.Children.Add(new Border { Height = 1, Background = PluginUi.Brush("Line") });
-        modelPanel.Children.Add(Row(model, manage));
+        modelPanel.Children.Add(Row(model, benchmark, manage));
+        benchmark.Click += async (_, _) => { if (Selected is { } file && BenchmarkRequested != null) await BenchmarkRequested(file); };
         var modelCard = Card(modelPanel);
         modelCard.Background = PluginUi.Brush("StudioFill");
 
@@ -130,7 +134,9 @@ internal sealed class TranscriptionWindow
         page.Children.Add(Card(inputs));
         var queue = new StackPanel { Spacing = 6 };
         queue.Children.Add(Heading("任务中心"));
-        queue.Children.Add(Row(jobs, retry));
+        var order = new Button { Content = "调整顺序" };
+        order.Click += async (_, _) => { if (OrderRequested != null) await OrderRequested(); };
+        queue.Children.Add(Row(jobs, order, retry));
         queue.Children.Add(jobNote);
         page.Children.Add(Card(queue));
         AutomationProperties.SetName(jobs, "转写任务");
@@ -155,7 +161,7 @@ internal sealed class TranscriptionWindow
         ScrollViewer.SetVerticalScrollBarVisibility(prompt, ScrollBarVisibility.Auto);
         files.SelectionChanged += (_, _) =>
         {
-            start.IsEnabled = versions.IsEnabled = !busy && Selected != null;
+            benchmark.IsEnabled = start.IsEnabled = versions.IsEnabled = !busy && Selected != null;
             ToolTipService.SetToolTip(files, Selected?.Path);
         };
         configure.Click += async (_, _) => await settings();
@@ -275,7 +281,7 @@ internal sealed class TranscriptionWindow
     {
         busy = value;
         files.IsEnabled = prompt.IsEnabled = configure.IsEnabled = manage.IsEnabled = batch.IsEnabled = !value;
-        start.IsEnabled = versions.IsEnabled = !value && Selected != null;
+        benchmark.IsEnabled = start.IsEnabled = versions.IsEnabled = !value && Selected != null;
         UpdateTask();
         start.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
         cancel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;

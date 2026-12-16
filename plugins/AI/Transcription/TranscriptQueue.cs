@@ -9,17 +9,41 @@ namespace CallJot.Transcription;
 // Only the WinUI dispatcher changes job state. Worker threads persist completed chunks separately.
 internal sealed class TranscriptQueue(ITranscriptStore? store)
 {
-    internal sealed record Work(RecordingFile File, TranscriptJob Job, InferencePlan Plan);
+    internal sealed record Work(RecordingFile File, TranscriptJob Job, InferencePlan Plan)
+    {
+        public string Title => File.DisplayTitle;
+        public override string ToString() => Title;
+    }
+    internal bool Finished(Guid id) => jobs[id].State != JobState.Running;
     private readonly Queue<Work> waiting = [];
     internal ITranscriptStore? Store => store;
     private readonly Dictionary<Guid, TranscriptJob> jobs = [];
-    internal IEnumerable<TranscriptJob> Jobs => jobs.Values.OrderByDescending(j => j.Created);
+    private readonly Dictionary<Guid, int> rank = [];
+    internal IEnumerable<TranscriptJob> Jobs => jobs.Values.OrderBy(j => j.State is JobState.Queued or JobState.Waiting or JobState.Running ? rank.GetValueOrDefault(j.Id, int.MaxValue - 1) : int.MaxValue)
+        .ThenByDescending(j => j.Created);
+    internal Work[] Pending => waiting.ToArray();
+    internal bool LocalReady => waiting.TryPeek(out var item) && item.Plan.Speech == null && item.Plan.Summary == null;
+    internal void Reorder(IReadOnlyList<Guid> order)
+    {
+        if (order.Count != waiting.Count || !waiting.Select(w => w.Job.Id).ToHashSet().SetEquals(order))
+            throw new InvalidOperationException("队列已变化，请重新排序。");
+        var byId = waiting.ToDictionary(w => w.Job.Id);
+        var priority = jobs.Values.Where(j => j.State == JobState.Running).Select(j => j.Id).Concat(order)
+            .Concat(Jobs.Where(j => j.State == JobState.Waiting).Select(j => j.Id)).ToArray();
+        (store as IJobOrder)?.SaveOrder(priority);
+        rank.Clear();
+        foreach (var id in priority) rank.Add(id, rank.Count);
+        waiting.Clear();
+        foreach (var id in order) waiting.Enqueue(byId[id]);
+        Changed?.Invoke();
+    }
     internal bool HasWork => waiting.Count > 0;
     internal event Action? Changed;
 
     internal void Restore()
     {
         if (store == null) return;
+        if (store is IJobOrder ordered) foreach (var id in ordered.LoadOrder()) rank[id] = rank.Count;
         foreach (var saved in store.Jobs())
         {
             if (saved.State is JobState.Queued or JobState.Running)

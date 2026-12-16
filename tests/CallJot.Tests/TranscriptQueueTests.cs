@@ -22,6 +22,25 @@ public class TranscriptQueueTests
     }
 
     [TestMethod]
+    public void ReorderedJobsSurviveRestartWithoutReauthorizingRemoteWork()
+    {
+        var db = new LibraryDatabase(root.FullName);
+        var files = new[] { FileAt("one"), FileAt("two"), FileAt("three") };
+        db.ImportMany(files);
+        var queue = new TranscriptQueue(db);
+        foreach (var file in files) Assert.IsTrue(queue.Enqueue(file, Local, "Base", false));
+        var thirdFirst = queue.Pending.Select(w => w.Job.Id).Reverse().ToArray();
+        queue.Reorder(thirdFirst);
+        Assert.AreEqual(files[^1].MediaId, queue.Next()!.File.MediaId);
+        Assert.ThrowsExactly<InvalidOperationException>(() => queue.Reorder(thirdFirst));
+        var restored = new TranscriptQueue(new LibraryDatabase(root.FullName));
+        restored.Restore();
+        CollectionAssert.AreEqual(thirdFirst, restored.Jobs.Select(j => j.Id).ToArray());
+        Assert.IsTrue(restored.Jobs.All(j => j.State == JobState.Waiting));
+        Assert.IsNull(restored.Next());
+    }
+
+    [TestMethod]
     public void RestartRetainsSuccessfulChunksAndRequiresMatchingSourceAndNewApproval()
     {
         var db = new LibraryDatabase(root.FullName);

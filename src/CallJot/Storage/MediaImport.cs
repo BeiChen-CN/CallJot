@@ -37,10 +37,14 @@ internal sealed partial class LibraryDatabase
     }
 
     internal async Task<RecordingFile?> ImportMediaAsync(string path, string? copyDirectory,
-        Func<RecordingFile, Task<bool>> acceptDuplicate, CancellationToken token)
+        Func<RecordingFile, Task<bool>> acceptDuplicate, CancellationToken token, string? authorizedFolder = null)
     {
         token.ThrowIfCancellationRequested();
         path = Path.GetFullPath(path);
+        bool InScope(string candidate) => authorizedFolder == null ||
+            string.Equals(Path.GetDirectoryName(candidate), Path.TrimEndingDirectorySeparator(Path.GetFullPath(authorizedFolder)), StringComparison.OrdinalIgnoreCase) &&
+            !NetworkPolicy.IsNetworkPath(candidate) && File.Exists(candidate) && (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) == 0;
+        if (!InScope(path)) throw new IOException("文件不在授权的本机目录内。");
         NetworkPolicy.RequireLocal(path);
         if (!RecordingStore.Supports(Path.GetExtension(path))) throw new InvalidDataException("不支持的媒体格式");
         await using var source = File.OpenRead(path);
@@ -50,8 +54,17 @@ internal sealed partial class LibraryDatabase
         {
             token.ThrowIfCancellationRequested();
             if (!existing.Missing && existing.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) throw new IOException("文件已在资料库中");
-            if (NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(existing.Path)) continue;
-            if (await FingerprintAsync(existing, token) != digest) continue;
+            if (!InScope(existing.Path) || NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(existing.Path))
+            {
+                lock (Gate)
+                {
+                    using var db = Open();
+                    using var hash = Sql(db, null, "SELECT digest FROM media_hash WHERE media_id=@p0 AND bytes=@p1 AND modified=@p2",
+                        existing.MediaId.ToString("N"), existing.Bytes, existing.ModifiedTicks);
+                    if (hash.ExecuteScalar() as string != digest) continue;
+                }
+            }
+            else if (await FingerprintAsync(existing, token) != digest) continue;
             if (!await acceptDuplicate(existing)) return null;
             break;
         }

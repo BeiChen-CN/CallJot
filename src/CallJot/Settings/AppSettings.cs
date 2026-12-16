@@ -9,6 +9,7 @@ internal sealed record AppSettings
     public bool English { get; init; }
     public int RetentionDays { get; init; }
     public int CompressionDays { get; init; }
+    public string WatchFolder { get; init; } = "";
     public bool RequireHello { get; init; }
     public bool PreviewPlugins { get; init; }
     public ModelSettings PreviewAi { get; init; } = new();
@@ -43,6 +44,9 @@ internal sealed record AppSettings
                 warning = "录制参数无效，已恢复默认值。";
                 settings = settings with { Recording = new() };
             }
+            if (settings.WatchFolder == null || settings.WatchFolder.Length > 0 &&
+                (!Path.IsPathFullyQualified(settings.WatchFolder) || NetworkPolicy.IsNetworkPath(settings.WatchFolder)))
+                settings = settings with { WatchFolder = "" };
             if (settings.Vault is not { Valid: true })
             {
                 warning = "笔记库目录或模板无效，已关闭自动归档。";

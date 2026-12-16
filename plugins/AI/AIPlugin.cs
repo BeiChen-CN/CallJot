@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions, ILineAssistant
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions, ILineAssistant, ISummaryGenerator
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -46,6 +46,23 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         return await new ModelClient(request).SummarizeAsync(line.Text, token);
     }
 
+    public async Task<SummaryRevision?> GenerateAsync(TranscriptVersion version, CancellationToken token)
+    {
+        if (current != null || control.Recording || shuttingDown) throw new InvalidOperationException("请等待当前录制或转写结束。");
+        var service = settings.Service(ModelMode.Chat);
+        if (!service.Enabled) throw new InvalidOperationException("请先在 AI 设置中启用摘要服务。");
+        var endpoint = service.Request(ModelMode.Chat).Endpoint();
+        if (NetworkPolicy.Offline && !ModelSettings.IsLocalEndpoint(endpoint)) throw new InvalidOperationException("完全离线模式不调用远程摘要。");
+        var template = new ComboBox { Header = "摘要模板", ItemsSource = ModelSettings.Presets.Keys.ToArray(), SelectedItem = settings.ActivePreset };
+        var dialog = new ContentDialog { Title = "发送本版本全文？", PrimaryButtonText = "发送并生成", CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close, Content = new StackPanel { Width = 360, Spacing = 10, Children = { template,
+            new TextBlock { TextWrapping = TextWrapping.Wrap, Text = $"{endpoint} · {service.Model}\n发送所选模板和本版本的转写全文，可能包含显示名。长文本将分段发送。" } } } };
+        if (await ShowAsync(dialog, token) != ContentDialogResult.Primary || control.Recording || shuttingDown) return null;
+        var selected = service.Request(ModelMode.Chat) with { SummaryPreset = (string)template.SelectedItem, SummaryTemplates = settings.SummaryTemplates, ContextTokens = settings.ContextTokens };
+        var text = await LongSummary.GenerateAsync(new ModelClient(selected), selected, version.Text, token, null, null, null);
+        return new(Guid.NewGuid(), version.Id, DateTimeOffset.UtcNow, selected.ActivePreset, selected.Model, text);
+    }
+
     public void SetRecording(bool active)
     {
         control.Set(recording: active);
@@ -69,6 +86,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         this.save = save;
         this.notify = notify;
         workspace = new(ConfigureAsync, ManageModelAsync, openLibrary, TranscribeAsync, Cancel, notify, owner, services);
+        workspace.BenchmarkRequested += BenchmarkAsync;
         workspace.PauseRequested += () =>
         {
             control.Set(manual: !control.Manual);

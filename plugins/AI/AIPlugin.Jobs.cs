@@ -17,8 +17,40 @@ internal sealed partial class AIPlugin
         queue.Restore();
         queue.Changed += RefreshJobs;
         workspace.BatchRequested += BatchAsync;
+        workspace.OrderRequested += OrderAsync;
         workspace.VersionsRequested += VersionsAsync;
         workspace.RetryRequested += RetryAsync;
+    }
+
+    private async Task OrderAsync()
+    {
+        if (dialog != null) return;
+        var items = new System.Collections.ObjectModel.ObservableCollection<TranscriptQueue.Work>(queue.Pending);
+        if (items.Count < 2) { workspace.Status("需要至少两个待处理任务"); return; }
+        bool paused = control.Manual;
+        control.Set(manual: true);
+        try
+        {
+            var list = new ListView { ItemsSource = items, DisplayMemberPath = "Title", CanReorderItems = true,
+                CanDragItems = true, AllowDrop = true, MaxHeight = 300, SelectedIndex = 0 };
+            var up = new Button { Content = "上移" };
+            var down = new Button { Content = "下移" };
+            void Move(int delta)
+            {
+                int index = list.SelectedIndex;
+                if (index < 0 || index + delta < 0 || index + delta >= items.Count) return;
+                items.Move(index, index + delta);
+                list.SelectedIndex = index + delta;
+            }
+            up.Click += (_, _) => Move(-1);
+            down.Click += (_, _) => Move(1);
+            var body = new StackPanel { Width = 375, Spacing = 10, Children = { list, new StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 8, Children = { up, down } } } };
+            var edit = new ContentDialog { Title = "拖动待处理任务排序", Content = body, PrimaryButtonText = "应用", CloseButtonText = "取消" };
+            if (await ShowAsync(edit, current?.Token ?? default) == ContentDialogResult.Primary) queue.Reorder(items.Select(w => w.Job.Id).ToArray());
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) when (e is InvalidOperationException or IOException) { notify(e.Message); }
+        finally { control.Set(manual: paused); }
     }
 
     private void RefreshJobs() => workspace.SetJobs(queue.Jobs, available);
@@ -98,12 +130,28 @@ internal sealed partial class AIPlugin
             if (!queue.Enqueue(file, plan.Personalize(file), ModelName(plan), automatic, retry)) skipped++;
         }
         if (skipped != 0) notify($"已跳过 {skipped} 个重复或不可用的文件");
+        if (files.Length > 1 && queue.Pending.Length > 1) await OrderAsync();
     }
 
     private async Task DrainAsync(CancellationToken token)
     {
         workspace.SetBusy(true);
-        while (!token.IsCancellationRequested && queue.Next() is { } work)
+        while (!token.IsCancellationRequested && queue.HasWork)
+        {
+            if (control.Recording) workspace.Status("录制优先 · 等待录制结束");
+            await control.WaitAsync(token);
+            bool parallel = settings.LocalConcurrency == 2 && queue.LocalReady && models.Preferred == null &&
+                Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary is Whisper.net.LibraryLoader.RuntimeLibrary.Cpu or Whisper.net.LibraryLoader.RuntimeLibrary.CpuNoAvx;
+            if (queue.Next() is not { } work) return;
+            var second = parallel && queue.LocalReady ? queue.Next() : null;
+            try
+            {
+                if (second == null) await ProcessOneAsync(work);
+                else await Task.WhenAll(ProcessOneAsync(work), ProcessOneAsync(second));
+            }
+            finally { stage++; control.Set(manual: false); workspace.PauseState(null); workspace.ClearSummaryPreview(); }
+        }
+        async Task ProcessOneAsync(TranscriptQueue.Work work)
         {
             try { await ProcessAsync(work, token); }
             catch (OperationCanceledException)
@@ -121,7 +169,6 @@ internal sealed partial class AIPlugin
                 queue.Update(work.Job.Id, JobState.Failed, -1, e.Message);
                 workspace.Status("任务失败 · " + e.Message, error: true);
             }
-            finally { stage++; control.Set(manual: false); workspace.PauseState(null); workspace.ClearSummaryPreview(); }
         }
     }
 
@@ -173,7 +220,8 @@ internal sealed partial class AIPlugin
         workspace.Status(label + " · 正在转写…");
         var progress = ProgressFor<int>(token, value =>
         {
-            if (!control.Manual && !control.Recording) workspace.Status($"{label} · {value}%", value);
+            if (queue.Finished(job.Id)) return;
+            if (!control.Manual && !control.Recording) workspace.Status($"{file.Name} · {label} · {value}%", value);
             if (value - savedPercent < 5 && value < 99) return;
             savedPercent = value;
             try { queue.Update(job.Id, JobState.Running, Math.Min(99, value)); }
@@ -203,9 +251,12 @@ internal sealed partial class AIPlugin
             }
         }
         await control.WaitAsync(token);
-        stage++;
-        workspace.ClearSummaryPreview();
-        workspace.PauseState(null);
+        if (plan.Summary != null)
+        {
+            stage++;
+            workspace.ClearSummaryPreview();
+            workspace.PauseState(null);
+        }
         token.ThrowIfCancellationRequested();
         string text = TranscriptQueue.Format(lines, split && file.Source is "微信" or "QQ" ? file.Contact : null);
         var version = new TranscriptVersion(job.Id, file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, job.Model, text, lines);
@@ -247,7 +298,8 @@ internal sealed partial class AIPlugin
             var summary = await LongSummary.GenerateAsync(new ModelClient(digest), digest, text, token, plan.SummaryPrompt, updates, bookmarks);
             token.ThrowIfCancellationRequested();
             workspace.ShowResult(file, $"{digest.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}", store == null ? null : version.Id);
-            if (store != null) await Task.Run(() => store.SaveVersion(version with { Summary = summary }), token);
+            if (store is ISummaryStore history) await Task.Run(() => history.SaveSummary(new(Guid.NewGuid(), version.Id, DateTimeOffset.UtcNow, digest.ActivePreset, digest.Model, summary)), token);
+            else if (store != null) await Task.Run(() => store.SaveVersion(version with { Summary = summary }), token);
             else await services.SaveTextAsync(file, text, summary);
             Host?.RefreshLibrary();
             workspace.Status("转写和摘要已完成");

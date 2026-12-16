@@ -4,6 +4,7 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
 {
     private readonly string selectionFile = Path.Combine(dataDirectory, "whisper-model.txt");
     private readonly HashSet<WhisperModel> invalid = [];
+    private readonly SemaphoreSlim verification = new(1, 1);
     private WhisperModel? selected;
     private readonly record struct VerifiedFile(WhisperModel Model, string Path, long Bytes, DateTime Modified)
     {
@@ -99,6 +100,13 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
     }
 
     internal async Task<string> VerifiedPathAsync(WhisperModel model, CancellationToken token, IProgress<long>? progress = null)
+    {
+        await verification.WaitAsync(token);
+        try { return await VerifyCoreAsync(model, token, progress); }
+        finally { verification.Release(); }
+    }
+
+    private async Task<string> VerifyCoreAsync(WhisperModel model, CancellationToken token, IProgress<long>? progress)
     {
         token.ThrowIfCancellationRequested();
         string path = Find(model) ?? throw new FileNotFoundException($"找不到 {model.FileName}，请重新下载或导入。");

@@ -36,7 +36,7 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
             WHERE id=OLD.recording_id AND (transcript,summary) IS (
                 SELECT text,summary FROM transcript_versions WHERE recording_id=OLD.recording_id ORDER BY seq DESC LIMIT 1);
         END;
-        """;
+        """ + SummarySchema;
 
     private T ReadTranscript<T>(Func<SqliteConnection, T> read)
     {
@@ -165,37 +165,40 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
         using var existing = Sql(db, tx, "SELECT seq FROM transcript_versions WHERE id=@p0", id);
         if (existing.ExecuteScalar() is long sequence)
         {
-            // A delayed summary may finish after another take or run has already become current.
-            Execute(db, tx, """
-                UPDATE recordings SET summary=@p1 WHERE id=@p0 AND transcript=@p2 AND summary IS
-                    (SELECT summary FROM transcript_versions WHERE seq=@p3)
-                    AND @p3=(SELECT MAX(seq) FROM transcript_versions WHERE recording_id=@p0)
-                """, recording, version.Summary, version.Text, sequence);
-            if (Execute(db, tx, """
-                UPDATE transcript_versions SET summary=@p1 WHERE seq=@p0 AND created=@p2 AND model=@p3 AND text=@p4 AND lines=@p5
+            using var matches = Sql(db, tx, """
+                SELECT summary IS @p1 FROM transcript_versions WHERE seq=@p0 AND created=@p2 AND model=@p3 AND text=@p4 AND lines=@p5
                 """, sequence, version.Summary, version.Created.ToString("O"), version.Model, version.Text,
-                JsonSerializer.SerializeToUtf8Bytes(version.Lines)) != 1)
+                JsonSerializer.SerializeToUtf8Bytes(version.Lines));
+            if (matches.ExecuteScalar() is not long sameSummary)
                 throw new IOException("已有转写版本的原文、时间轴或模型不可修改，请创建新版本。");
+            // A caller saving the original draft again must not erase summaries added since it was read.
+            if (sameSummary == 0 && version.Summary is { Length: > 0 } text)
+                AppendSummary(db, tx, new(Guid.NewGuid(), version.Id, DateTimeOffset.UtcNow, "", "", text));
             return;
         }
 
         // Older libraries stored only the call-wide text. Capture it once, without inventing timestamps for lines.
-        Execute(db, tx, """
+        if (Execute(db, tx, """
             INSERT INTO transcript_versions(id,recording_id,media_id,created,model,text,lines,summary)
             SELECT lower(hex(randomblob(16))),r.id,@p0,r.created,'旧版转写',r.transcript,CAST('[]' AS BLOB),r.summary FROM recordings r
             WHERE r.id=@p1 AND r.transcript<>'' AND NOT EXISTS(
                 SELECT 1 FROM transcript_versions WHERE recording_id=r.id AND text=r.transcript AND summary IS r.summary)
-            """, version.MediaId.ToString("N"), recording);
+            """, version.MediaId.ToString("N"), recording) == 1)
+            Execute(db, tx, SeedSummaries + " AND v.seq=last_insert_rowid()");
         InsertVersion(db, tx, version);
         Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=@p2 WHERE id=@p0", recording, version.Text, version.Summary);
     });
 
-    private static void InsertVersion(SqliteConnection db, SqliteTransaction tx, TranscriptVersion version) =>
+    private static void InsertVersion(SqliteConnection db, SqliteTransaction tx, TranscriptVersion version, bool seedSummary = true)
+    {
         Execute(db, tx, """
             INSERT INTO transcript_versions(id,recording_id,media_id,created,model,text,lines,summary)
             VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)
             """, version.Id.ToString("N"), version.RecordingId.ToString("N"), version.MediaId.ToString("N"),
             version.Created.ToString("O"), version.Model, version.Text, JsonSerializer.SerializeToUtf8Bytes(version.Lines), version.Summary);
+        if (seedSummary && version.Summary is { Length: > 0 } text)
+            InsertSummary(db, tx, new(Guid.NewGuid(), version.Id, version.Created, "", "", text));
+    }
 
     public TranscriptVersion[] Versions(Guid mediaId) => ReadTranscript(db => ReadVersions(db, mediaId).ToArray());
 

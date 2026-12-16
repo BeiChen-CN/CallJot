@@ -32,6 +32,7 @@ public sealed record ModelSettings
     public int ContextTokens { get; init; } = 8192;
     public bool AutoTranscribe { get; init; }
     public bool NormalizeSpeech { get; init; }
+    public int LocalConcurrency { get; init; } = 1;
     public bool DenoiseSpeech { get; init; }
 
     // Legacy settings selected exactly one service. Never copy its key to the other one.

@@ -141,6 +141,7 @@ public sealed partial class MainWindow : Window
         InitializePrivacy();
         compressionTimer.Tick += CompressNext;
         RefreshCompression();
+        StartWatching();
         CheckRecovery();
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
@@ -174,7 +175,10 @@ public sealed partial class MainWindow : Window
             current.Sessions.Any(s => s.State == RecordingState.Stopping) || current.Result != snapshot.Result;
         bool checkRecovery = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.Offline != snapshot.Settings.Offline ||
             snapshot.Sessions.Any(s => s.State == RecordingState.Failed) && current.Sessions.Any(s => s.Busy);
+        bool watchChanged = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.WatchFolder != snapshot.Settings.WatchFolder ||
+            current.Settings.Vault.Folder != snapshot.Settings.Vault.Folder || !current.Settings.Contacts.Equals(snapshot.Settings.Contacts);
         current = snapshot;
+        if (watchChanged) StartWatching();
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
         if (checkRecovery) CheckRecovery();
         ApplyShortcuts(snapshot.Settings.Shortcuts);
@@ -986,7 +990,7 @@ public sealed partial class MainWindow : Window
         Transcription = Task.WhenAll(installationTasks.Values.Append(ai?.ShutdownAsync() ?? Task.CompletedTask).Append(captionWork).Append(libraryWork).Append(stopTrial).Append(StopHostUpdateAsync()).Append(bulkWork).Append(recovery));
         AppWindow.Hide();
         clock.Stop();
-        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork, compressionWork);
+        Transcription = Task.WhenAll(Transcription, AwaitClipShutdownAsync(clipWork), vaultWork, compressionWork, StopWatchingAsync());
         island.Dispose();
         panel?.Shutdown();
         prompt?.Dismiss();

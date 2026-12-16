@@ -195,8 +195,11 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         }
     }
 
-    internal static TimeSpan ValidateAudio(string file)
+    internal static TimeSpan ValidateAudio(string file) => ValidateAudio(file, default);
+
+    internal static TimeSpan ValidateAudio(string file, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         using WaveStream reader = Path.GetExtension(file).Equals(".wav", StringComparison.OrdinalIgnoreCase)
             ? new WaveFileReader(file) : OpusStream.IsOpus(file) ? new OpusStream(file) : new MediaFoundationReader(file);
         if (reader.TotalTime <= TimeSpan.Zero || reader.WaveFormat.Channels < 1) throw new InvalidDataException("成品音轨为空");
@@ -214,7 +217,11 @@ internal sealed class SegmentedSession(Func<IRecordingSession> create, Recording
         {
             long bytes = first;
             int block;
-            while ((block = reader.Read(sample, 0, sample.Length)) > 0) bytes += block;
+            while ((block = reader.Read(sample, 0, sample.Length)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                bytes += block;
+            }
             var seconds = bytes / (double)reader.WaveFormat.AverageBytesPerSecond;
             if (Math.Abs(seconds - reader.TotalTime.TotalSeconds) > .55) throw new InvalidDataException("压缩音轨解码时长不符");
         }

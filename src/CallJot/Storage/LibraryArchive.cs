@@ -16,7 +16,7 @@ internal sealed partial class LibraryDatabase
 {
     // Only logical records cross the archive boundary. Paths are leaf names, never source directories.
     private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls,
-        ArchivedImage[]? BookmarkImages = null);
+        ArchivedImage[]? BookmarkImages = null, SummaryRevision[]? Summaries = null);
     private sealed record ArchivedImage(Guid MediaId, long Ticks, bool Hidden, int Bytes, string Sha256);
     private const int MaxImageBytes = 64 * 1024 * 1024; // Capture limits all pictures in a call to 64 MiB.
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
@@ -67,7 +67,7 @@ internal sealed partial class LibraryDatabase
                             first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null,
                             new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
                     }).ToArray();
-                    var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip));
+                    var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip), ReadSummaries(db).ToArray());
                     ValidateArchive(manifest);
                     using var hash = SHA256.Create();
                     using (var stream = new CryptoStream(zip.CreateEntry("manifest.json", CompressionLevel.NoCompression).Open(),
@@ -160,6 +160,7 @@ internal sealed partial class LibraryDatabase
                 command.CommandText = """
                     SELECT id FROM recordings UNION ALL SELECT id FROM media
                     UNION ALL SELECT id FROM transcript_jobs UNION ALL SELECT id FROM transcript_versions
+                    UNION ALL SELECT id FROM summary_revisions
                     """;
                 using var reader = command.ExecuteReader();
                 while (reader.Read()) existing.Add(Guid.Parse(reader.GetString(0)));
@@ -177,6 +178,7 @@ internal sealed partial class LibraryDatabase
             var files = new List<RecordingFile>();
             var versions = new List<TranscriptVersion>();
             var mediaIds = new Dictionary<Guid, Guid>();
+            var versionIds = new Dictionary<Guid, Guid>();
             var notes = new Dictionary<Guid, Dictionary<long, string>>();
             var buffer = new byte[81920];
             if (Path.Exists(child)) throw new IOException("恢复目录已存在。");
@@ -221,6 +223,7 @@ internal sealed partial class LibraryDatabase
                     foreach (var version in call.Versions)
                     {
                         var id = RestoreId(version.Id);
+                        versionIds.Add(version.Id, id);
                         if (id != version.Id)
                             for (int i = 0; i < version.Lines.Length; i++)
                                 version.Lines[i] = version.Lines[i] with { Id = Guid.NewGuid() };
@@ -230,7 +233,10 @@ internal sealed partial class LibraryDatabase
                 using var db = Open();
                 using var tx = db.BeginTransaction();
                 foreach (var file in files) Insert(db, tx, file, notes.GetValueOrDefault(file.MediaId));
-                foreach (var version in versions) InsertVersion(db, tx, version);
+                var withHistory = (manifest.Summaries ?? []).Select(s => versionIds[s.VersionId]).ToHashSet();
+                foreach (var version in versions) InsertVersion(db, tx, version, seedSummary: !withHistory.Contains(version.Id));
+                foreach (var summary in manifest.Summaries ?? [])
+                    InsertSummary(db, tx, summary with { Id = RestoreId(summary.Id), VersionId = versionIds[summary.VersionId] });
                 foreach (var image in manifest.BookmarkImages ?? [])
                 {
                     // Keep only one attachment in memory. Never extract an archive path to disk.
@@ -284,6 +290,8 @@ internal sealed partial class LibraryDatabase
         Sources = new(),
         Contacts = [],
         Vault = new(),
+        WatchFolder = "",
+        // Channel-specific and file-system grants are never restored from another computer.
         PreviewPlugins = false,
         PreviewAi = new(),
         RetentionDays = 0,
@@ -351,6 +359,19 @@ internal sealed partial class LibraryDatabase
                     throw new InvalidDataException("备份转写版本重复或与录音不匹配。");
                 ValidateLines(version.Lines);
             }
+        }
+        if (manifest.Summaries is { Length: > 0 } history)
+        {
+            var ids = new HashSet<Guid>();
+            var latest = new Dictionary<Guid, string>();
+            foreach (var item in history)
+            {
+                if (item == null || item.Id == Guid.Empty || !ids.Add(item.Id) || !versions.Contains(item.VersionId) || string.IsNullOrWhiteSpace(item.Text))
+                    throw new InvalidDataException("摘要历史来源无效或重复。");
+                latest[item.VersionId] = item.Text;
+            }
+            foreach (var version in manifest.Calls.SelectMany(c => c.Versions ?? []))
+                if (latest.TryGetValue(version.Id, out string? text) && text != version.Summary) throw new InvalidDataException("摘要历史与逐字稿不匹配。");
         }
         var images = new HashSet<(Guid, long)>();
         foreach (var image in manifest.BookmarkImages ?? [])
