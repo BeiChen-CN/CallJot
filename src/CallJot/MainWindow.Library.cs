@@ -257,6 +257,7 @@ public sealed partial class MainWindow
         var db = Database;
         AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
         AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
+        AddAction(menu, "分组与批量整理", "\uE762", db == null ? null : () => OrganizeAsync(db));
         AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());

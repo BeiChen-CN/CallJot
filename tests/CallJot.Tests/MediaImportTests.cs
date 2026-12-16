@@ -73,6 +73,9 @@ public class MediaImportTests
         var duplicate = await db.ImportMediaAsync(source, null, _ => Task.FromResult(true), default);
         Assert.IsNotNull(duplicate);
         Assert.AreNotEqual(copy.MediaId, duplicate.MediaId);
+        Assert.AreEqual(await db.FingerprintAsync(copy, default), await db.FingerprintAsync(duplicate, default));
+        File.AppendAllText(source, "modified");
+        await Assert.ThrowsExactlyAsync<IOException>(() => db.FingerprintAsync(duplicate, default));
         await Assert.ThrowsAsync<OperationCanceledException>(() => db.ImportMediaAsync(source, folder, _ => Task.FromResult(true), new(true)));
         Assert.HasCount(2, db.Query());
     }

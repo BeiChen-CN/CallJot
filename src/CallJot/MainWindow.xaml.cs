@@ -627,6 +627,7 @@ public sealed partial class MainWindow : Window
             _ => matches
         };
         if (sorted.Any(f => f.Pinned)) sorted = sorted.OrderByDescending(f => f.Pinned).ToArray();
+        visibleFiles = sorted;
         SetSearchLayout(hits != null, current.Settings.Appearance.LibraryTiles);
         SearchResults.ItemsSource = hits == null ? null : sorted.Select(f => new SearchRow(f, hits[f.MediaId])).ToArray();
         Tiles.ItemsSource = Files.ItemsSource = hits == null ? sorted : null;
