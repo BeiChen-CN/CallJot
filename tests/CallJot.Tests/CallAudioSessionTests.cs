@@ -74,6 +74,39 @@ public class CallAudioSessionTests
     private static COMException Unsupported() => new("格式不支持", unchecked((int)0x88890008));
 
     [TestMethod]
+    [DataRow(8000)]
+    [DataRow(16000)]
+    [DataRow(24000)]
+    [DataRow(32000)]
+    public async Task HandsFreeFallbackKeepsEndpointAndResamplesToRightTrack(int rate)
+    {
+        Source? microphone = null;
+        var path = Path.GetTempFileName();
+        try
+        {
+            await using var session = new CallAudioSession((pid, id, format) =>
+            {
+                if (pid != null) return Task.FromResult<ICapture>(new Source(format));
+                Assert.AreEqual("headset", id);
+                if (format.SampleRate != rate || format.Channels != 1) throw Unsupported();
+                return Task.FromResult<ICapture>(microphone = new Source(format));
+            }, splitChannels: true);
+            await session.StartAsync(42, "headset", path, default);
+            var samples = Enumerable.Repeat((short)8000, rate / 5).ToArray();
+            microphone!.Packet!(MemoryMarshal.AsBytes(samples.AsSpan()));
+            await Task.Delay(125);
+            await session.StopAsync();
+            using var reader = new WaveFileReader(path);
+            Assert.AreEqual(48000, reader.WaveFormat.SampleRate);
+            var audio = new byte[reader.Length];
+            reader.ReadExactly(audio);
+            Assert.AreEqual((short)0, BitConverter.ToInt16(audio, 4800));
+            Assert.IsGreaterThan((short)2000, BitConverter.ToInt16(audio, 4802));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     public async Task MicrophoneBuildAndStartFallbackPreserveDeviceAndSplitResampledAudio()
     {
         var voice = new Source(new WaveFormat(48000, 16, 2));

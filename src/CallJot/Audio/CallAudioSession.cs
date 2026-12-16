@@ -50,14 +50,10 @@ internal sealed class WasapiSource(WasapiRecorder recorder, MMDevice? device) : 
                 if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348)) throw new PlatformNotSupportedException();
                 builder.WithProcessLoopback(checked((uint)id), ProcessLoopbackMode.IncludeTargetProcessTree).WithBufferLength(100);
             }
-            else if (deviceId == null)
-            {
-                builder.WithDefaultDeviceStreamRouting();
-            }
             else
             {
                 using var enumerator = new MMDeviceEnumerator();
-                device = enumerator.GetDevice(deviceId);
+                device = deviceId == null ? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia) : enumerator.GetDevice(deviceId);
                 builder.WithDevice(device);
             }
             return new WasapiSource(await builder.BuildAsync(), device);
@@ -74,7 +70,8 @@ internal sealed class CallAudioSession : IRecordingSession
     private static readonly WaveFormat[] MicrophoneFormats =
         [new(48000, 16, 2), new(48000, 16, 1), new(44100, 16, 1), new(44100, 16, 2),
          WaveFormat.CreateIeeeFloatWaveFormat(48000, 1), WaveFormat.CreateIeeeFloatWaveFormat(48000, 2),
-         WaveFormat.CreateIeeeFloatWaveFormat(44100, 1), WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)];
+         WaveFormat.CreateIeeeFloatWaveFormat(44100, 1), WaveFormat.CreateIeeeFloatWaveFormat(44100, 2),
+         new(32000, 16, 1), new(24000, 16, 1), new(16000, 16, 1), new(8000, 16, 1)];
     private readonly Func<int?, string?, WaveFormat, Task<ICapture>> open;
     private readonly bool splitChannels;
     internal CaptureQuality Quality { get; } = new();
