@@ -266,6 +266,8 @@ public sealed partial class MainWindow
         AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());
+        AddAction(menu, "加密备份…", "\uE72E", db == null ? null : () => BackupLibrary(db, true));
+        AddAction(menu, "恢复加密备份…", "\uE785", db == null ? null : () => RestoreLibrary(db, true));
         AddAction(menu, "备份资料库…", "\uE74E", db == null ? null : () => BackupLibrary(db));
         AddAction(menu, "从备份恢复…", "\uE777", db == null ? null : () => RestoreLibrary(db));
         AddAction(menu, "重建搜索索引", "\uE721", db == null ? null : async () =>
@@ -438,21 +440,39 @@ public sealed partial class MainWindow
         return false;
     }
 
-    private async Task BackupLibrary(LibraryDatabase db)
+    private async Task<string?> BackupPassword(bool creating)
+    {
+        var pass = new PasswordBox { Header = "备份口令", PasswordRevealMode = PasswordRevealMode.Hidden };
+        var repeat = new PasswordBox { Header = "再次输入", PasswordRevealMode = PasswordRevealMode.Hidden, Visibility = creating ? Visibility.Visible : Visibility.Collapsed };
+        var dialog = new ContentDialog { Title = creating ? "创建加密备份" : "解锁备份", PrimaryButtonText = "继续", CloseButtonText = "取消",
+            Content = new StackPanel { Width = 360, Spacing = 10, Children = { pass, repeat,
+                LibraryText(creating ? "至少 12 个字符。请妥善保存口令，丢失后无法重置。加密仅适用于此备份文件。" : "恢复后录制与资料库以普通文件保存。") } }, IsPrimaryButtonEnabled = false };
+        void Validate() => dialog.IsPrimaryButtonEnabled = creating ? pass.Password.Length >= 12 && pass.Password == repeat.Password : pass.Password.Length > 0;
+        pass.PasswordChanged += (_, _) => Validate();
+        repeat.PasswordChanged += (_, _) => Validate();
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary && !exiting ? pass.Password : null;
+    }
+
+    private async Task BackupLibrary(LibraryDatabase db, bool encrypted = false)
     {
         if (!CanArchive() || await PickFolder("在此处创建备份") is not { } folder) return;
-        string path = Path.Combine(folder, $"CallJot-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
-        if (!await ConfirmLibrary("备份资料库？", $"{path}\n\n包含录制、回收站、书签、文字和设置。缺失文件只备份索引。备份未加密，不含 API Key，请妥善保管。", "创建备份") || !CanArchive()) return;
+        string path = Path.Combine(folder, $"CallJot-{DateTime.Now:yyyyMMdd-HHmmss}" + (encrypted ? ".cjvault" : ".zip"));
+        string? password = encrypted ? await BackupPassword(true) : null;
+        if (encrypted && password == null) return;
+        if (!await ConfirmLibrary("备份资料库？", $"{path}\n\n包含录制、回收站、书签、文字和设置。缺失文件只备份索引。不含 API Key。" +
+            (encrypted ? "使用 AES-256-GCM 加密。" : "备份未加密，请妥善保管。"), "创建备份") || !CanArchive()) return;
         DetachPlayer();
         var settings = current.Settings;
         ShowError("正在备份资料库…");
-        await WriteLibrary(() => Task.Run(() => db.Backup(path, settings)));
+        await WriteLibrary(() => Task.Run(() => db.Backup(path, settings, password)));
         if (!exiting) ShowError("备份已保存 · " + path);
     }
 
-    private async Task RestoreLibrary(LibraryDatabase db)
+    private async Task RestoreLibrary(LibraryDatabase db, bool encrypted = false)
     {
-        if (!CanArchive() || await PickFile(".zip") is not { } path) return;
+        if (!CanArchive() || await PickFile(encrypted ? ".cjvault" : ".zip") is not { } path) return;
+        string? password = encrypted ? await BackupPassword(false) : null;
+        if (encrypted && password == null) return;
         if (exiting || await PickFolder("在此处恢复到新文件夹") is not { } folder) return;
         string message = $"请只恢复可信的备份。\n{path}\n\n" +
             $"将校验文件并在以下目录新建子文件夹，合并到当前资料库。重复恢复会产生副本。\n{folder}\n\n" +
@@ -462,8 +482,9 @@ public sealed partial class MainWindow
         ShowError("正在校验并恢复资料库…");
         await WriteLibrary(async () =>
         {
-            var settings = await Task.Run(() => db.Restore(path, folder));
-            settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources, Contacts = current.Settings.Contacts };
+            var settings = await Task.Run(() => db.Restore(path, folder, password));
+            settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources,
+                Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello };
             if (exiting) return;
             var local = current.Settings.Ai;
             settings = settings with { Ai = settings.Ai.RestoreServices(local) };

@@ -57,6 +57,55 @@ public class LibraryArchiveTests
     }
 
     [TestMethod]
+    public void EncryptedBackupRejectsWrongPasswordAndTamperingAndRestoresOffline()
+    {
+        var source = Database("from");
+        var target = Database("to");
+        var file = Audio("files", 7);
+        source.Import(file);
+        const string password = "private test passphrase";
+        source.Backup(Archive, new(), password);
+        var bytes = File.ReadAllBytes(Archive);
+        Assert.AreEqual(-1, bytes.AsSpan().IndexOf("manifest.json"u8));
+        Assert.ThrowsExactly<InvalidDataException>(() => target.Restore(Archive, Destination, "invalid"));
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(Archive, bytes);
+        Assert.ThrowsExactly<InvalidDataException>(() => target.Restore(Archive, Destination, password));
+        Assert.IsEmpty(target.Query());
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(Archive, bytes);
+        target.Restore(Archive, Destination, password);
+        CollectionAssert.AreEqual(File.ReadAllBytes(file.Path), File.ReadAllBytes(target.Query().Single().Path));
+    }
+
+    [TestMethod]
+    [DataRow(262144)]
+    [DataRow(524311)]
+    public void AuthenticatedBlocksSupportRandomReadsAndDetectInteriorChanges(int size)
+    {
+        byte[] data = RandomNumberGenerator.GetBytes(size);
+        using var raw = File.Create(Archive);
+        using (var writer = new EncryptedArchiveStream(raw, "test key", true)) writer.Write(data);
+        raw.Position = 0;
+        using (var reader = new EncryptedArchiveStream(raw, "test key", false))
+        {
+            reader.Seek(-5, SeekOrigin.End);
+            Assert.AreEqual((int)data[^5], reader.ReadByte());
+            reader.Position = 0;
+            byte[] restored = new byte[size];
+            reader.ReadExactly(restored);
+            CollectionAssert.AreEqual(data, restored);
+        }
+        raw.Position = 40;
+        int value = raw.ReadByte();
+        raw.Position = 40;
+        raw.WriteByte((byte)(value ^ 1));
+        raw.Position = 0;
+        using var damaged = new EncryptedArchiveStream(raw, "test key", false);
+        Assert.ThrowsExactly<InvalidDataException>(() => damaged.ReadByte());
+    }
+
+    [TestMethod]
     public void BackupExcludesBothServiceCredentialsAndPrivateVocabulary()
     {
         var speech = new ModelService { Enabled = true, Url = "https://audio.test/v1", Model = "voice", EncryptedKey = "private-audio" };

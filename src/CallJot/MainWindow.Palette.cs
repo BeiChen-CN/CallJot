@@ -29,7 +29,7 @@ public sealed partial class MainWindow
 
     private async void OpenPalette(object sender, RoutedEventArgs args)
     {
-        if (paletteOpen || exiting) return;
+        if (paletteOpen || exiting || shielded) return;
         paletteOpen = true;
         bool en = current.Settings.English;
         var query = new TextBox { PlaceholderText = en ? "Search calls, contacts and commands" : "搜索录制、联系人、设置和命令" };

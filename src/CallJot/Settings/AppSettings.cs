@@ -8,6 +8,7 @@ internal sealed record AppSettings
     public bool Offline { get; init; }
     public bool English { get; init; }
     public int RetentionDays { get; init; }
+    public bool RequireHello { get; init; }
     public ContactList Contacts { get; init; } = [];
     public ShortcutSettings Shortcuts { get; init; } = new();
     public SourceSettings Sources { get; init; } = new();

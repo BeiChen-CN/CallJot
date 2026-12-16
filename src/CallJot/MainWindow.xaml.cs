@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             diagnostics?.Close();
             activePlayer?.Pause();
+            if (current.Settings.RequireHello) Shield();
             AppWindow.Hide();
             HiddenToTray?.Invoke();
         };
@@ -136,6 +137,7 @@ public sealed partial class MainWindow : Window
         Render(current);
         ApplyLanguage(current.Settings.English);
         InitializeHostUpdate();
+        InitializePrivacy();
         CheckRecovery();
         if (plugins.LegacyPending().Count > 0) ShowError("检测到旧插件，请在插件页一键补齐兼容版本。");
         ReloadList();
@@ -158,7 +160,7 @@ public sealed partial class MainWindow : Window
         Devices.ItemsSource = devices;
         Devices.SelectedItem = devices.First(d => d.Id == id);
         GuideButton.IsEnabled = true;
-        if (!AppWindow.IsVisible || captureBusy) return;
+        if (!AppWindow.IsVisible || captureBusy || shielded) return;
         if (first) await RecordingGuideAsync();
         if (!exiting) OfferSetupPlugins();
     }
@@ -218,6 +220,7 @@ public sealed partial class MainWindow : Window
         var pending = Array.Find(sessions, s => s.State == RecordingState.AwaitingConfirmation);
         PreviewConfirmation.IsEnabled = !busy && pending == null;
         if (!PreviewConfirmation.IsEnabled) previewPrompt?.Dismiss();
+        if (shielded) return;
         if (prompt?.Request == pending?.Request) return;
         prompt?.Dismiss(immediately: pending != null);
         prompt = null;
@@ -262,6 +265,7 @@ public sealed partial class MainWindow : Window
 
     private void ToggleCaptions()
     {
+        if (shielded) return;
         if (captionOwner != null) { StopCaptions(); return; }
         if (!captionWork.IsCompleted || islandCall is not { State: RecordingState.Recording, Stale: false } call) return;
         if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
@@ -595,7 +599,7 @@ public sealed partial class MainWindow : Window
 
     private async void FilterFiles()
     {
-        if (SearchResults == null) return;
+        if (SearchResults == null || shielded) return;
         activeSearch?.Cancel();
         using var search = activeSearch = new();
         string query = Search.Text.Trim();
@@ -870,6 +874,7 @@ public sealed partial class MainWindow : Window
 
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
+        if (shielded || exiting) return ContentDialogResult.None;
         dialog.XamlRoot = Root.XamlRoot;
         void UpdateTheme() => dialog.RequestedTheme = Root.RequestedTheme;
         UpdateTheme();
@@ -892,6 +897,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowPanel(bool fromIsland)
     {
+        if (shielded) { OpenFromTray(TrayTarget.Home); return; }
         if (exiting) return;
         if (panel == null)
         {
@@ -905,6 +911,7 @@ public sealed partial class MainWindow : Window
 
     internal void ShowRecordingFolder()
     {
+        if (shielded) return;
         if (NetworkPolicy.Offline && NetworkPolicy.IsNetworkPath(current.Settings.OutputDirectory))
         {
             ShowError("离线模式下无法打开网络目录");
@@ -935,7 +942,7 @@ public sealed partial class MainWindow : Window
     internal void OpenFromTray(TrayTarget target)
     {
         if (exiting) return;
-        Nav.SelectedItem = target switch { TrayTarget.Library => LibraryItem, TrayTarget.Settings => SettingsItem, _ => HomeItem };
+        if (!shielded) Nav.SelectedItem = target switch { TrayTarget.Library => LibraryItem, TrayTarget.Settings => SettingsItem, _ => HomeItem };
         AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
         Activate();
@@ -945,6 +952,7 @@ public sealed partial class MainWindow : Window
     {
         exiting = true;
         StopCaptions();
+        inactivity.Stop();
         activeSearch?.Cancel();
         shortcuts.Dispose();
         var recovery = recoveryWindow?.Completion ?? Task.CompletedTask;

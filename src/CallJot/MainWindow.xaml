@@ -166,6 +166,7 @@
                             <Border Width="5" Height="24" CornerRadius="3" Background="{StaticResource Accent}" VerticalAlignment="Center" />
                             <TextBlock x:Name="PageTitle" Text="录音台" Style="{StaticResource PageHeading}" />
                             <Button x:Name="PaletteButton" Style="{StaticResource QuietButton}" AutomationProperties.Name="命令面板" Click="OpenPalette"><FontIcon Glyph="&#xE721;" FontSize="15" /></Button>
+                            <Button x:Name="ShieldButton" Style="{StaticResource QuietButton}" ToolTipService.ToolTip="隐私模式" AutomationProperties.Name="隐私模式" Click="ShieldNow"><FontIcon Glyph="&#xE72E;" FontSize="15" /></Button>
                         </StackPanel>
                         <StackPanel x:Name="Reminder" Grid.Column="1" Orientation="Horizontal" Spacing="12">
                             <Button Style="{StaticResource QuietButton}" CornerRadius="16" Background="{StaticResource Mint}" ToolTipService.ToolTip="切换界面风格" AutomationProperties.Name="切换界面风格">
@@ -571,6 +572,10 @@
                                 </Grid>
                             </Border>
                             <TextBlock Text="通话与隐私" Style="{StaticResource SectionHeading}" Margin="0,18,0,4" />
+                            <Border Style="{StaticResource Card}"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="5"><TextBlock Text="隐私模式" /><TextBlock x:Name="PrivacyHint" TextWrapping="Wrap" Style="{StaticResource Hint}" /></StackPanel>
+                                <Button x:Name="HelloButton" Grid.Column="1" Click="ToggleHello" />
+                            </Grid></Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE717;" />
@@ -629,5 +634,13 @@
         </NavigationView>
         <Border x:Name="DockSpace" Grid.Row="2" Height="94" Visibility="Collapsed" />
         <Grid x:Name="PlayerHost" Grid.Row="1" Grid.RowSpan="2" />
+        <Grid Grid.Row="1" Grid.RowSpan="2" x:Name="PrivacyCover" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Visibility="Collapsed">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16">
+                <FontIcon Glyph="&#xE72E;" FontSize="36" />
+                <TextBlock Text="隐私模式" Style="{StaticResource SectionHeading}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="PrivacyMessage" TextWrapping="Wrap" HorizontalAlignment="Center" />
+                <Button x:Name="UnlockButton" Content="返回应用" Click="Unlock" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

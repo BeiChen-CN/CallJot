@@ -29,7 +29,7 @@ internal sealed partial class LibraryDatabase
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    internal void Backup(string zipPath, AppSettings settings)
+    internal void Backup(string zipPath, AppSettings settings, string? password = null)
     {
         lock (Gate)
         {
@@ -41,7 +41,9 @@ internal sealed partial class LibraryDatabase
             string temporary = Path.Combine(parent, $"{Guid.NewGuid():N}.tmp");
             try
             {
-                using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var encrypted = password == null ? null : new EncryptedArchiveStream(output, password, true))
+                using (var zip = new ZipArchive((Stream?)encrypted ?? output, ZipArchiveMode.Create, true))
                 {
                     var buffer = new byte[81920];
                     using var db = Open();
@@ -88,13 +90,15 @@ internal sealed partial class LibraryDatabase
         return item with { ModifiedTicks = modified, Sha256 = CopyAndHash(source, output, buffer, file.Bytes) };
     }
 
-    internal AppSettings Restore(string zipPath, string destination)
+    internal AppSettings Restore(string zipPath, string destination, string? password = null)
     {
         lock (Gate)
         {
             NetworkPolicy.RequireLocal(zipPath);
             NetworkPolicy.RequireLocal(destination);
-            using var input = File.OpenRead(zipPath);
+            using var raw = File.OpenRead(zipPath);
+            using var encrypted = password == null ? null : new EncryptedArchiveStream(raw, password, false);
+            Stream input = (Stream?)encrypted ?? raw;
             using var zip = new ZipArchive(input, ZipArchiveMode.Read);
             var manifest = ReadManifest(zip, input.Length);
             var existing = new HashSet<Guid>();
@@ -212,6 +216,7 @@ internal sealed partial class LibraryDatabase
         Sources = new(),
         Contacts = [],
         RetentionDays = 0,
+        RequireHello = false,
         Appearance = settings.Appearance with { BackgroundPath = null },
         Island = settings.Island with { Monitor = null },
         Ai = settings.Ai with

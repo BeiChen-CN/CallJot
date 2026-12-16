@@ -33,7 +33,7 @@ public sealed partial class MainWindow
     private bool marking;
     private async void AddIslandBookmark(bool capture)
     {
-        if (marking || exiting || islandCall is not { State: RecordingState.Recording } call) return;
+        if (shielded || marking || exiting || islandCall is not { State: RecordingState.Recording } call) return;
         var time = call.Elapsed;
         marking = true;
         try
@@ -74,6 +74,7 @@ public sealed partial class MainWindow
 
     private void HandleShortcut(ShortcutAction action)
     {
+        if (shielded && action != ShortcutAction.Stop) return;
         if (exiting) return;
         if (action == ShortcutAction.Panel) { ToggleTrayPanel(); return; }
         if (action == ShortcutAction.Search)

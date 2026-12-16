@@ -367,6 +367,7 @@ public sealed partial class MainWindow
 
     private void OpenMedia(RecordingFile file, TimeSpan? position = null)
     {
+        if (shielded) return;
         if (captureBusy) { ShowError("录制中，暂不可回放"); return; }
         if (Settings.NetworkPolicy.Offline && Settings.NetworkPolicy.IsNetworkPath(file.Path)) { ShowError("完全离线模式下仅可回放本机文件。"); return; }
         if (!file.Playable || !File.Exists(file.Path)) { ShowError("文件缺失或不可读取，请在录制库重新关联原文件。"); return; }

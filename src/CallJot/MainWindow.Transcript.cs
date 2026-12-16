@@ -65,7 +65,7 @@ public sealed partial class MainWindow
 
     private async Task OpenTranscriptAsync(RecordingFile file, Guid? versionId = null, long? start = null, string query = "")
     {
-        if (Database is not { } db || exiting) return;
+        if (Database is not { } db || exiting || shielded) return;
         int request = ++openRequest;
         try
         {

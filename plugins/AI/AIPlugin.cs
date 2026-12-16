@@ -206,6 +206,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     {
         token.ThrowIfCancellationRequested();
         var root = (FrameworkElement)owner.Content;
+        if (root.FindName("PrivacyCover") is FrameworkElement { Visibility: Visibility.Visible }) return ContentDialogResult.None;
         popup.XamlRoot = root.XamlRoot;
         void UpdateTheme() => popup.RequestedTheme = root.RequestedTheme;
         UpdateTheme();
