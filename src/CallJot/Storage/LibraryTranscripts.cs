@@ -1,0 +1,209 @@
+using System.Globalization;
+using System.Text.Json;
+using CallJot.Plugins;
+using Microsoft.Data.Sqlite;
+
+namespace CallJot.Storage;
+
+internal sealed partial class LibraryDatabase : ITranscriptStore
+{
+    private const string TranscriptSchema = """
+        CREATE UNIQUE INDEX IF NOT EXISTS media_owner ON media(recording_id,id);
+        CREATE TABLE IF NOT EXISTS transcript_jobs(
+            id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, media_id TEXT NOT NULL, created TEXT NOT NULL,
+            model TEXT NOT NULL, automatic INTEGER NOT NULL, state INTEGER NOT NULL, percent INTEGER NOT NULL,
+            error TEXT, fingerprint TEXT NOT NULL,
+            FOREIGN KEY(recording_id,media_id) REFERENCES media(recording_id,id) ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS jobs_owner ON transcript_jobs(recording_id,media_id);
+        CREATE TABLE IF NOT EXISTS transcript_chunks(
+            job_id TEXT NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
+            ordinal INTEGER NOT NULL, lines BLOB NOT NULL, PRIMARY KEY(job_id,ordinal));
+        CREATE TABLE IF NOT EXISTS transcript_versions(
+            seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, recording_id TEXT NOT NULL, media_id TEXT NOT NULL,
+            created TEXT NOT NULL, model TEXT NOT NULL, text TEXT NOT NULL, lines BLOB NOT NULL, summary TEXT,
+            FOREIGN KEY(recording_id,media_id) REFERENCES media(recording_id,id) ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS versions_media ON transcript_versions(media_id);
+        CREATE INDEX IF NOT EXISTS versions_recording ON transcript_versions(recording_id);
+        CREATE TRIGGER IF NOT EXISTS purge_transcript BEFORE DELETE ON media
+        WHEN OLD.id=(SELECT media_id FROM transcript_versions WHERE recording_id=OLD.recording_id ORDER BY seq DESC LIMIT 1)
+        BEGIN
+            UPDATE recordings SET (transcript,summary)=(
+                SELECT text,summary FROM transcript_versions WHERE recording_id=OLD.recording_id AND media_id<>OLD.id
+                ORDER BY seq DESC LIMIT 1)
+            WHERE id=OLD.recording_id AND (transcript,summary) IS (
+                SELECT text,summary FROM transcript_versions WHERE recording_id=OLD.recording_id ORDER BY seq DESC LIMIT 1);
+        END;
+        """;
+
+    private T ReadTranscript<T>(Func<SqliteConnection, T> read)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                using var db = Open();
+                return read(db);
+            }
+        }
+        catch (SqliteException e) { throw new IOException("无法读取转写记录。", e); }
+        catch (Exception e) when (e is JsonException or FormatException or OverflowException or InvalidCastException)
+        {
+            throw new InvalidDataException("转写记录已损坏。", e);
+        }
+    }
+
+    public TranscriptJob[] Jobs() => ReadTranscript(db =>
+    {
+        using var cmd = Sql(db, null, """
+            SELECT id,recording_id,media_id,created,model,automatic,state,percent,error,fingerprint
+            FROM transcript_jobs ORDER BY rowid
+            """);
+        using var reader = cmd.ExecuteReader();
+        var jobs = new List<TranscriptJob>();
+        while (reader.Read())
+        {
+            var state = (JobState)reader.GetInt32(6);
+            if (!Enum.IsDefined(state)) throw new InvalidDataException("转写任务状态无效。");
+            jobs.Add(new(Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)), Guid.Parse(reader.GetString(2)),
+                DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture), reader.GetString(4),
+                reader.GetBoolean(5), state, reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9)));
+        }
+        return jobs.ToArray();
+    });
+
+    private void WriteTranscript(Action<SqliteConnection, SqliteTransaction> write)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                using var db = Open();
+                using var tx = db.BeginTransaction();
+                write(db, tx);
+                tx.Commit();
+            }
+        }
+        catch (SqliteException e) { throw new IOException("无法保存转写记录。", e); }
+    }
+
+    private static void RequireTranscriptOwner(SqliteConnection db, SqliteTransaction tx, Guid id, Guid recording, Guid media)
+    {
+        using var cmd = Sql(db, tx, """
+            SELECT 1 FROM media WHERE recording_id=@p0 AND id=@p1
+              AND NOT EXISTS(SELECT 1 FROM transcript_jobs WHERE id=@p2 AND media_id<>@p1)
+              AND NOT EXISTS(SELECT 1 FROM transcript_versions WHERE id=@p2 AND media_id<>@p1)
+            """, recording.ToString("N"), media.ToString("N"), id.ToString("N"));
+        if (id == Guid.Empty || cmd.ExecuteScalar() == null) throw new IOException("录音已移除或转写记录与录音不匹配。");
+    }
+
+    public void SaveJob(TranscriptJob job) => WriteTranscript((db, tx) =>
+    {
+        RequireTranscriptOwner(db, tx, job.Id, job.RecordingId, job.MediaId);
+        string id = job.Id.ToString("N");
+        Execute(db, tx, """
+            DELETE FROM transcript_chunks WHERE job_id=(
+                SELECT id FROM transcript_jobs WHERE id=@p0 AND (@p1 OR model<>@p2 OR fingerprint<>@p3))
+            """, id, job.State == JobState.Complete, job.Model, job.Fingerprint);
+        Execute(db, tx, """
+            INSERT INTO transcript_jobs(id,recording_id,media_id,created,model,automatic,state,percent,error,fingerprint)
+            VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)
+            ON CONFLICT(id) DO UPDATE SET model=excluded.model,automatic=excluded.automatic,state=excluded.state,
+                percent=excluded.percent,error=excluded.error,fingerprint=excluded.fingerprint
+            """, id, job.RecordingId.ToString("N"), job.MediaId.ToString("N"), job.Created.ToString("O"), job.Model,
+            job.Automatic, (int)job.State, job.Percent, job.Error, job.Fingerprint);
+    });
+
+    public void SaveChunk(Guid jobId, int index, TranscriptLine[] lines) => WriteTranscript((db, tx) =>
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ValidateLines(lines);
+        if (Execute(db, tx, """
+            INSERT INTO transcript_chunks(job_id,ordinal,lines)
+            SELECT id,@p1,@p2 FROM transcript_jobs WHERE id=@p0 AND state<>@p3
+            ON CONFLICT(job_id,ordinal) DO UPDATE SET lines=excluded.lines
+            """, jobId.ToString("N"), index, JsonSerializer.SerializeToUtf8Bytes(lines), (int)JobState.Complete) != 1)
+            throw new IOException("转写任务已结束或已移除。");
+    });
+
+    public Dictionary<int, TranscriptLine[]> Chunks(Guid jobId) => ReadTranscript(db =>
+    {
+        using var cmd = Sql(db, null, "SELECT ordinal,lines FROM transcript_chunks WHERE job_id=@p0 ORDER BY ordinal",
+            jobId.ToString("N"));
+        using var reader = cmd.ExecuteReader();
+        var chunks = new Dictionary<int, TranscriptLine[]>();
+        while (reader.Read()) chunks.Add(reader.GetInt32(0), ReadLines(reader, 1));
+        return chunks;
+    });
+
+    private static void ValidateLines(TranscriptLine[] lines)
+    {
+        foreach (var line in lines)
+            if (line == null || line.Id == Guid.Empty || line.StartMs < 0 || line.EndMs < line.StartMs ||
+                line.EndMs > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond ||
+                !Enum.IsDefined(line.Channel) || !Enum.IsDefined(line.Precision))
+                throw new InvalidDataException("转写片段时间或声道无效。");
+    }
+
+    private static TranscriptLine[] ReadLines(SqliteDataReader reader, int column)
+    {
+        var lines = JsonSerializer.Deserialize<TranscriptLine[]>(reader.GetFieldValue<byte[]>(column), ArchiveJson)
+            ?? throw new InvalidDataException("转写片段无效。");
+        ValidateLines(lines);
+        return lines;
+    }
+
+    public void SaveVersion(TranscriptVersion version) => WriteTranscript((db, tx) =>
+    {
+        RequireTranscriptOwner(db, tx, version.Id, version.RecordingId, version.MediaId);
+        ValidateLines(version.Lines);
+        string id = version.Id.ToString("N"), recording = version.RecordingId.ToString("N");
+        using var existing = Sql(db, tx, "SELECT seq FROM transcript_versions WHERE id=@p0", id);
+        if (existing.ExecuteScalar() is long sequence)
+        {
+            // A delayed summary may finish after another take or run has already become current.
+            Execute(db, tx, """
+                UPDATE recordings SET summary=@p1 WHERE id=@p0 AND transcript=@p2 AND summary IS
+                    (SELECT summary FROM transcript_versions WHERE seq=@p3)
+                    AND @p3=(SELECT MAX(seq) FROM transcript_versions WHERE recording_id=@p0)
+                """, recording, version.Summary, version.Text, sequence);
+            if (Execute(db, tx, """
+                UPDATE transcript_versions SET summary=@p1 WHERE seq=@p0 AND created=@p2 AND model=@p3 AND text=@p4 AND lines=@p5
+                """, sequence, version.Summary, version.Created.ToString("O"), version.Model, version.Text,
+                JsonSerializer.SerializeToUtf8Bytes(version.Lines)) != 1)
+                throw new IOException("已有转写版本的原文、时间轴或模型不可修改，请创建新版本。");
+            return;
+        }
+
+        // Older libraries stored only the call-wide text. Capture it once, without inventing timestamps for lines.
+        Execute(db, tx, """
+            INSERT INTO transcript_versions(id,recording_id,media_id,created,model,text,lines,summary)
+            SELECT lower(hex(randomblob(16))),r.id,@p0,r.created,'旧版转写',r.transcript,CAST('[]' AS BLOB),r.summary FROM recordings r
+            WHERE r.id=@p1 AND r.transcript<>'' AND NOT EXISTS(
+                SELECT 1 FROM transcript_versions WHERE recording_id=r.id AND text=r.transcript AND summary IS r.summary)
+            """, version.MediaId.ToString("N"), recording);
+        InsertVersion(db, tx, version);
+        Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=@p2 WHERE id=@p0", recording, version.Text, version.Summary);
+    });
+
+    private static void InsertVersion(SqliteConnection db, SqliteTransaction tx, TranscriptVersion version) =>
+        Execute(db, tx, """
+            INSERT INTO transcript_versions(id,recording_id,media_id,created,model,text,lines,summary)
+            VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)
+            """, version.Id.ToString("N"), version.RecordingId.ToString("N"), version.MediaId.ToString("N"),
+            version.Created.ToString("O"), version.Model, version.Text, JsonSerializer.SerializeToUtf8Bytes(version.Lines), version.Summary);
+
+    public TranscriptVersion[] Versions(Guid mediaId) => ReadTranscript(db => ReadVersions(db, mediaId).ToArray());
+
+    private static IEnumerable<TranscriptVersion> ReadVersions(SqliteConnection db, Guid? mediaId = null)
+    {
+        const string select = "SELECT id,recording_id,media_id,created,model,text,lines,summary FROM transcript_versions ";
+        using var cmd = mediaId.HasValue
+            ? Sql(db, null, select + "WHERE media_id=@p0 ORDER BY seq DESC", mediaId.Value.ToString("N"))
+            : Sql(db, null, select + "ORDER BY seq");
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            yield return new(Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)), Guid.Parse(reader.GetString(2)),
+                DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture), reader.GetString(4), reader.GetString(5),
+                ReadLines(reader, 6), reader.IsDBNull(7) ? null : reader.GetString(7));
+    }
+}

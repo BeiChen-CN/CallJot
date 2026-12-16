@@ -237,6 +237,29 @@ public class RecordingCoordinatorTests
     }
 
     [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task AutomaticTranscriptionOnlyReceivesEnabledValidatedRecordings(bool enabled, bool interrupted)
+    {
+        var database = new LibraryDatabase(Path.Combine(folder.FullName, "data"));
+        var session = new Session { DiskFull = interrupted };
+        var c = new RecordingCoordinator(() => session, new RecordingStore(database), Settings with { Ai = new() { AutoTranscribe = enabled } });
+        var saved = new List<(Guid, string)>();
+        c.RecordingSaved += (owner, file) => saved.Add((owner, file));
+        await c.ObserveAsync([Connected(id)]);
+        await Accept(c);
+        Assert.IsEmpty(saved);
+        await c.StopAsync(id);
+        if (enabled && !interrupted)
+        {
+            var record = database.Query().Single();
+            Assert.AreEqual((record.RecordingId, record.Path), saved.Single());
+        }
+        else Assert.IsEmpty(saved);
+    }
+
+    [TestMethod]
     public async Task ParallelPlatformsKeepSeparateConsentFilesAndLibraryRecords()
     {
         var db = new LibraryDatabase(Path.Combine(folder.FullName, "data"));

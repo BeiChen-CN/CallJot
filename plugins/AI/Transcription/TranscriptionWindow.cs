@@ -41,6 +41,16 @@ internal sealed class TranscriptionWindow
     private readonly Button export = new() { Content = "导出 TXT", IsEnabled = false };
     private readonly Button configure = new() { Content = "AI 设置" };
     private readonly Button manage = new();
+    private readonly Button batch = new() { Content = "批量转写" };
+    private readonly Button versions = new() { Content = "历史版本", IsEnabled = false };
+    private readonly ComboBox jobs = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "暂无任务" };
+    private readonly Button retry = new() { Content = "重试", IsEnabled = false };
+    private readonly TextBlock jobNote = Hint();
+    private TranscriptJob[] tasks = [];
+    private IReadOnlyDictionary<Guid, RecordingFile> taskFiles = new Dictionary<Guid, RecordingFile>();
+    internal event Func<Task>? BatchRequested;
+    internal event Func<RecordingFile, Task>? VersionsRequested;
+    internal event Func<TranscriptJob, Task>? RetryRequested;
     private readonly Button start = new() { Content = "开始转写", IsEnabled = false, Style = PluginUi.Style("AccentButtonStyle") };
     private readonly Button cancel = new() { Content = "取消", Visibility = Visibility.Collapsed };
     private RecordingFile[] recent = [];
@@ -78,13 +88,13 @@ internal sealed class TranscriptionWindow
 
         var library = new Button { Content = "打开录制库", Style = PluginUi.Style("QuietButton") };
         var inputs = new StackPanel { Spacing = 10 };
-        inputs.Children.Add(Row(Heading("最近文件"), library));
+        inputs.Children.Add(Row(Heading("最近文件"), batch, library));
         inputs.Children.Add(files);
         inputs.Children.Add(prompt);
         inputs.Children.Add(Row(status, start, cancel));
         inputs.Children.Add(progress);
         var output = new StackPanel { Spacing = 10 };
-        output.Children.Add(Row(Heading("转写结果"), copy, export));
+        output.Children.Add(Row(Heading("转写结果"), versions, copy, export));
         source.TextTrimming = TextTrimming.CharacterEllipsis;
         source.TextWrapping = TextWrapping.NoWrap;
         source.Visibility = Visibility.Collapsed;
@@ -96,6 +106,19 @@ internal sealed class TranscriptionWindow
         var page = new StackPanel { Spacing = 14, Padding = new(0, 0, 10, 12) };
         page.Children.Add(modelCard);
         page.Children.Add(Card(inputs));
+        var queue = new StackPanel { Spacing = 6 };
+        queue.Children.Add(Heading("任务中心"));
+        queue.Children.Add(Row(jobs, retry));
+        queue.Children.Add(jobNote);
+        page.Children.Add(Card(queue));
+        AutomationProperties.SetName(jobs, "转写任务");
+        jobs.SelectionChanged += (_, _) => UpdateTask();
+        batch.Click += async (_, _) => { if (BatchRequested != null) await BatchRequested(); };
+        versions.Click += async (_, _) => { if (Selected is { } file && VersionsRequested != null) await VersionsRequested(file); };
+        retry.Click += async (_, _) =>
+        {
+            if (jobs.SelectedIndex >= 0 && RetryRequested != null) await RetryRequested(tasks[jobs.SelectedIndex]);
+        };
         page.Children.Add(Card(output));
         View = new ScrollViewer
         {
@@ -110,7 +133,7 @@ internal sealed class TranscriptionWindow
         ScrollViewer.SetVerticalScrollBarVisibility(prompt, ScrollBarVisibility.Auto);
         files.SelectionChanged += (_, _) =>
         {
-            start.IsEnabled = !busy && Selected != null;
+            start.IsEnabled = versions.IsEnabled = !busy && Selected != null;
             ToolTipService.SetToolTip(files, Selected?.Path);
         };
         configure.Click += async (_, _) => await settings();
@@ -152,26 +175,54 @@ internal sealed class TranscriptionWindow
         };
     }
 
+    private static string StateName(JobState state) => state switch
+    {
+        JobState.Queued => "排队中", JobState.Running => "转写中", JobState.Waiting => "等待处理",
+        JobState.Cancelled => "已取消", JobState.Failed => "失败", JobState.Complete => "已完成",
+        _ => throw new ArgumentOutOfRangeException(nameof(state))
+    };
+
+    internal void SetJobs(IEnumerable<TranscriptJob> values, IReadOnlyDictionary<Guid, RecordingFile> available)
+    {
+        taskFiles = available;
+        var previous = jobs.SelectedIndex >= 0 && jobs.SelectedIndex < tasks.Length ? tasks[jobs.SelectedIndex].Id : Guid.Empty;
+        tasks = values.Where(t => available.ContainsKey(t.MediaId)).ToArray();
+        jobs.ItemsSource = tasks.Select(t => $"{StateName(t.State)} · {t.Percent}%　{available[t.MediaId].Name}").ToArray();
+        int index = Array.FindIndex(tasks, t => t.Id == previous);
+        if (busy || index < 0 || tasks[index].State == JobState.Complete) index = Array.FindIndex(tasks, t => t.State == JobState.Running);
+        jobs.SelectedIndex = tasks.Length == 0 ? -1 : Math.Max(index, 0);
+        UpdateTask();
+    }
+
+    private void UpdateTask()
+    {
+        var task = jobs.SelectedIndex >= 0 && jobs.SelectedIndex < tasks.Length ? tasks[jobs.SelectedIndex] : null;
+        retry.IsEnabled = !busy && task?.State is JobState.Cancelled or JobState.Failed or JobState.Waiting;
+        jobNote.Text = task == null ? "" : $"{task.Created.ToLocalTime():MM-dd HH:mm} · {taskFiles[task.MediaId].Source} · {task.Model}" +
+            (task.Automatic ? " · 自动本地" : "") + (task.Error == null ? "" : "\n" + task.Error);
+        jobNote.Visibility = task == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     internal void SetFiles(RecordingFile[] recordings)
     {
         var selection = Selected;
-        var next = recordings.Where(file => file.Playable).Take(8).ToArray();
+        var next = recordings.Where(file => file.Playable).ToArray();
         if (next.AsSpan().SequenceEqual(recent)) return;
         recent = next;
         files.ItemsSource = next.Select(Label).ToArray();
-        if (selection != null && recordings.Any(file => file.Playable && SameFile(file, selection))) Select(selection);
+        if (selection != null && recent.Any(file => SameFile(file, selection))) Select(selection);
         else files.SelectedIndex = recent.Length == 0 ? -1 : 0;
     }
 
     private static string Label(RecordingFile file) => $"{file.Duration}   ·   {file.Name}";
-    private static bool SameFile(RecordingFile a, RecordingFile b) => string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+    private static bool SameFile(RecordingFile a, RecordingFile b) => a.MediaId == b.MediaId;
 
     internal void Select(RecordingFile file)
     {
         int index = Array.FindIndex(recent, item => SameFile(item, file));
         if (index < 0)
         {
-            recent = [file, .. recent.Take(8)];
+            recent = [file, .. recent];
             files.ItemsSource = recent.Select(Label).ToArray();
             index = 0;
         }
@@ -180,22 +231,15 @@ internal sealed class TranscriptionWindow
 
     internal void SetMode(ModelSettings settings)
     {
-        mode.Text = settings.Mode switch
-        {
-            ModelMode.Chat => "本地转写 + AI 整理 · " + settings.Model,
-            ModelMode.Audio => "远程语音转写 · " + settings.Model,
-            _ => "本地转写"
-        };
-        privacy.Text = settings.Mode switch
-        {
-            ModelMode.Chat => $"摘要模板 · {settings.ActivePreset}。确认后发送转写、重点标记和提示词，音频留在本机",
-            ModelMode.Audio => "确认后发送音频和提示词，视频只提取音轨",
-            _ => "音频和文字都留在本机"
-        };
+        var speech = settings.Service(ModelMode.Audio);
+        var digest = settings.Service(ModelMode.Chat);
+        mode.Text = speech.Enabled ? $"语音 · {speech.Model}" : "本地 Whisper";
+        if (digest.Enabled) mode.Text += $"   /   摘要 · {digest.Model}";
+        privacy.Text = speech.Enabled || digest.Enabled ? "每次调用服务前分别确认发送范围" : "音频和文字都留在本机";
+        if (settings.Hotwords.Length != 0) privacy.Text += $" · {settings.Hotwords.Count(c => c == '\n') + 1} 个热词";
+        if (settings.AutoTranscribe) privacy.Text += " · 自动本地转写";
         prompt.Text = "";
-        prompt.PlaceholderText = settings.Mode == ModelMode.Chat
-            ? "本次补充要求（可选） · 在 AI 设置中编辑摘要模板"
-            : "转写提示词（可选） · 可填写人名、术语或背景";
+        prompt.PlaceholderText = digest.Enabled ? "本次摘要要求（可选） · 仅用于摘要" : "本次转写提示词（可选）";
     }
 
     internal void SetModelStatus(WhisperModel selected, bool installed, bool invalid)
@@ -208,8 +252,9 @@ internal sealed class TranscriptionWindow
     internal void SetBusy(bool value)
     {
         busy = value;
-        files.IsEnabled = prompt.IsEnabled = configure.IsEnabled = manage.IsEnabled = !value;
-        start.IsEnabled = !value && Selected != null;
+        files.IsEnabled = prompt.IsEnabled = configure.IsEnabled = manage.IsEnabled = batch.IsEnabled = !value;
+        start.IsEnabled = versions.IsEnabled = !value && Selected != null;
+        UpdateTask();
         start.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
         cancel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         progress.IsIndeterminate = value;

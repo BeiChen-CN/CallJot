@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed class AIPlugin : IAiPlugin
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -40,13 +40,19 @@ internal sealed class AIPlugin : IAiPlugin
         workspace = new(ConfigureAsync, ManageModelAsync, openLibrary, TranscribeAsync, Cancel, notify, owner, services);
         workspace.SetMode(settings);
         RefreshModel();
+        InitializeQueue();
     }
 
-    public void SetFiles(RecordingFile[] files) => workspace.SetFiles(files);
+    public void SetFiles(RecordingFile[] files)
+    {
+        available = files.Where(f => f.Playable).ToDictionary(f => f.MediaId);
+        workspace.SetFiles(files);
+        RefreshJobs();
+    }
 
     public Task ConfigureAsync() => RunAsync("AI 设置未保存", async token =>
     {
-        var editor = new ModelDialog(settings);
+        var editor = new ModelDialog(settings, owner);
         if (await ShowAsync(editor, token) != ContentDialogResult.Primary) return;
         await save(editor.Value);
         settings = editor.Value;
@@ -96,109 +102,6 @@ internal sealed class AIPlugin : IAiPlugin
         return true;
     }
 
-    public Task TranscribeAsync(RecordingFile file) => RunAsync("转写失败", async token =>
-    {
-        if (!file.Playable || file.Format is not ("WAV" or "MP3" or "M4A" or "MP4" or "WMV"))
-            throw new InvalidDataException("请选择可播放的 WAV、MP3、M4A、MP4 或 WMV 文件。");
-        workspace.Select(file);
-        var selected = NetworkPolicy.Offline ? settings with { Mode = ModelMode.Local } : settings;
-        string prompt = workspace.Prompt;
-        IReadOnlyList<TimeSpan>? bookmarks = null;
-        workspace.Status("");
-        if (selected.Mode != ModelMode.Local)
-        {
-            bool audio = selected.Mode == ModelMode.Audio;
-            string details = "将发送降采样后的音频，视频只提取音轨。";
-            if (!audio)
-            {
-                details = $"音频留在本机。将发送完整转写和「{selected.ActivePreset}」模板。";
-                try
-                {
-                    bookmarks = services.LoadHistory(file, file.Length!.Value).Bookmarks;
-                    if (bookmarks.Count > 0) details += $"将附上 {bookmarks.Count} 个重点标记的时间，标出最接近的转写片段。";
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    details += "无法读取重点标记，本次不附带标记。";
-                }
-            }
-            var consent = new ContentDialog
-            {
-                Title = audio ? "发送音频进行转写？" : "发送转写文字供 AI 整理？",
-                Content = $"{file.Name}\n\n{selected.Model}\n{selected.Endpoint().AbsoluteUri}\n\n" +
-                    details + (prompt.Length > 0 ? "将一并发送提示词。" : "") +
-                    "请确认服务可信且已获分享授权。",
-                PrimaryButtonText = audio ? "发送音频" : "发送文字",
-                SecondaryButtonText = "仅本地转写", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
-            };
-            var decision = await ShowAsync(consent, token);
-            if (decision == ContentDialogResult.None) return;
-            if (decision == ContentDialogResult.Secondary)
-            {
-                if (!audio) prompt = "";
-                selected = new();
-            }
-        }
-
-        string text;
-        if (selected.Mode == ModelMode.Audio)
-        {
-            string waiting = $"{selected.Model} · 正在转写…";
-            workspace.Status(waiting);
-            var progress = ProgressFor<int>(token, value =>
-            {
-                if (value == 100) workspace.Status(waiting);
-                else workspace.Status($"正在提取音频 · {value}%", value);
-            });
-            text = await new ModelClient(selected).TranscribeAsync(file.Path, token, prompt, progress);
-        }
-        else
-        {
-            var model = models.Selected;
-            if ((models.Find(model) == null || models.IsInvalid(model)) && !await ChooseModelAsync(token)) return;
-            string label = $"Whisper {models.Selected.Name}";
-            workspace.Status($"{label} · 本地转写中…");
-            var progress = ProgressFor<int>(token, value =>
-            {
-                if (value > 0) workspace.Status($"{label} · 本地转写 · {value}%", value);
-            });
-            string? hint = selected.Mode == ModelMode.Local ? prompt : null;
-            text = await Task.Run(() => new LocalTranscriber(models).TranscribeAsync(file.Path, progress, token, hint), token);
-        }
-        stage++;
-        token.ThrowIfCancellationRequested();
-        workspace.ShowResult(file, text);
-        if (text.Length > 0) await services.SaveTextAsync(file, text, null);
-        if (text.Length > 0 && selected.Mode == ModelMode.Chat)
-        {
-            workspace.Status($"{selected.Model} · 正在整理文字…");
-            try
-            {
-                var updates = ProgressFor<string>(token, workspace.AppendSummary);
-                var summary = await new ModelClient(selected).SummarizeAsync(text, token, prompt, updates, bookmarks);
-                token.ThrowIfCancellationRequested();
-                workspace.ShowResult(file, $"{selected.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}");
-                await services.SaveTextAsync(file, text, summary);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                workspace.Status("已取消整理，已保留本地转写");
-                return;
-            }
-            catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or TimeoutException)
-            {
-                workspace.Status("整理失败，已保留本地转写 · " + e.Message, error: true);
-                return;
-            }
-            finally
-            {
-                stage++;
-                workspace.ClearSummaryPreview();
-            }
-        }
-        workspace.Status(text.Length == 0 ? "未识别到语音" : "转写完成，请核对原音");
-    });
-
     private async Task<ContentDialogResult> ShowAsync(ContentDialog popup, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -245,10 +148,16 @@ internal sealed class AIPlugin : IAiPlugin
     {
         using var cancellation = new CancellationTokenSource();
         current = cancellation;
+        await Task.Yield();
         if (showProgress) workspace.SetBusy(true);
-        try { await run(cancellation.Token); }
+        try
+        {
+            cancellation.Token.ThrowIfCancellationRequested();
+            await run(cancellation.Token);
+            if (queue.HasWork && !shuttingDown) await DrainAsync(cancellation.Token);
+        }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { workspace.Status("已取消"); }
-        catch (OperationCanceledException) { workspace.Status("请求超时，请稍后重试", error: true); }
+        catch (OperationCanceledException) { workspace.Status(NetworkPolicy.Offline ? "已切换为完全离线，已取消远程请求" : "请求已取消", error: true); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or NotSupportedException or TimeoutException or FormatException or
             HttpRequestException or System.Runtime.InteropServices.COMException or System.Security.Cryptography.CryptographicException or
@@ -263,8 +172,9 @@ internal sealed class AIPlugin : IAiPlugin
         {
             stage++;
             current = null;
-            if (showProgress) workspace.SetBusy(false);
+            workspace.SetBusy(false);
             RefreshModel();
+            if (queue.HasWork && !shuttingDown) _ = RunAsync("转写失败", DrainAsync);
         }
     }
 
@@ -272,6 +182,8 @@ internal sealed class AIPlugin : IAiPlugin
     {
         current?.Cancel();
         dialog?.Hide();
+        try { queue.CancelQueued(); }
+        catch (IOException e) { if (!shuttingDown) notify(e.Message); }
     }
 
     public Task ShutdownAsync()

@@ -425,7 +425,7 @@
                                     <FontIcon Glyph="&#xE72E;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
                                         <TextBlock Text="完全离线模式" />
-                                        <TextBlock Text="停止联网请求，仅使用本地转写。" Style="{StaticResource Hint}" />
+                                        <TextBlock Text="阻止外部请求，允许本地转写与本机 AI 服务。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="2" x:Name="Offline" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="完全离线模式" Toggled="OfflineChanged" />
                                 </Grid>

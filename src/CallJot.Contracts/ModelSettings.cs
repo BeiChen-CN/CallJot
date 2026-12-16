@@ -7,6 +7,17 @@ namespace CallJot.Settings;
 [JsonConverter(typeof(JsonStringEnumConverter<ModelMode>))]
 public enum ModelMode { Local, Chat, Audio }
 
+public sealed record ModelService
+{
+    public bool Enabled { get; init; }
+    public string Url { get; init; } = "";
+    public string Model { get; init; } = "";
+    public string? EncryptedKey { get; init; }
+
+    public ModelSettings Request(ModelMode mode) => new() { Mode = mode, Url = Url, Model = Model, EncryptedKey = EncryptedKey };
+    public override string ToString() => $"ModelService (Enabled={Enabled})";
+}
+
 public sealed record ModelSettings
 {
     public ModelMode Mode { get; init; }
@@ -15,6 +26,40 @@ public sealed record ModelSettings
     public string? EncryptedKey { get; init; }
     public string SummaryPreset { get; init; } = DefaultPreset;
     public Dictionary<string, string>? SummaryTemplates { get; init; }
+    public ModelService? SpeechService { get; init; }
+    public ModelService? SummaryService { get; init; }
+    public string Hotwords { get; init; } = "";
+    public int ContextTokens { get; init; } = 8192;
+    public bool AutoTranscribe { get; init; }
+
+    // Legacy settings selected exactly one service. Never copy its key to the other one.
+    public ModelService Service(ModelMode kind)
+    {
+        if (kind is not (ModelMode.Audio or ModelMode.Chat)) throw new ArgumentOutOfRangeException(nameof(kind));
+        if ((kind == ModelMode.Audio ? SpeechService : SummaryService) is { } configured) return configured;
+        if (Mode != kind) return new();
+        return new() { Enabled = true, Url = Url, Model = Model, EncryptedKey = EncryptedKey };
+    }
+
+    public ModelSettings WithServices(ModelService speech, ModelService summary) => this with
+    {
+        Mode = ModelMode.Local, Url = "", Model = "", EncryptedKey = null,
+        SpeechService = speech, SummaryService = summary
+    };
+
+    internal ModelSettings RestoreServices(ModelSettings local)
+    {
+        ModelService Select(ModelMode kind)
+        {
+            var existing = local.Service(kind);
+            return existing.EncryptedKey != null ? existing : Service(kind);
+        }
+        return WithServices(Select(ModelMode.Audio), Select(ModelMode.Chat)) with
+            { Hotwords = local.Hotwords, AutoTranscribe = local.AutoTranscribe };
+    }
+
+    public static bool IsLocalEndpoint(Uri uri) => uri.Host is "localhost" or "127.0.0.1" or "[::1]";
+    public override string ToString() => $"ModelSettings ({Mode})";
 
     private const string DefaultPreset = "通话要点";
     public static IReadOnlyDictionary<string, string> Presets { get; } = new Dictionary<string, string>
@@ -34,7 +79,7 @@ public sealed record ModelSettings
     public Uri Endpoint()
     {
         if (!Uri.TryCreate(Url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) ||
-            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && IsLocalEndpoint(uri))) ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
             throw new ArgumentException("请输入 HTTPS 服务地址，不含账号、参数或片段。本机服务也可用 HTTP。");
         var path = uri.AbsolutePath.TrimEnd('/');
@@ -51,12 +96,16 @@ public sealed record ModelSettings
         return new Uri(uri.GetLeftPart(UriPartial.Authority) + path);
     }
 
-    public ModelSettings Edit(ModelMode mode, string url, string model, string key, bool remove)
+    public ModelSettings Edit(ModelMode mode, string url, string model, string key, bool remove) =>
+        EditService(mode, url, model, key, remove, requireModel: true);
+
+    public ModelSettings EditService(ModelMode mode, string url, string model, string key, bool remove, bool requireModel)
     {
         var value = this with { Mode = mode, Url = url.Trim(), Model = model.Trim() };
         if (mode == ModelMode.Local) return this with { Mode = mode, EncryptedKey = remove ? null : EncryptedKey };
         var endpoint = value.Endpoint();
-        if (string.IsNullOrWhiteSpace(value.Model)) throw new ArgumentException("请填写服务商提供的模型名称。");
+        if (requireModel && string.IsNullOrWhiteSpace(value.Model)) throw new ArgumentException("请填写服务商提供的模型名称。");
+        if (value.Model.Any(char.IsControl)) throw new ArgumentException("模型名称不能包含控制字符。");
         key = key.Trim();
         if (remove) return value with { EncryptedKey = null };
         if (key.Length == 0)

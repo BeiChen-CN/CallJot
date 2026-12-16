@@ -342,7 +342,7 @@ public sealed partial class MainWindow
     private void UpdateModelStatus()
     {
         bool installed = plugins.Enabled(ExtensionId.AI);
-        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅本地转写" : "已安装" : plugins.Installed(ExtensionId.AI) ? "已禁用" : "未安装插件";
+        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅限本机" : "已安装" : plugins.Installed(ExtensionId.AI) ? "已禁用" : "未安装插件";
         AiWelcome.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -351,8 +351,11 @@ public sealed partial class MainWindow
         if (ai != null || !plugins.Enabled(ExtensionId.AI)) return;
         try
         {
-            var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI);
-            plugin.Initialize(this, current.Settings.Ai, settings => Configure(current.Settings with { Ai = settings }),
+            var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI, new PluginServices(() => Database, () => { if (!exiting) ReloadList(); }));
+            plugin.Initialize(this, current.Settings.Ai, async settings =>
+            {
+                if (!await Configure(current.Settings with { Ai = settings })) throw new IOException("请检查本机设置目录是否可写。");
+            },
                 ShowError, () => Nav.SelectedItem = LibraryItem);
             plugin.SetFiles(recordings);
             AiHost.Children.Add(plugin.View);

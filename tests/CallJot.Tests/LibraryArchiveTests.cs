@@ -57,6 +57,30 @@ public class LibraryArchiveTests
     }
 
     [TestMethod]
+    public void BackupExcludesBothServiceCredentialsAndPrivateVocabulary()
+    {
+        var speech = new ModelService { Enabled = true, Url = "https://audio.test/v1", Model = "voice", EncryptedKey = "private-audio" };
+        var summary = new ModelService { Enabled = true, Url = "https://summary.test/v1", Model = "summary", EncryptedKey = "private-chat" };
+        var local = new ModelSettings { Hotwords = "internal-vocabulary" }.WithServices(speech, summary);
+        Database("from").Backup(Archive, new() { Ai = local });
+        using (var zip = ZipFile.OpenRead(Archive))
+        using (var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open()))
+        {
+            string manifest = reader.ReadToEnd();
+            foreach (var secret in new[] { "private-audio", "private-chat", "internal-vocabulary" }) Assert.DoesNotContain(secret, manifest);
+        }
+        var restored = Database("to").Restore(Archive, Destination).Ai;
+        Assert.AreEqual(speech with { EncryptedKey = null }, restored.SpeechService);
+        Assert.AreEqual(summary with { EncryptedKey = null }, restored.SummaryService);
+        Assert.AreEqual("", restored.Hotwords);
+        var localSpeech = speech with { Url = "https://other.test/v1" };
+        var merged = restored.RestoreServices(local.WithServices(localSpeech, new()));
+        Assert.AreEqual(localSpeech, merged.SpeechService);
+        Assert.AreEqual(restored.SummaryService, merged.SummaryService);
+        Assert.AreEqual(local.Hotwords, merged.Hotwords);
+    }
+
+    [TestMethod]
     public void CleanAccountRestoresPortablePreferencesMediaHistoryAndTrashAcrossDirectories()
     {
         var active = Audio("old-a", 1);

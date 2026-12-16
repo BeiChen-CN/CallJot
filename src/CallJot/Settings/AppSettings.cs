@@ -24,7 +24,8 @@ internal sealed record AppSettings
             var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
             if (settings == null || string.IsNullOrWhiteSpace(settings.OutputDirectory) || !Path.IsPathFullyQualified(settings.OutputDirectory))
                 throw new JsonException("录音目录无效");
-            if (settings.Ai is not { Url: not null, Model: not null } || !Enum.IsDefined(settings.Ai.Mode))
+            if (settings.Ai is not { Url: not null, Model: not null, Hotwords: not null } || !Enum.IsDefined(settings.Ai.Mode) ||
+                settings.Ai.SpeechService is { Url: null } or { Model: null } || settings.Ai.SummaryService is { Url: null } or { Model: null })
                 throw new JsonException("AI 配置无效");
             if (settings.Recording is not { Valid: true })
             {

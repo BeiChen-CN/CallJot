@@ -1,83 +1,121 @@
 using System.Runtime.InteropServices;
-using System.Text;
+using CallJot.Plugins;
 using Whisper.net;
-using Whisper.net.LibraryLoader;
 using static CallJot.Transcription.TranscriptionAudio;
 
 namespace CallJot.Transcription;
 
-internal sealed class LocalTranscriber(ModelLibrary? models = null)
+internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBackendFactory? backends = null)
 {
     internal async Task<string> TranscribeAsync(string path, IProgress<int> progress, CancellationToken cancellationToken,
-        string? prompt = null)
+        string? prompt = null, Action<string>? status = null)
+    {
+        var lines = await TranscribeTimelineAsync(path, false, progress, cancellationToken, prompt, status);
+        return TranscriptQueue.Format(lines, null);
+    }
+
+    internal async Task<TranscriptLine[]> TranscribeTimelineAsync(string path, bool split, IProgress<int> progress,
+        CancellationToken cancellationToken, string? prompt = null, Action<string>? status = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress.Report(0);
         using var reader = Open(path);
-        var source = SpeechSamples(reader);
-        await using var factory = new LazyFactory(models, prompt);
-
-        var transcript = new StringBuilder();
+        await using var session = new InferenceSession(models, backends, prompt);
+        var lines = new List<TranscriptLine>();
         var estimatedSamples = EstimatedSamples(reader);
+        var totalWork = Math.Max(1, estimatedSamples * (split ? 2 : 1));
         var samples = new float[Math.Clamp(estimatedSamples + SampleRate, 20 * SampleRate, 90 * SampleRate)];
-        long offset = 0;
-        int buffered = 0, lastPercent = 0;
+        int lastPercent = 0;
 
         void ReportPosition(long position)
         {
-            var percent = (int)Math.Min(99, position * 100 / Math.Max(1, estimatedSamples));
+            var percent = (int)Math.Min(99, position * 100 / totalWork);
             if (percent <= lastPercent) return;
             lastPercent = percent;
             progress.Report(percent);
         }
 
-        while (true)
+        await TranscribeChannelAsync(split ? SpeechChannel.Remote : SpeechChannel.Mixed, 0);
+        if (split)
         {
-            while (buffered < samples.Length)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var read = source.Read(samples.AsSpan(buffered, Math.Min(4096, samples.Length - buffered)));
-                if (read == 0) break;
-                buffered += read;
-            }
-
-            var length = buffered == samples.Length ? FindPause(samples) : buffered;
-            // Keep a little context around speech and skip digital silence before language detection.
-            var first = samples.AsSpan(0, length).IndexOfAnyExcept(0f);
-            if (first >= 0)
-            {
-                var start = Math.Max(0, first - SampleRate / 4);
-                var last = samples.AsSpan(0, length).LastIndexOfAnyExcept(0f);
-                var end = Math.Min(length, last + 1 + SampleRate / 4);
-                var audio = samples.AsMemory(start, end - start);
-                var origin = TimeSpan.FromTicks((offset + start) * (TimeSpan.TicksPerSecond / SampleRate));
-                var processor = await factory.GetProcessorAsync(cancellationToken);
-                await foreach (var segment in processor.ProcessAsync(audio, cancellationToken))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var text = segment.Text.AsSpan().Trim();
-                    if (!text.IsEmpty)
-                    {
-                        var time = origin + segment.Start;
-                        if (transcript.Length > 0) transcript.AppendLine();
-                        transcript.Append($"[{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}] ").Append(text);
-                    }
-                    ReportPosition(offset + Math.Min(length, start + (long)(segment.End.TotalSeconds * SampleRate)));
-                }
-            }
-
-            offset += length;
-            if (length == buffered) break;
-            ReportPosition(offset);
-            buffered -= length;
-            samples.AsSpan(length, buffered).CopyTo(samples);
+            ReportPosition(estimatedSamples);
+            cancellationToken.ThrowIfCancellationRequested();
+            reader.Position = 0;
+            await TranscribeChannelAsync(SpeechChannel.Microphone, estimatedSamples);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (offset == 0) throw new InvalidDataException("文件中没有可读取的音频。");
+        var timeline = lines.OrderBy(line => line.StartMs).ToArray();
         progress.Report(100);
-        if (transcript.Length == 0) return string.Empty;
-        return Simplify(transcript.ToString());
+        return timeline;
+
+        async Task TranscribeChannelAsync(SpeechChannel channel, long completed)
+        {
+            var source = SpeechSamples(reader, channel);
+            long offset = 0;
+            int buffered = 0;
+
+            async ValueTask AppendChunkAsync(ReadOnlyMemory<float> audio, int start, int length)
+            {
+                const long ticksPerSample = TimeSpan.TicksPerSecond / SampleRate;
+                var origin = (offset + start) * ticksPerSample;
+                var processor = await session.GetProcessorAsync(cancellationToken);
+                await foreach (var segment in processor.ProcessAsync(audio, cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var text = segment.Text.Trim();
+                    if (text.Length != 0)
+                    {
+                        lines.Add(new TranscriptLine((origin + segment.Start.Ticks) / TimeSpan.TicksPerMillisecond,
+                            (origin + segment.End.Ticks) / TimeSpan.TicksPerMillisecond, Simplify(text),
+                            channel, TimingPrecision.Segment));
+                    }
+                    ReportPosition(completed + offset + Math.Min(length, start + segment.End.Ticks / ticksPerSample));
+                }
+            }
+
+            while (true)
+            {
+                while (buffered < samples.Length)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var read = source.Read(samples.AsSpan(buffered, Math.Min(4096, samples.Length - buffered)));
+                    if (read == 0) break;
+                    buffered += read;
+                }
+
+                var length = buffered == samples.Length ? FindPause(samples) : buffered;
+                // Keep context for detection, retaining the skipped silence in the recording time.
+                var first = samples.AsSpan(0, length).IndexOfAnyExcept(0f);
+                if (first >= 0)
+                {
+                    var start = Math.Max(0, first - SampleRate / 4);
+                    var last = samples.AsSpan(0, length).LastIndexOfAnyExcept(0f);
+                    var end = Math.Min(length, last + 1 + SampleRate / 4);
+                    var audio = samples.AsMemory(start, end - start);
+                    var checkpoint = lines.Count;
+                    try { await AppendChunkAsync(audio, start, length); }
+                    catch (Exception error) when (session.CanRetryOnCpu(error))
+                    {
+                        // Roll back only the failed slice, keeping earlier channels and progress.
+                        lines.RemoveRange(checkpoint, lines.Count - checkpoint);
+                        await session.SwitchToCpuAsync();
+                        cancellationToken.ThrowIfCancellationRequested();
+                        status?.Invoke("GPU 加速失败，切换至 CPU 转写");
+                        await AppendChunkAsync(audio, start, length);
+                    }
+                }
+
+                offset += length;
+                if (length == buffered) break;
+                ReportPosition(completed + offset);
+                buffered -= length;
+                samples.AsSpan(length, buffered).CopyTo(samples);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (offset == 0) throw new InvalidDataException("文件中没有可读取的音频。");
+        }
     }
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -93,28 +131,40 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null)
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class LazyFactory(ModelLibrary? library, string? prompt) : IAsyncDisposable
+    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt) : IAsyncDisposable
     {
-        private WhisperFactory? factory;
-        private WhisperProcessor? processor;
-        internal async ValueTask<WhisperProcessor> GetProcessorAsync(CancellationToken token)
+        private IInferenceBackend? processor;
+        private bool? useGpu;
+
+        internal async ValueTask<IInferenceBackend> GetProcessorAsync(CancellationToken token)
         {
-            if (processor != null) return processor;
-            if (library == null) throw new InvalidOperationException("请先选择本地转写模型。");
-            var path = await library.VerifiedPathAsync(library.Selected, token);
             token.ThrowIfCancellationRequested();
-            // Prefer the native runtime extracted from the same verified plugin archive.
-            RuntimeOptions.LibraryPath ??= typeof(WhisperFactory).Assembly.Location;
-            factory = WhisperFactory.FromPath(path);
-            var builder = factory.CreateBuilder().WithLanguageDetection();
-            if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
-            return processor = builder.Build();
+            if (processor != null) return processor;
+            if (backends == null)
+            {
+                if (library == null) throw new InvalidOperationException("请先选择本地转写模型。");
+                var path = await library.VerifiedPathAsync(library.Selected, token);
+                token.ThrowIfCancellationRequested();
+                backends = new WhisperBackendFactory(path);
+            }
+            useGpu ??= backends.SupportsGpu;
+            token.ThrowIfCancellationRequested();
+            return processor = backends.Create(useGpu.Value, prompt);
         }
-        public async ValueTask DisposeAsync()
+
+        // Only model initialization after verification and native encode/cache/decode failures qualify.
+        internal bool CanRetryOnCpu(Exception error) => useGpu == true && error is
+            WhisperModelLoadException or WhisperProcessingException { ErrorCode: >= -9 and <= -6 };
+
+        internal async ValueTask SwitchToCpuAsync()
         {
-            try { if (processor != null) await processor.DisposeAsync(); }
-            finally { factory?.Dispose(); }
+            useGpu = false;
+            var failed = processor;
+            processor = null;
+            if (failed != null) await failed.DisposeAsync();
         }
+
+        public ValueTask DisposeAsync() => processor?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 
     // Cut at the middle of the quietest 200 ms, leaving at least five seconds for the next pass.

@@ -187,7 +187,7 @@ Section "安装"
         Delete "$INSTDIR\Assets\Recorder.ico"
     ${EndIf}
     WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
-    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.5.1"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.6.0"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

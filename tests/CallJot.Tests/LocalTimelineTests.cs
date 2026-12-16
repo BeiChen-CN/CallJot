@@ -1,0 +1,188 @@
+using System.Runtime.CompilerServices;
+using CallJot.Plugins;
+using CallJot.Transcription;
+using NAudio.Wave;
+using Whisper.net;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public class LocalTimelineTests
+{
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory();
+    private readonly ProgressLog progress = new();
+
+    [TestCleanup]
+    public void Cleanup() => directory.Delete(true);
+
+    [TestMethod]
+    public async Task SplitKeepsIndependentLeadingSilenceAndOverlappingSpeechInTimeOrder()
+    {
+        var path = Stereo(16000, frame => frame >= 20000 ? 16384 : 0, frame => frame >= 8000 ? -8192 : 0);
+        var factory = new Factory((_, audio) =>
+        {
+            // Each voice keeps 250 ms of its own leading silence for language detection.
+            Assert.AreEqual(4000, audio.Span.IndexOfAnyExcept(0f));
+            return audio.Span[4000] > 0
+                ? new[] { Segment(" 會議 ", 273, 833) }
+                : new[] { Segment("开场", 255, 1295), Segment("  ", 1350, 1450) };
+        });
+
+        var lines = await new LocalTranscriber(backends: factory).TranscribeTimelineAsync(path, true, progress, default);
+
+        Assert.HasCount(2, lines);
+        Assert.AreEqual((SpeechChannel.Microphone, 505L, 1545L, "开场"),
+            (lines[0].Channel, lines[0].StartMs, lines[0].EndMs, lines[0].Text));
+        Assert.AreEqual((SpeechChannel.Remote, 1273L, 1833L, "会议"),
+            (lines[1].Channel, lines[1].StartMs, lines[1].EndMs, lines[1].Text));
+        Assert.IsTrue(lines.All(line => line.Precision == TimingPrecision.Segment));
+        Assert.HasCount(1, factory.Attempts);
+        Assert.AreEqual(2, factory.Slices);
+        Assert.AreEqual(100, progress.Values[^1]);
+        CollectionAssert.AreEqual(progress.Values.Distinct().Order().ToArray(), progress.Values);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SilentSideStaysSilentAfterResampling(bool silentLeft)
+    {
+        var path = Stereo(48000, _ => silentLeft ? 0 : 16384, _ => silentLeft ? -8192 : 0);
+        var factory = new Factory((_, audio) =>
+        {
+            Assert.IsLessThanOrEqualTo(2, Math.Abs(audio.Length - 32000));
+            Assert.AreEqual(silentLeft ? -0.25f : 0.5f, audio.Span[16000], 0.001f);
+            return new[] { Segment("有声音", 314, 760) };
+        });
+
+        var lines = await new LocalTranscriber(backends: factory).TranscribeTimelineAsync(path, true, progress, default);
+
+        Assert.AreEqual(1, factory.Slices);
+        Assert.HasCount(1, lines);
+        Assert.AreEqual(silentLeft ? SpeechChannel.Microphone : SpeechChannel.Remote, lines[0].Channel);
+        Assert.AreEqual(314L, lines[0].StartMs);
+    }
+
+    [TestMethod]
+    public async Task OrdinaryStereoIsMixedOnceWithoutSpeakerLabels()
+    {
+        var factory = new Factory((_, audio) =>
+        {
+            Assert.AreEqual(0.125f, audio.Span[8000], 0.001f);
+            return new[] { Segment("一起", 125, 625) };
+        });
+        var path = Stereo(16000, _ => 16384, _ => -8192);
+        var lines = await new LocalTranscriber(backends: factory).TranscribeTimelineAsync(path, false, progress, default);
+
+        Assert.AreEqual(1, factory.Slices);
+        Assert.HasCount(1, lines);
+        Assert.AreEqual((SpeechChannel.Mixed, 125L, 625L), (lines[0].Channel, lines[0].StartMs, lines[0].EndMs));
+    }
+
+    [TestMethod]
+    public async Task FullySilentChunkAndTrimmedTailBothCountTowardAbsoluteTime()
+    {
+        var path = Path.Combine(directory.FullName, "late.wav");
+        using (var writer = new WaveFileWriter(path, new WaveFormat(16000, 16, 1)))
+        {
+            var second = new byte[32000];
+            for (int i = 0; i < 88; i++) writer.Write(second);
+            Array.Fill(second, (byte)1);
+            writer.Write(second);
+            writer.Write(second);
+        }
+
+        var factory = new Factory((_, _) => new[] { Segment("稍后", 273, 995) });
+        var lines = await new LocalTranscriber(backends: factory).TranscribeTimelineAsync(path, false, progress, default);
+
+        Assert.AreEqual(1, factory.Slices);
+        Assert.HasCount(1, lines);
+        Assert.AreEqual((88023L, 88745L), (lines[0].StartMs, lines[0].EndMs));
+    }
+
+    [TestMethod]
+    public async Task ExplicitSplitRejectsMonoEvenForSilence()
+    {
+        var path = Path.Combine(directory.FullName, "mono.wav");
+        using (var writer = new WaveFileWriter(path, new WaveFormat(16000, 16, 1)))
+            writer.Write(new byte[32000]);
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            new LocalTranscriber().TranscribeTimelineAsync(path, true, progress, default));
+        Assert.DoesNotContain(100, progress.Values);
+    }
+
+    [TestMethod]
+    public async Task GpuReplayRemovesOnlyPartialMicrophoneResultsEvenWithIdenticalSpeech()
+    {
+        IEnumerable<SegmentData> Decode(bool gpu, ReadOnlyMemory<float> audio)
+        {
+            bool microphone = audio.Span[8000] < 0;
+            yield return Segment("收到", 215, 750);
+            if (gpu && microphone) throw new WhisperProcessingException(-8);
+        }
+
+        var factory = new Factory(Decode);
+        var path = Stereo(16000, _ => 16384, _ => -8192);
+        var lines = await new LocalTranscriber(backends: factory).TranscribeTimelineAsync(path, true, progress, default);
+
+        CollectionAssert.AreEqual(new[] { true, false }, factory.Attempts);
+        Assert.AreEqual(3, factory.Slices);
+        CollectionAssert.AreEquivalent(new[] { SpeechChannel.Remote, SpeechChannel.Microphone },
+            lines.Select(line => line.Channel).ToArray());
+        Assert.IsTrue(lines.All(line => line.Text == "收到" && line.StartMs == 215 && line.EndMs == 750));
+        Assert.AreNotEqual(lines[0].Id, lines[1].Id);
+    }
+
+    private string Stereo(int rate, Func<int, int> left, Func<int, int> right)
+    {
+        var path = Path.Combine(directory.FullName, "stereo.wav");
+        using var writer = new WaveFileWriter(path, new WaveFormat(rate, 16, 2));
+        var pcm = new short[rate * 4];
+        for (int frame = 0; frame < rate * 2; frame++)
+        {
+            pcm[2 * frame] = (short)left(frame);
+            pcm[2 * frame + 1] = (short)right(frame);
+        }
+        writer.WriteSamples(pcm, 0, pcm.Length);
+        return path;
+    }
+
+    private static SegmentData Segment(string text, int start, int end) => new(text, TimeSpan.FromMilliseconds(start),
+        TimeSpan.FromMilliseconds(end), 0, 0, 0, 0, "zh", []);
+
+    private sealed class ProgressLog : IProgress<int>
+    {
+        internal List<int> Values { get; } = [];
+        public void Report(int value) => Values.Add(value);
+    }
+
+    private sealed class Factory(Func<bool, ReadOnlyMemory<float>, IEnumerable<SegmentData>> decode) : IInferenceBackendFactory
+    {
+        internal List<bool> Attempts { get; } = [];
+        internal int Slices { get; private set; }
+        public bool SupportsGpu => true;
+        public IInferenceBackend Create(bool useGpu, string? prompt)
+        {
+            Attempts.Add(useGpu);
+            return new Backend(audio =>
+            {
+                Slices++;
+                return decode(useGpu, audio);
+            });
+        }
+    }
+
+    private sealed class Backend(Func<ReadOnlyMemory<float>, IEnumerable<SegmentData>> segments) : IInferenceBackend
+    {
+        public async IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio,
+            [EnumeratorCancellation] CancellationToken token)
+        {
+            await Task.Yield();
+            token.ThrowIfCancellationRequested();
+            foreach (var segment in segments(audio)) yield return segment;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

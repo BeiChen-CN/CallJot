@@ -36,6 +36,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         internal LibraryDatabase? Database;
         internal bool CanConfirm;
         internal bool Ignored;
+        internal bool AutoTranscribe;
         internal bool LowSpace;
         internal long LastCheck;
         internal RecordingOptions Options = new();
@@ -50,6 +51,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
     private CallPhase phase = CallPhase.SourceUnavailable;
     private string? result;
     internal event Action<RecorderSnapshot>? Changed;
+    internal event Action<Guid, string>? RecordingSaved;
     internal event Action<CallIdentity, float, float>? Levels;
     internal RecorderSnapshot Snapshot => new(settings, phase, entries.Values.Select(e => e.Status).ToArray(), result);
     private void Publish() => Changed?.Invoke(Snapshot);
@@ -270,8 +272,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
         bool sourceChanged = settings.Sources != value.Sources;
         bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||
-            value.Recording != settings.Recording || value.Offline != settings.Offline;
+            value.Recording != settings.Recording || value.Offline != settings.Offline || value.Ai.AutoTranscribe != settings.Ai.AutoTranscribe;
         settings = value;
+        if (!value.Ai.AutoTranscribe)
+            foreach (var entry in entries.Values) entry.AutoTranscribe = false;
         if (sourceChanged)
         {
             foreach (var (id, entry) in entries.ToArray())
@@ -331,6 +335,7 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             entry.Created = DateTimeOffset.Now;
             entry.Contact = contact ?? details?.Contact;
             entry.Database = store.Library;
+            entry.AutoTranscribe = settings.Ai.AutoTranscribe;
             entry.Database?.BeginCapture(path);
             entry.Status = entry.Status with { Path = path };
             var id = entry.Status.Id;
@@ -383,6 +388,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             try
             {
                 entry.Database.EndCapture(finalized, entry.RecordingId, entry.Contact, entry.Options.SplitChannels, entry.Created, entry.Marks, durations, entry.Status.Id.Source.Label());
+                if (error == null && entry.AutoTranscribe && settings.Ai.AutoTranscribe && durations is { Count: > 0 })
+                    RecordingSaved?.Invoke(entry.RecordingId, finalized);
                 entry.Marks = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidDataException)

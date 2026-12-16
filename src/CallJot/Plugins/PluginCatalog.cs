@@ -200,7 +200,7 @@ internal sealed class PluginCatalog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    internal T Load<T>(ExtensionId id) where T : class
+    internal T Load<T>(ExtensionId id, IPluginServices? services = null) where T : class
     {
         if (!Enabled(id)) throw new InvalidOperationException("请先安装并启用" + Name(id));
         if (instances.TryGetValue(id, out var instance)) return (T)instance;
@@ -229,7 +229,7 @@ internal sealed class PluginCatalog
         var context = new PluginContext(folder);
         var assembly = context.LoadFromAssemblyPath(Path.Combine(folder, $"CallJot.{id}.dll"));
         var type = assembly.GetType($"CallJot.Plugins.{id}Plugin", true)!;
-        var plugin = Activator.CreateInstance(type, PluginServices.Instance) as T ?? throw new InvalidDataException("插件接口不兼容");
+        var plugin = Activator.CreateInstance(type, services ?? PluginServices.Instance) as T ?? throw new InvalidDataException("插件接口不兼容");
         instances.Add(id, plugin);
         return plugin;
     }

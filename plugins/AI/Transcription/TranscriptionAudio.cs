@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using CallJot.Plugins;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
@@ -21,11 +22,18 @@ internal static class TranscriptionAudio
     internal static long EstimatedSamples(AudioFileReader reader) =>
         reader.Length / reader.WaveFormat.BlockAlign * SampleRate / reader.WaveFormat.SampleRate;
 
-    internal static ISampleProvider SpeechSamples(AudioFileReader reader)
+    internal static ISampleProvider SpeechSamples(AudioFileReader reader, SpeechChannel channel = SpeechChannel.Mixed)
     {
         var channels = reader.WaveFormat.Channels;
         ISampleProvider mono = reader;
-        if (channels == 2) mono = reader.ToMono();
+        if (channel != SpeechChannel.Mixed)
+        {
+            if (channels != 2) throw new InvalidDataException("分轨录音需要双声道音频，请检查文件与分轨信息。");
+            var weights = new float[2, 1];
+            weights[channel == SpeechChannel.Remote ? 0 : 1, 0] = 1;
+            mono = new ChannelMixerSampleProvider(reader, weights);
+        }
+        else if (channels == 2) mono = reader.ToMono();
         else if (channels > 2)
         {
             var weights = new float[channels, 1];
@@ -33,34 +41,5 @@ internal static class TranscriptionAudio
             mono = new ChannelMixerSampleProvider(reader, weights);
         }
         return mono.WaveFormat.SampleRate == SampleRate ? mono : new WdlResamplingSampleProvider(mono, SampleRate);
-    }
-
-    internal static void Extract(string path, Stream destination, IProgress<int>? progress, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        progress?.Report(0);
-        using var reader = Open(path);
-        var source = SpeechSamples(reader);
-        var estimated = EstimatedSamples(reader);
-        var samples = new float[8192];
-        long total = 0;
-        int percent = 0;
-        using (var writer = new WaveFileWriter(destination, new WaveFormat(SampleRate, 16, 1), null))
-        {
-            while (true)
-            {
-                token.ThrowIfCancellationRequested();
-                int count = source.Read(samples.AsSpan());
-                if (count == 0) break;
-                writer.WriteSamples(samples, 0, count);
-                total += count;
-                if (estimated <= 0) continue;
-                int next = (int)Math.Min(99, total * 100 / estimated);
-                if (next > percent) progress?.Report(percent = next);
-            }
-        }
-        if (total == 0) throw new InvalidDataException("文件中没有可读取的音频。");
-        destination.Position = 0;
-        progress?.Report(100);
     }
 }

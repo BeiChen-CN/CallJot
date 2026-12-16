@@ -32,7 +32,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
             start_ms INTEGER NOT NULL, end_ms INTEGER, PRIMARY KEY(media_id,ordinal));
         CREATE TABLE IF NOT EXISTS legacy_imports(history_name TEXT PRIMARY KEY, outcome TEXT NOT NULL);
-        PRAGMA user_version=1;
+        """ + TranscriptSchema + """
+        PRAGMA user_version=2;
         """;
 
     internal SqliteConnection Open()
@@ -48,7 +49,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             if (!initialized)
             {
                 using var version = Sql(db, null, "PRAGMA user_version");
-                if ((long)version.ExecuteScalar()! > 1) throw new InvalidDataException("资料库版本较新，请升级声笺。");
+                if ((long)version.ExecuteScalar()! > 2) throw new InvalidDataException("资料库版本较新，请升级声笺。");
                 using var transaction = db.BeginTransaction();
                 Execute(db, transaction, Schema);
                 transaction.Commit();
@@ -76,13 +77,16 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
 
     internal void Import(RecordingFile file) => ImportMany(new[] { file });
 
-    internal void ImportMany(ICollection<RecordingFile> files)
+    internal void ImportMany(ICollection<RecordingFile> files) => ImportMany(files, []);
+
+    private void ImportMany(ICollection<RecordingFile> files, IReadOnlyList<Plugins.TranscriptVersion> versions)
     {
         lock (Gate)
         {
             using var db = Open();
             using var tx = db.BeginTransaction();
             foreach (var file in files) Insert(db, tx, file);
+            foreach (var version in versions) InsertVersion(db, tx, version);
             tx.Commit();
         }
     }
@@ -296,7 +300,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             {
                 using var db = Open();
                 using var tx = db.BeginTransaction();
-                if (Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=COALESCE(@p2,summary) WHERE id=@p0",
+                if (Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=@p2 WHERE id=@p0",
                     recordingId.ToString("N"), transcript, summary) != 1) throw new IOException("原记录已移除，请另存转写结果。");
                 tx.Commit();
             }

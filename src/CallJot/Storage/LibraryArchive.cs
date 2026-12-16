@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using CallJot.Plugins;
 using CallJot.Settings;
 
 namespace CallJot.Storage;
@@ -13,7 +14,8 @@ internal sealed partial class LibraryDatabase
     // Only logical records cross the archive boundary. Paths are leaf names, never source directories.
     private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls);
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
-        string? Contact = null, bool? SplitChannels = null, string? Text = null, string? Summary = null);
+        string? Contact = null, bool? SplitChannels = null, string? Text = null, string? Summary = null,
+        TranscriptVersion[]? Versions = null);
     private sealed record ArchivedMedia(Guid MediaId, string Name, long Bytes, long ModifiedTicks, string Status,
         TimeSpan Resume, TimeSpan[] Bookmarks, bool Missing, TimeSpan? Length = null, string? OriginalName = null,
         string? Sha256 = null);
@@ -42,12 +44,14 @@ internal sealed partial class LibraryDatabase
                 using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
                 {
                     var buffer = new byte[81920];
-                    var calls = Query().Concat(Query(true)).GroupBy(f => f.RecordingId).Select(group =>
+                    using var db = Open();
+                    var versions = ReadVersions(db).ToLookup(v => v.RecordingId);
+                    var calls = Rows(db, null, false).Concat(Rows(db, null, true)).GroupBy(f => f.RecordingId).Select(group =>
                     {
                         var first = group.First();
                         var media = group.Select(file => BackupMedia(zip, file, buffer)).ToArray();
                         return new ArchivedCall(group.Key, first.Source, first.Created, media, first.Contact,
-                            first.SplitChannels, first.Text, first.Summary);
+                            first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null);
                     }).ToArray();
                     var manifest = new ArchiveManifest(1, PortableSettings(settings, ""), calls);
                     ValidateArchive(manifest);
@@ -91,15 +95,26 @@ internal sealed partial class LibraryDatabase
             using (var db = Open())
             using (var command = db.CreateCommand())
             {
-                command.CommandText = "SELECT id FROM recordings UNION ALL SELECT id FROM media";
+                command.CommandText = """
+                    SELECT id FROM recordings UNION ALL SELECT id FROM media
+                    UNION ALL SELECT id FROM transcript_jobs UNION ALL SELECT id FROM transcript_versions
+                    """;
                 using var reader = command.ExecuteReader();
                 while (reader.Read()) existing.Add(Guid.Parse(reader.GetString(0)));
+            }
+
+            Guid RestoreId(Guid id)
+            {
+                while (!existing.Add(id)) id = Guid.NewGuid();
+                return id;
             }
 
             string child = Path.Combine(Path.GetFullPath(destination), $"CallJot-{Guid.NewGuid():N}");
             var settings = PortableSettings(manifest.Settings, child);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new List<RecordingFile>();
+            var versions = new List<TranscriptVersion>();
+            var mediaIds = new Dictionary<Guid, Guid>();
             var buffer = new byte[81920];
             if (Path.Exists(child)) throw new IOException("恢复目录已存在。");
             Directory.CreateDirectory(child);
@@ -107,10 +122,11 @@ internal sealed partial class LibraryDatabase
             {
                 foreach (var call in manifest.Calls)
                 {
-                    var recordingId = existing.Contains(call.RecordingId) ? Guid.NewGuid() : call.RecordingId;
+                    var recordingId = RestoreId(call.RecordingId);
                     foreach (var item in call.Media)
                     {
-                        var mediaId = existing.Contains(item.MediaId) ? Guid.NewGuid() : item.MediaId;
+                        var mediaId = RestoreId(item.MediaId);
+                        mediaIds.Add(item.MediaId, mediaId);
                         string path = item.OriginalName == null
                             ? Path.Combine(child, UniqueArchiveName(item, names))
                             : Path.Combine(child, "Trash", mediaId.ToString("N"), item.Name);
@@ -134,8 +150,17 @@ internal sealed partial class LibraryDatabase
                             OriginalPath = item.OriginalName == null ? null : Path.Combine(child, item.OriginalName)
                         });
                     }
+                    if (call.Versions == null) continue;
+                    foreach (var version in call.Versions)
+                    {
+                        var id = RestoreId(version.Id);
+                        if (id != version.Id)
+                            for (int i = 0; i < version.Lines.Length; i++)
+                                version.Lines[i] = version.Lines[i] with { Id = Guid.NewGuid() };
+                        versions.Add(version with { Id = id, RecordingId = recordingId, MediaId = mediaIds[version.MediaId] });
+                    }
                 }
-                ImportMany(files);
+                ImportMany(files, versions);
                 return settings;
             }
             catch
@@ -176,8 +201,15 @@ internal sealed partial class LibraryDatabase
         Sources = new(),
         Appearance = settings.Appearance with { BackgroundPath = null },
         Island = settings.Island with { Monitor = null },
-        Ai = settings.Ai with { EncryptedKey = null, Url = PortableUrl(settings.Ai.Url) }
+        Ai = settings.Ai with
+        {
+            EncryptedKey = null, Url = PortableUrl(settings.Ai.Url), Hotwords = "", AutoTranscribe = false,
+            SpeechService = PortableService(settings.Ai.SpeechService), SummaryService = PortableService(settings.Ai.SummaryService)
+        }
     };
+
+    private static ModelService? PortableService(ModelService? service) => service == null ? null :
+        service with { EncryptedKey = null, Url = PortableUrl(service.Url) };
 
     private static string PortableUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
         uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
@@ -188,18 +220,20 @@ internal sealed partial class LibraryDatabase
         var settings = manifest.Settings;
         if (manifest.Version != 1 || settings.Recording is not { Valid: true } || settings.Island is not { IsValid: true } ||
             settings.Appearance is not { IsValid: true } || settings.Ai is not { EncryptedKey: null } ai || !Enum.IsDefined(ai.Mode) ||
-            ai.Url != PortableUrl(ai.Url))
+            ai.Url != PortableUrl(ai.Url) || ai.SpeechService != PortableService(ai.SpeechService) ||
+            ai.SummaryService != PortableService(ai.SummaryService))
             throw new InvalidDataException("备份版本或设置无效。");
         int entries = 2;
         var recordings = new HashSet<Guid>();
-        var media = new HashSet<Guid>();
+        var media = new Dictionary<Guid, Guid>();
+        var versions = new HashSet<Guid>();
         foreach (var call in manifest.Calls)
         {
             if (call == null || call.RecordingId == Guid.Empty || !recordings.Add(call.RecordingId) || call.Media.Length == 0)
                 throw new InvalidDataException("备份通话记录无效或重复。");
             foreach (var item in call.Media)
             {
-                if (item == null || item.MediaId == Guid.Empty || !media.Add(item.MediaId) || !SafeMediaName(item.Name) ||
+                if (item == null || item.MediaId == Guid.Empty || !media.TryAdd(item.MediaId, call.RecordingId) || !SafeMediaName(item.Name) ||
                     item.OriginalName != null && !SafeMediaName(item.OriginalName) || item.Bytes < 0 ||
                     item.ModifiedTicks < 0 || item.ModifiedTicks > DateTime.MaxValue.Ticks || item.Length < TimeSpan.Zero ||
                     item.Resume < TimeSpan.Zero || item.Bookmarks.Any(t => t < TimeSpan.Zero) ||
@@ -213,6 +247,14 @@ internal sealed partial class LibraryDatabase
                     ArchiveEntry(zip, MediaEntry(item), item.Bytes);
                     entries++;
                 }
+            }
+            if (call.Versions == null) continue;
+            foreach (var version in call.Versions)
+            {
+                if (version == null || version.Id == Guid.Empty || !versions.Add(version.Id) ||
+                    version.RecordingId != call.RecordingId || media.GetValueOrDefault(version.MediaId) != call.RecordingId)
+                    throw new InvalidDataException("备份转写版本重复或与录音不匹配。");
+                ValidateLines(version.Lines);
             }
         }
         if (zip != null && entries != zip.Entries.Count) throw new InvalidDataException("备份条目与清单不一致。");

@@ -251,8 +251,7 @@ public sealed partial class MainWindow
             settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources };
             if (exiting) return;
             var local = current.Settings.Ai;
-            if (local.EncryptedKey != null)
-                settings = settings with { Ai = settings.Ai with { Mode = local.Mode, Url = local.Url, Model = local.Model, EncryptedKey = local.EncryptedKey } };
+            settings = settings with { Ai = settings.Ai.RestoreServices(local) };
             if (!await Configure(settings))
             {
                 if (!exiting)

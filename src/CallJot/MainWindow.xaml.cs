@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private int listVersion;
     private RecordingFile[] recordings = [];
+    private readonly Dictionary<string, Guid> automaticTranscripts = new(StringComparer.OrdinalIgnoreCase);
     private bool directoryFailed;
     private bool updating, exiting;
     private FrameworkElement? activePage;
@@ -99,6 +100,12 @@ public sealed partial class MainWindow : Window
         };
         var queue = DispatcherQueue;
         coordinator.Changed += snapshot => queue.TryEnqueue(() => { if (!exiting) Render(snapshot); });
+        coordinator.RecordingSaved += (id, path) => queue.TryEnqueue(() =>
+        {
+            if (exiting || !current.Settings.Ai.AutoTranscribe || !plugins.Enabled(ExtensionId.AI)) return;
+            automaticTranscripts[path] = id;
+            ReloadList();
+        });
         coordinator.Levels += (id, voice, mic) => queue.TryEnqueue(() =>
         {
             if (exiting || !views.TryGetValue(id, out var view)) return;
@@ -495,6 +502,18 @@ public sealed partial class MainWindow : Window
         panel?.UpdateFiles(files.Length, files.FirstOrDefault()?.Duration, failed);
         Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
         ai?.SetFiles(files);
+        if (automaticTranscripts.Count != 0 && !failed)
+        {
+            if (current.Settings.Ai.AutoTranscribe && Database != null && plugins.Enabled(ExtensionId.AI))
+            {
+                LoadAi();
+                if (ai is IAutomaticTranscriber automatic)
+                    foreach (var file in files)
+                        if (file.Playable && file.Status == "已保存" && automaticTranscripts.Remove(file.Path, out var id) && id == file.RecordingId)
+                            automatic.EnqueueLocal(file);
+            }
+            if (!current.Sessions.Any(s => s.State == RecordingState.Stopping)) automaticTranscripts.Clear();
+        }
         NoRecent.Visibility = files.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyTip.Text = failed ? "无法打开录制目录" : "暂无录制";
         FilterFiles();
