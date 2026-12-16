@@ -265,6 +265,7 @@ public sealed partial class MainWindow
         AddAction(menu, "导入音视频…", "\uE8E5", db == null ? null : () => ImportMediaAsync(db));
         AddAction(menu, "分组与批量整理", "\uE762", db == null ? null : () => OrganizeAsync(db));
         AddAction(menu, "空间统计与保留期限", "\uE977", db == null ? null : () => SpaceAndRetentionAsync(db));
+        AddAction(menu, "笔记库自动归档…", "\uE8B7", db == null ? null : ConfigureVaultAsync);
         AddAction(menu, "回收站", "\uE74D", db == null ? null : () => OpenRecycleBin(db));
         menu.Items.Add(new MenuFlyoutSeparator());
         AddAction(menu, "加密备份…", "\uE72E", db == null ? null : () => BackupLibrary(db, true));
@@ -485,7 +486,7 @@ public sealed partial class MainWindow
         {
             var settings = await Task.Run(() => db.Restore(path, folder, password));
             settings = settings with { Offline = settings.Offline || current.Settings.Offline, Sources = current.Settings.Sources,
-                Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello };
+                Contacts = current.Settings.Contacts, RequireHello = current.Settings.RequireHello, Vault = current.Settings.Vault };
             if (exiting) return;
             var local = current.Settings.Ai;
             settings = settings with { Ai = settings.Ai.RestoreServices(local) };

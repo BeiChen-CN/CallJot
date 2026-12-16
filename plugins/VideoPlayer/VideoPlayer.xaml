@@ -20,6 +20,10 @@
     <Grid x:Name="Stage" Grid.Row="1" Background="Black">
         <MediaPlayerElement x:Name="Video" AutoPlay="False" Stretch="Uniform" AreTransportControlsEnabled="False"
                             IsTabStop="True" AutomationProperties.Name="视频回放" AutomationProperties.HelpText="空格播放或暂停，双击切换全屏" />
+        <Border x:Name="SubtitleBox" Background="#B0000000" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center" Padding="10,4" Margin="10" CornerRadius="5" IsHitTestVisible="False">
+            <TextBlock x:Name="SubtitleLine" Foreground="White" FontSize="17" TextAlignment="Center" TextWrapping="Wrap" MaxLines="4" />
+        </Border>
+        <Button x:Name="ReturnOverlay" Visibility="Collapsed" Content="返回" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="12" />
         <ProgressRing x:Name="Loading" IsActive="False" Width="42" Height="42" IsHitTestVisible="False" AutomationProperties.Name="正在打开视频" />
         <Border x:Name="Failure" MaxWidth="480" Margin="24" Visibility="Collapsed" Padding="22" CornerRadius="12"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" VerticalAlignment="Center">
@@ -42,6 +46,8 @@
             <TextBlock x:Name="Metadata" FontSize="12" Style="{StaticResource VideoHint}" TextTrimming="CharacterEllipsis" />
         </StackPanel>
         <StackPanel Grid.Column="2" Spacing="8" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="Overlay" Content="画中画" />
+            <Button x:Name="Subtitle" Content="字幕" />
             <Button x:Name="Add" Content="添加书签" ToolTipService.ToolTip="在当前位置添加书签 (K)" />
             <DropDownButton x:Name="Bookmarks" Content="书签" AutomationProperties.Name="视频书签" />
             <Button x:Name="Help" Content="快捷键" Style="{StaticResource QuietButton}" ToolTipService.ToolTip="键盘快捷键 (F1)">

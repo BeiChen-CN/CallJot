@@ -8,6 +8,25 @@ namespace CallJot.Tests;
 public class WaveformReaderTests
 {
     [TestMethod]
+    public void SeparateWaveformsKeepEachVoiceAndNeverSkipSingleSidedSpeech()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using (var writer = new WaveFileWriter(path, new WaveFormat(16000, 16, 2)))
+                writer.WriteSamples(new short[] { 0, 0, 0, 0, 0, 8192, 16384, 0 }, 0, 8);
+            var right = new float[4];
+            var left = WaveformReader.Read(path, 4, default, right);
+            CollectionAssert.AreEqual(new float[] { 0, 0, 0, .5f }, left);
+            CollectionAssert.AreEqual(new float[] { 0, 0, .25f, 0 }, right);
+            Assert.AreEqual(1.88, WaveformReader.QuietEnd(left, right, 4, 0, .01, 1.5)!.Value, .001);
+            Assert.IsNull(WaveformReader.QuietEnd(left, right, 4, 2, .01, .5));
+            Assert.IsNull(WaveformReader.QuietEnd(left, right, 4, 1, .01, 1.5));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     public void StereoPeaksPreserveOppositePhasesAndEitherChannel()
     {
         short[] samples = [16384, -16384, 0, -8192, short.MinValue, 0, 0, 0];

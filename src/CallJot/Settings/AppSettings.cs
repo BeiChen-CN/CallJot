@@ -9,6 +9,7 @@ internal sealed record AppSettings
     public bool English { get; init; }
     public int RetentionDays { get; init; }
     public bool RequireHello { get; init; }
+    public VaultSettings Vault { get; init; } = new();
     public ContactList Contacts { get; init; } = [];
     public ShortcutSettings Shortcuts { get; init; } = new();
     public SourceSettings Sources { get; init; } = new();
@@ -35,6 +36,11 @@ internal sealed record AppSettings
             {
                 warning = "录制参数无效，已恢复默认值。";
                 settings = settings with { Recording = new() };
+            }
+            if (settings.Vault is not { Valid: true })
+            {
+                warning = "笔记库目录或模板无效，已关闭自动归档。";
+                settings = settings with { Vault = new() };
             }
             if (!ContactProfile.Valid(settings.Contacts))
             {

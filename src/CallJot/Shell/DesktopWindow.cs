@@ -30,7 +30,8 @@ internal static class DesktopWindow
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         window.AppWindow.Changed += (app, e) =>
         {
-            if (!e.DidSizeChange || app.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
+            if (!e.DidSizeChange || app.Presenter.Kind != AppWindowPresenterKind.Overlapped ||
+                app.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
             var work = DisplayArea.GetFromWindowId(app.Id, DisplayAreaFallback.Primary).WorkArea;
             double scale = GetDpiForWindow(hwnd) / 96d;
             int w = Math.Min(work.Width, (int)Math.Round(width * scale));

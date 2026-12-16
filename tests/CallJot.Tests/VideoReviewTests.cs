@@ -6,6 +6,18 @@ namespace CallJot.Tests;
 public class VideoReviewTests
 {
     [TestMethod]
+    public void SubtitlesKeepOverlapsAfterSeekingAndRejectBadInput()
+    {
+        var track = SubtitleTrack.Parse("WEBVTT\r\n\r\n00:00.250 --> 00:02.350 align:center\r\n<b>第一句</b>\r\n\r\n2\r\n00:00:01,500 --> 00:00:03,000\r\nA &amp; B"u8.ToArray());
+        Assert.AreEqual("第一句\nA & B", track.At(1500));
+        Assert.AreEqual("A & B", track.At(2350));
+        Assert.AreEqual("", track.At(3000));
+        Assert.AreEqual("第一句", track.At(250));
+        Assert.AreEqual("", track.At(-1));
+        Assert.ThrowsExactly<InvalidDataException>(() => SubtitleTrack.Parse([0xff, 0xfe]));
+        Assert.ThrowsExactly<InvalidDataException>(() => SubtitleTrack.Parse("00:05.000 --> 00:04.000\nx"u8.ToArray()));
+    }
+    [TestMethod]
     [DataRow("3661.023", 3661023)]
     [DataRow("61:01.02", 3661020)]
     [DataRow(" 1：01：01.1 ", 3661100)]

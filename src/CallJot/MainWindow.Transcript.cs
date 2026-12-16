@@ -361,18 +361,9 @@ public sealed partial class MainWindow
         if (version is not { } selected || transcriptFile is not { } file || sender is not MenuFlyoutItem { Tag: string extension }) return;
         try
         {
-            var db = Database;
-            if (db != null) file = file with { Bookmarks = db.LoadHistory(file.MediaId).Bookmarks };
-            var text = await Task.Run(() => TranscriptExport.Format(file, selected, extension, extension == ".md" ? db?.BookmarkNotes(file.MediaId) : null));
-            if (exiting) return;
-            var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(file.Name) };
-            picker.FileTypeChoices.Add(extension[1..].ToUpperInvariant(), new List<string> { extension });
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            if (await picker.PickSaveFileAsync() is not { } target || exiting) return;
-            NetworkPolicy.RequireLocal(target.Path);
-            await File.WriteAllTextAsync(target.Path, text);
-            ShowError("已导出 · " + target.Name);
+            await ExportDraftAsync(file, selected, extension);
         }
-        catch (Exception error) when (LibraryError(error)) { ShowError("导出失败 · " + error.Message); }
+        catch (Exception error) when (LibraryError(error) || error is TimeoutException or System.Runtime.InteropServices.ExternalException)
+        { if (!exiting && !shielded) ShowError("导出失败 · " + error.Message); }
     }
 }

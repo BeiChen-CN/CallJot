@@ -217,13 +217,12 @@ internal sealed partial class AIPlugin
         }
         else if (text.Length > 0) await services.SaveTextAsync(file, text, null);
         queue.Update(job.Id, JobState.Complete, 100);
-        if (store != null && !shuttingDown) Completed?.Invoke(file, version.Id);
         Host?.RefreshLibrary();
         workspace.Status(text.Length == 0 ? "未识别到语音" : NetworkPolicy.Offline && settings.Service(ModelMode.Chat).Enabled && plan.Summary == null && !job.Automatic
             ? "已完成转写，完全离线模式下跳过远程摘要" : "转写完成，请核对原音");
-        if (text.Length == 0 || plan.Summary is not { } digest) return;
         try
         {
+            if (text.Length == 0 || plan.Summary is not { } digest) return;
             if (NetworkPolicy.Offline && !ModelSettings.IsLocalEndpoint(digest.Endpoint()))
                 throw new InvalidOperationException("已切换为完全离线，未向远程服务发送文字。");
             IReadOnlyList<TimeSpan>? bookmarks = null;
@@ -257,6 +256,10 @@ internal sealed partial class AIPlugin
         catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or TimeoutException or ArgumentException)
         {
             workspace.Status("整理失败，已保留转写 · " + e.Message, error: true);
+        }
+        finally
+        {
+            if (store != null && !shuttingDown && text.Length != 0) Completed?.Invoke(file, version.Id);
         }
     }
 }

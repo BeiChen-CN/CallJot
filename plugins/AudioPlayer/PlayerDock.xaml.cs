@@ -121,6 +121,17 @@ internal sealed partial class PlayerDock
         volumeFlyout.Content = null;
         var tools = new StackPanel { Spacing = 8, Width = 240 };
         tools.Children.Add(volumeSlider);
+        channelPanel.Children.Add(remoteGain);
+        channelPanel.Children.Add(localGain);
+        var reset = new Button { Content = "恢复双轨音量" };
+        reset.Click += (_, _) => remoteGain.Value = localGain.Value = 100;
+        remoteGain.ValueChanged += (_, _) => ApplyGains();
+        localGain.ValueChanged += (_, _) => ApplyGains();
+        channelPanel.Children.Add(reset);
+        tools.Children.Add(channelPanel);
+        tools.Children.Add(skipQuiet);
+        tools.Children.Add(threshold);
+        tools.Children.Add(minimum);
         var balance = new CheckBox { Content = "响度均衡" };
         var clean = new CheckBox { Content = "轻量降噪与分轨回声抑制" };
         var compare = new Button { Content = "试听当前片段（最长 30 秒）" };
@@ -128,7 +139,7 @@ internal sealed partial class PlayerDock
         tools.Children.Add(clean);
         tools.Children.Add(compare);
         tools.Children.Add(new TextBlock { Text = "均不勾选试听原声，关闭菜单停止试听。", TextWrapping = TextWrapping.Wrap });
-        volumeFlyout.Content = tools;
+        volumeFlyout.Content = new ScrollViewer { Content = tools, MaxHeight = 530 };
         compare.Click += async (_, _) => await CompareAsync(balance.IsChecked == true, clean.IsChecked == true);
         volumeFlyout.Closed += (_, _) => StopComparison();
         var rate = Find<ComboBox>("Rate");
@@ -173,6 +184,9 @@ internal sealed partial class PlayerDock
         var token = (loading = new()).Token;
         path = file.Path;
         separateTracks = file.SplitChannels == true;
+        channelPanel.Visibility = separateTracks ? Visibility.Visible : Visibility.Collapsed;
+        remoteGain.Value = localGain.Value = 100;
+        ToolTipService.SetToolTip(Track, separateTracks ? "上轨：通话应用 · 下轨：麦克风" : "录制波形");
         mediaId = file.MediaId;
         currentFile = file;
         openPosition = startAt;
@@ -204,6 +218,7 @@ internal sealed partial class PlayerDock
             var queue = View.DispatcherQueue;
             var current = player = new MediaPlayer { AutoPlay = false, Volume = volume, AudioCategory = MediaPlayerAudioCategory.Media };
             current.CommandManager.IsEnabled = false;
+            ApplyGains();
             current.MediaOpened += (_, _) => queue.TryEnqueue(() =>
             {
                 if (player != current) return;
@@ -348,6 +363,7 @@ internal sealed partial class PlayerDock
         openPosition = pendingSeek = null;
         ready = ended = pausedByUser = false;
         peaks = [];
+        rightPeaks = null;
         Envelope.Data = Played.Data = null;
         Pins.Children.Clear();
         Marks.Children.Clear();
@@ -370,6 +386,8 @@ internal sealed partial class PlayerDock
         if (!playing || player == null || scrubbing || pendingSeek.HasValue) return;
         var now = player.PlaybackSession.Position;
         if (a.HasValue && now >= b) Seek(a.Value);
+        else if (skipQuiet.IsChecked == true && !b.HasValue && WaveformReader.QuietEnd(peaks, rightPeaks, total, now.TotalSeconds,
+            Math.Pow(10, threshold.Value / 20), minimum.Value) is double end) Seek(TimeSpan.FromSeconds(end));
         else SetPosition(Clamp(now));
         if (Environment.TickCount64 - checkpoint >= 10000) { checkpoint = Environment.TickCount64; Save(); }
     }
@@ -442,6 +460,27 @@ internal sealed partial class PlayerDock
     }
 
     private bool separateTracks;
+    private readonly StackPanel channelPanel = new() { Spacing = 4 };
+    private readonly Slider remoteGain = new() { Header = "上轨 · 对方", Maximum = 100, Value = 100 };
+    private readonly Slider localGain = new() { Header = "下轨 · 我方", Maximum = 100, Value = 100 };
+    private readonly CheckBox skipQuiet = new() { Content = "跳过静音" };
+    private readonly Slider threshold = new() { Header = "静音阈值 (dB)", Minimum = -65, Maximum = -25, Value = -48 };
+    private readonly Slider minimum = new() { Header = "最短静音（秒）", Minimum = .5, Maximum = 5, StepFrequency = .5, Value = 1.5 };
+    private void ApplyGains()
+    {
+        double remote = separateTracks ? remoteGain.Value / 100 : 1;
+        double local = separateTracks ? localGain.Value / 100 : 1;
+        double highest = Math.Max(remote, local);
+        double balance = highest > 0 ? (local - remote) / highest : 0;
+        void Apply(MediaPlayer? target)
+        {
+            if (target == null) return;
+            target.Volume = volume * highest;
+            target.AudioBalance = balance;
+        }
+        Apply(player);
+        Apply(comparison);
+    }
     private CancellationTokenSource? comparing;
     private MediaPlayer? comparison;
     private Windows.Storage.Streams.IRandomAccessStream? previewStream;
@@ -475,6 +514,7 @@ internal sealed partial class PlayerDock
             previewSource = MediaSource.CreateFromStream(previewStream, "audio/wav");
             comparison = new MediaPlayer { AutoPlay = false, Volume = volume, Source = previewSource };
             comparison.CommandManager.IsEnabled = false;
+            ApplyGains();
             comparison.Play();
         }
         catch (OperationCanceledException) { if (comparing == cancel) Notify?.Invoke("试听处理超时，原录音未修改"); }
@@ -485,8 +525,7 @@ internal sealed partial class PlayerDock
     private void VolumeChanged(object sender, RangeBaseValueChangedEventArgs args)
     {
         volume = args.NewValue / 100;
-        if (player != null) player.Volume = volume;
-        if (comparison != null) comparison.Volume = volume;
+        ApplyGains();
         VolumeIcon.Glyph = volume == 0 ? "\uE74F" : "\uE767";
     }
 

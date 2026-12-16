@@ -15,7 +15,56 @@ namespace CallJot.Plugins;
 internal sealed partial class VideoPlayerPlugin
 {
     private AppWindow? owner;
+    private bool compact;
+    private SubtitleTrack? subtitles;
+    private int offsetMs;
+    private bool subtitlesHidden;
+    private readonly TextBlock subtitleLine;
+    private readonly Border subtitleBox;
+    private void DisplaySubtitle()
+    {
+        string text = subtitlesHidden ? "" : subtitles?.At((long)position.TotalMilliseconds - offsetMs) ?? "";
+        if (subtitleLine.Text == text) return;
+        subtitleLine.Text = text;
+        subtitleBox.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private async void ConfigureSubtitles(object sender, RoutedEventArgs args)
+    {
+        if (file is not { } selected || View.XamlRoot is not { } root) return;
+        var offset = new NumberBox { Header = "偏移（毫秒，正数延后）", Value = offsetMs, Minimum = -600000, Maximum = 600000,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, SmallChange = 100 };
+        var hide = new CheckBox { Content = "隐藏字幕", IsChecked = subtitlesHidden };
+        var dialog = new ContentDialog { XamlRoot = root, Title = "字幕", Content = new StackPanel { Width = 320, Spacing = 12, Children = { offset, hide } },
+            PrimaryButtonText = "加载 SRT / VTT", SecondaryButtonText = "应用", CloseButtonText = "取消" };
+        try
+        {
+            var decision = await dialog.ShowAsync();
+            if (file != selected || decision == ContentDialogResult.None) return;
+            if (decision == ContentDialogResult.Primary)
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                picker.FileTypeFilter.Add(".srt"); picker.FileTypeFilter.Add(".vtt");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId));
+                if (await picker.PickSingleFileAsync() is not { } chosen || selected != file) return;
+                Settings.NetworkPolicy.RequireLocal(chosen.Path);
+                var path = chosen.Path;
+                var parsed = await Task.Run(() =>
+                {
+                    if (new FileInfo(path).Length > 8 * 1024 * 1024) throw new InvalidDataException("字幕文件超过 8 MB");
+                    return SubtitleTrack.Parse(File.ReadAllBytes(path));
+                });
+                if (selected != file) return;
+                subtitles = parsed;
+            }
+            subtitlesHidden = hide.IsChecked == true;
+            offsetMs = double.IsFinite(offset.Value) ? (int)offset.Value : 0;
+            DisplaySubtitle();
+        }
+        catch (Exception error) when (error is COMException or InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+        { ShowNotice("字幕加载失败 · " + error.Message); }
+    }
     private AppWindowPresenter? previousPresenter;
+    private Windows.Graphics.RectInt32? overlayRestore;
     private TitleBar? hiddenTitle;
     private long lastInput;
     private bool overTools;
@@ -33,6 +82,9 @@ internal sealed partial class VideoPlayerPlugin
     private void ConfigureDisplay()
     {
         fullScreen.Click += (_, _) => ToggleFullScreen();
+        Find<Button>("Overlay").Click += (_, _) => ToggleFullScreen(true);
+        Find<Button>("ReturnOverlay").Click += (_, _) => ExitFullScreen();
+        Find<Button>("Subtitle").Click += ConfigureSubtitles;
         video.DoubleTapped += (_, args) => { ToggleFullScreen(); args.Handled = true; };
         video.Tapped += (_, _) => { RevealControls(); video.Focus(FocusState.Pointer); };
         video.PointerMoved += (_, _) => RevealControls();
@@ -45,6 +97,7 @@ internal sealed partial class VideoPlayerPlugin
 
     private void RevealControls()
     {
+        if (compact) return;
         lastInput = Environment.TickCount64;
         if (header.Visibility == Visibility.Collapsed) header.Visibility = footer.Visibility = Visibility.Visible;
         if (owner != null && !playing)
@@ -65,7 +118,7 @@ internal sealed partial class VideoPlayerPlugin
         header.Visibility = footer.Visibility = Visibility.Collapsed;
     }
 
-    private void ToggleFullScreen()
+    private void ToggleFullScreen(bool overlay = false)
     {
         if (owner != null) { ExitFullScreen(); return; }
         var root = View.XamlRoot;
@@ -73,7 +126,26 @@ internal sealed partial class VideoPlayerPlugin
         try
         {
             previousPresenter = window.Presenter;
-            window.SetPresenter(AppWindowPresenterKind.FullScreen);
+            if (overlay)
+            {
+                overlayRestore = window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored }
+                    ? new(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height) : null;
+                var presenter = CompactOverlayPresenter.Create();
+                presenter.InitialSize = CompactOverlaySize.Small;
+                window.SetPresenter(presenter);
+                // Native size changes can fire before the new presenter is visible to the host.
+                var work = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Primary).WorkArea;
+                int width = Math.Min(work.Width / 2, (int)Math.Round(360 * root.RasterizationScale));
+                int height = width * 9 / 16;
+                window.MoveAndResize(new(work.X + work.Width - width - 16, work.Y + work.Height - height - 16, width, height));
+            }
+            else window.SetPresenter(AppWindowPresenterKind.FullScreen);
+            compact = overlay;
+            if (compact)
+            {
+                header.Visibility = footer.Visibility = Visibility.Collapsed;
+                Find<Button>("ReturnOverlay").Visibility = Visibility.Visible;
+            }
             owner = window;
             owner.Changed += WindowChanged;
             // A custom XAML title bar still occupies a layout row in the full-screen presenter.
@@ -96,7 +168,7 @@ internal sealed partial class VideoPlayerPlugin
 
     private void WindowChanged(AppWindow window, AppWindowChangedEventArgs args)
     {
-        if (args.DidPresenterChange && window.Presenter.Kind != AppWindowPresenterKind.FullScreen) ExitFullScreen();
+        if (args.DidPresenterChange && window.Presenter.Kind != (compact ? AppWindowPresenterKind.CompactOverlay : AppWindowPresenterKind.FullScreen)) ExitFullScreen();
     }
 
     private void ExitFullScreen()
@@ -104,6 +176,8 @@ internal sealed partial class VideoPlayerPlugin
         if (owner is not { } window) return;
         owner = null;
         window.Changed -= WindowChanged;
+        compact = false;
+        Find<Button>("ReturnOverlay").Visibility = Visibility.Collapsed;
         RevealControls();
         Grid.SetRow(stage, 1);
         Grid.SetRowSpan(stage, 1);
@@ -111,7 +185,17 @@ internal sealed partial class VideoPlayerPlugin
         hiddenTitle = null;
         Find<FontIcon>("FullIcon").Glyph = "\uE740";
         AutomationProperties.SetName(fullScreen, "全屏");
-        if (window.Presenter.Kind == AppWindowPresenterKind.FullScreen) window.SetPresenter(previousPresenter!);
+        if (window.Presenter.Kind is AppWindowPresenterKind.FullScreen or AppWindowPresenterKind.CompactOverlay) window.SetPresenter(previousPresenter!);
+        if (overlayRestore is { } bounds && window.Presenter.Kind == AppWindowPresenterKind.Overlapped)
+        {
+            var work = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Primary).WorkArea;
+            bounds.Width = Math.Min(bounds.Width, work.Width);
+            bounds.Height = Math.Min(bounds.Height, work.Height);
+            bounds.X = Math.Clamp(bounds.X, work.X, work.X + work.Width - bounds.Width);
+            bounds.Y = Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - bounds.Height);
+            window.MoveAndResize(bounds);
+        }
+        overlayRestore = null;
         previousPresenter = null;
     }
 

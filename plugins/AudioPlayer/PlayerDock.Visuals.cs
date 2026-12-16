@@ -11,6 +11,7 @@ namespace CallJot.Playback;
 internal sealed partial class PlayerDock
 {
     private float[] peaks = [];
+    private float[]? rightPeaks;
     private Storyboard? sheetAnimation, tooltipAnimation;
     private readonly DispatcherTimer iconTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private long iconStart;
@@ -37,9 +38,12 @@ internal sealed partial class PlayerDock
     {
         try
         {
-            var values = await Task.Run(() => WaveformReader.Read(file, 4096, token), token);
+            int bins = Math.Clamp((int)(total * 20), 4096, 288000);
+            var right = separateTracks ? new float[bins] : null;
+            var values = await Task.Run(() => WaveformReader.Read(file, bins, token, right), token);
             if (token.IsCancellationRequested) return;
             peaks = values;
+            rightPeaks = right;
             DrawWave();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -62,16 +66,21 @@ internal sealed partial class PlayerDock
             // A WinUI geometry can have only one visual parent.
             var baseBars = new GeometryGroup();
             var playedBars = new GeometryGroup();
-            for (int i = 0; i < bars; i++)
+            void Draw(float[] values, double y, double trackHeight)
             {
-                double peak = 0;
-                int end = (i + 1) * peaks.Length / bars;
-                for (int j = i * peaks.Length / bars; j < end; j++) peak = Math.Max(peak, peaks[j]);
-                double h = Math.Max(2, (height - 6) * Math.Sqrt(peak));
-                var bounds = new Rect(i * scale, (height - h) / 2, Math.Max(1, scale - 1.35), h);
-                baseBars.Children.Add(new RectangleGeometry { Rect = bounds });
-                playedBars.Children.Add(new RectangleGeometry { Rect = bounds });
+                for (int i = 0; i < bars; i++)
+                {
+                    double peak = 0;
+                    int end = (i + 1) * values.Length / bars;
+                    for (int j = i * values.Length / bars; j < end; j++) peak = Math.Max(peak, values[j]);
+                    double h = Math.Max(1, (trackHeight - 5) * Math.Sqrt(peak));
+                    var bounds = new Rect(i * scale, y + (trackHeight - h) / 2, Math.Max(1, scale - 1.35), h);
+                    baseBars.Children.Add(new RectangleGeometry { Rect = bounds });
+                    playedBars.Children.Add(new RectangleGeometry { Rect = bounds });
+                }
             }
+            Draw(peaks, 0, rightPeaks == null ? height : height / 2);
+            if (rightPeaks != null) Draw(rightPeaks, height / 2, height / 2);
             Envelope.Data = baseBars;
             Played.Data = playedBars;
         }

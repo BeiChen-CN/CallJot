@@ -73,6 +73,7 @@ internal sealed partial class VideoPlayerPlugin
         if (target < TimeSpan.Zero) target = TimeSpan.Zero;
         if (review.Duration > TimeSpan.Zero && target > review.Duration) target = review.Duration;
         position = target;
+        DisplaySubtitle();
         elapsed.Text = Timestamp(target);
         if (seekBar.IsEnabled)
         {

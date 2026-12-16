@@ -357,7 +357,7 @@ public sealed partial class MainWindow
         if (!visible) ClearPlayingLines();
         bool audio = visible && plugins.IsActive(ExtensionId.AudioPlayer, activePlayer);
         bool inlineVideo = visible && !audio && activePage == TranscriptPage &&
-            AppWindow.Presenter.Kind != Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
+            AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped;
         DockSpace.Height = inlineVideo ? Math.Clamp(Root.ActualHeight * .42, 246, 420) : 94;
         PlayerHost.Height = inlineVideo ? DockSpace.Height : double.NaN;
         DockSpace.Visibility = audio || inlineVideo ? Visibility.Visible : Visibility.Collapsed;
@@ -438,6 +438,8 @@ public sealed partial class MainWindow
     internal event Action<Action>? TranscriptReady;
     private void TranscriptionFinished(RecordingFile file, Guid version)
     {
+        if (!exiting && current.Settings.Vault.Enabled && Database is { } db)
+            vaultWork = ArchiveAfterAsync(vaultWork, db, current.Settings.Vault, file, version);
         if (!exiting && activePage != AiPage) TranscriptReady?.Invoke(() =>
         {
             OpenFromTray(TrayTarget.Library);

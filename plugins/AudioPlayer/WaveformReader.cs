@@ -4,7 +4,16 @@ namespace CallJot.Playback;
 
 internal static class WaveformReader
 {
-    internal static float[] Read(string path, int bins, CancellationToken token)
+    internal static double? QuietEnd(float[] first, float[]? second, double length, double position, double threshold, double minimum)
+    {
+        if (first.Length == 0 || length <= 0 || position < 0 || position >= length) return null;
+        double step = length / first.Length;
+        int bin = (int)(position / step);
+        while (bin < first.Length && first[bin] < threshold && (second == null || second[bin] < threshold)) bin++;
+        double end = bin * step;
+        return end - position >= minimum ? Math.Max(position, end - .12) : null;
+    }
+    internal static float[] Read(string path, int bins, CancellationToken token, float[]? right = null)
     {
         token.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bins);
@@ -24,7 +33,8 @@ internal static class WaveformReader
                 reader.Length <= 0 || reader.Length % format.BlockAlign != 0)
                 throw new InvalidDataException("录音文件为空或音频帧不完整。");
 
-            return ReadPeaks(reader.ToSampleProvider(), reader.Length / format.BlockAlign, bins, compressed, token);
+            if (right != null && (right.Length != bins || format.Channels != 2)) throw new InvalidDataException("分轨录音必须含两个声道");
+            return ReadPeaks(reader.ToSampleProvider(), reader.Length / format.BlockAlign, bins, compressed, token, right);
         }
         catch (Exception e) when (e is FormatException or EndOfStreamException or System.Runtime.InteropServices.COMException)
         {
@@ -32,7 +42,7 @@ internal static class WaveformReader
         }
     }
 
-    private static float[] ReadPeaks(ISampleProvider source, long frames, int bins, bool estimatedLength, CancellationToken token)
+    private static float[] ReadPeaks(ISampleProvider source, long frames, int bins, bool estimatedLength, CancellationToken token, float[]? right)
     {
         int channels = source.WaveFormat.Channels;
         Span<float> buffer = stackalloc float[4096];
@@ -50,6 +60,7 @@ internal static class WaveformReader
             {
                 // A sub-frame bin still covers the preceding frame's audio.
                 peaks[bin] = peaks[bin - 1];
+                if (right != null) right[bin] = right[bin - 1];
                 continue;
             }
 
@@ -71,10 +82,14 @@ internal static class WaveformReader
                 }
 
                 int take = (int)Math.Min(remaining.Length, (end - frame) * channels);
-                foreach (float sample in remaining[..take])
+                for (int i = 0; i < take; i++)
                 {
-                    float magnitude = MathF.Abs(sample);
-                    if (magnitude > peak) peak = magnitude;
+                    float magnitude = MathF.Abs(remaining[i]);
+                    if (right != null && (i & 1) != 0)
+                    {
+                        if (magnitude > right[bin]) right[bin] = Math.Min(1, magnitude);
+                    }
+                    else if (magnitude > peak) peak = magnitude;
                 }
                 remaining = remaining[take..];
                 frame += take / channels;

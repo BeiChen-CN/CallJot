@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Drawing;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,13 +8,17 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CallJot.Plugins;
 using CallJot.Settings;
+using Microsoft.Data.Sqlite;
 
 namespace CallJot.Storage;
 
 internal sealed partial class LibraryDatabase
 {
     // Only logical records cross the archive boundary. Paths are leaf names, never source directories.
-    private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls);
+    private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls,
+        ArchivedImage[]? BookmarkImages = null);
+    private sealed record ArchivedImage(Guid MediaId, long Ticks, bool Hidden, int Bytes, string Sha256);
+    private const int MaxImageBytes = 64 * 1024 * 1024; // Capture limits all pictures in a call to 64 MiB.
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
         string? Contact = null, bool? SplitChannels = null, string? Text = null, string? Summary = null,
         TranscriptVersion[]? Versions = null, RecordingLabels? Labels = null);
@@ -61,7 +67,7 @@ internal sealed partial class LibraryDatabase
                             first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null,
                             new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
                     }).ToArray();
-                    var manifest = new ArchiveManifest(1, PortableSettings(settings, ""), calls);
+                    var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip));
                     ValidateArchive(manifest);
                     using var hash = SHA256.Create();
                     using (var stream = new CryptoStream(zip.CreateEntry("manifest.json", CompressionLevel.NoCompression).Open(),
@@ -88,6 +94,52 @@ internal sealed partial class LibraryDatabase
             throw new IOException("录音已发生变化，请刷新资料库后重新备份。");
         using var output = zip.CreateEntry(MediaEntry(item), CompressionLevel.NoCompression).Open();
         return item with { ModifiedTicks = modified, Sha256 = CopyAndHash(source, output, buffer, file.Bytes) };
+    }
+
+    private static ArchivedImage[] BackupImages(SqliteConnection db, ZipArchive zip)
+    {
+        // Removing a bookmark can leave its frame behind. Only include current bookmarks, even when hidden.
+        using var query = Sql(db, null, """
+            SELECT media_id, ticks, hidden, length(png), png
+            FROM bookmark_images JOIN bookmarks USING(media_id,ticks)
+            """);
+        using var rows = query.ExecuteReader();
+        var images = new List<ArchivedImage>();
+        while (rows.Read())
+        {
+            if (rows.GetInt64(3) is <= 0 or > MaxImageBytes || rows[4] is not byte[] png)
+                throw new InvalidDataException("书签截图缺失或大小无效，请检查资料库。");
+            ValidatePng(png);
+            var image = new ArchivedImage(Guid.Parse(rows.GetString(0)), rows.GetInt64(1), rows.GetBoolean(2),
+                png.Length, Convert.ToHexString(SHA256.HashData(png)));
+            using var output = zip.CreateEntry(ImageEntry(image), CompressionLevel.NoCompression).Open();
+            output.Write(png);
+            images.Add(image);
+        }
+        return images.ToArray();
+    }
+
+    private static void ValidatePng(byte[] png)
+    {
+        // Bound decoded dimensions before handing a compressed image to the system decoder.
+        ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
+        ReadOnlySpan<byte> end = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+        if (png.Length < 45 || !png.AsSpan().StartsWith(signature) || !png.AsSpan().EndsWith(end) ||
+            !png.AsSpan(8, 8).SequenceEqual("\0\0\0\rIHDR"u8))
+            throw new InvalidDataException("书签截图不是完整的 PNG 图片。");
+        long width = BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(16));
+        long height = BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(20));
+        if (width == 0 || height == 0 || width > 64_000_000 / height)
+            throw new InvalidDataException("书签截图尺寸无效。");
+        try
+        {
+            using var stream = new MemoryStream(png, writable: false);
+            using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: true);
+        }
+        catch (Exception e) when (e is ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
+        {
+            throw new InvalidDataException("书签截图已损坏。", e);
+        }
     }
 
     internal AppSettings Restore(string zipPath, string destination, string? password = null)
@@ -175,7 +227,23 @@ internal sealed partial class LibraryDatabase
                         versions.Add(version with { Id = id, RecordingId = recordingId, MediaId = mediaIds[version.MediaId] });
                     }
                 }
-                ImportMany(files, versions, notes);
+                using var db = Open();
+                using var tx = db.BeginTransaction();
+                foreach (var file in files) Insert(db, tx, file, notes.GetValueOrDefault(file.MediaId));
+                foreach (var version in versions) InsertVersion(db, tx, version);
+                foreach (var image in manifest.BookmarkImages ?? [])
+                {
+                    // Keep only one attachment in memory. Never extract an archive path to disk.
+                    byte[] png = new byte[image.Bytes];
+                    using var source = zip.GetEntry(ImageEntry(image))!.Open();
+                    source.ReadExactly(png);
+                    if (source.ReadByte() != -1 || Convert.ToHexString(SHA256.HashData(png)) != image.Sha256)
+                        throw new InvalidDataException("备份书签截图摘要校验失败。");
+                    ValidatePng(png);
+                    Execute(db, tx, "INSERT INTO bookmark_images(media_id,ticks,png,hidden) VALUES(@p0,@p1,@p2,@p3)",
+                        mediaIds[image.MediaId].ToString("N"), image.Ticks, png, image.Hidden);
+                }
+                tx.Commit();
                 return settings;
             }
             catch
@@ -188,7 +256,7 @@ internal sealed partial class LibraryDatabase
 
     private static ArchiveManifest ReadManifest(ZipArchive zip, long archiveBytes)
     {
-        // Version 1 stores entries uncompressed. Never expand a claimed payload larger than its container.
+        // Both versions store entries uncompressed. Never expand a claimed payload larger than its container.
         foreach (var entry in zip.Entries)
         {
             if (entry.IsEncrypted || entry.Length < 0 || entry.Length != entry.CompressedLength || entry.Length > archiveBytes)
@@ -215,6 +283,7 @@ internal sealed partial class LibraryDatabase
         MicrophoneDeviceId = null,
         Sources = new(),
         Contacts = [],
+        Vault = new(),
         RetentionDays = 0,
         RequireHello = false,
         Appearance = settings.Appearance with { BackgroundPath = null },
@@ -236,14 +305,15 @@ internal sealed partial class LibraryDatabase
     private static void ValidateArchive(ArchiveManifest manifest, ZipArchive? zip = null)
     {
         var settings = manifest.Settings;
-        if (manifest.Version != 1 || settings.Recording is not { Valid: true } || settings.Island is not { IsValid: true } ||
+        if (manifest is not ({ Version: 1, BookmarkImages: null } or { Version: 2, BookmarkImages: not null }) ||
+            settings.Recording is not { Valid: true } || settings.Island is not { IsValid: true } ||
             settings.Appearance is not { IsValid: true } || settings.Ai is not { EncryptedKey: null } ai || !Enum.IsDefined(ai.Mode) ||
             ai.Url != PortableUrl(ai.Url) || ai.SpeechService != PortableService(ai.SpeechService) ||
             ai.SummaryService != PortableService(ai.SummaryService))
             throw new InvalidDataException("备份版本或设置无效。");
         int entries = 2;
         var recordings = new HashSet<Guid>();
-        var media = new Dictionary<Guid, Guid>();
+        var media = new Dictionary<Guid, (Guid RecordingId, TimeSpan[] Bookmarks)>();
         var versions = new HashSet<Guid>();
         foreach (var call in manifest.Calls)
         {
@@ -251,7 +321,8 @@ internal sealed partial class LibraryDatabase
                 throw new InvalidDataException("备份通话记录无效或重复。");
             foreach (var item in call.Media)
             {
-                if (item == null || item.MediaId == Guid.Empty || !media.TryAdd(item.MediaId, call.RecordingId) || !SafeMediaName(item.Name) ||
+                if (item == null || item.MediaId == Guid.Empty || !media.TryAdd(item.MediaId, (call.RecordingId, item.Bookmarks)) ||
+                    !SafeMediaName(item.Name) ||
                     item.OriginalName != null && !SafeMediaName(item.OriginalName) || item.Bytes < 0 ||
                     item.ModifiedTicks < 0 || item.ModifiedTicks > DateTime.MaxValue.Ticks || item.Length < TimeSpan.Zero ||
                     item.Resume < TimeSpan.Zero || item.Bookmarks.Any(t => t < TimeSpan.Zero) ||
@@ -273,10 +344,20 @@ internal sealed partial class LibraryDatabase
             foreach (var version in call.Versions)
             {
                 if (version == null || version.Id == Guid.Empty || !versions.Add(version.Id) ||
-                    version.RecordingId != call.RecordingId || media.GetValueOrDefault(version.MediaId) != call.RecordingId)
+                    version.RecordingId != call.RecordingId || media.GetValueOrDefault(version.MediaId).RecordingId != call.RecordingId)
                     throw new InvalidDataException("备份转写版本重复或与录音不匹配。");
                 ValidateLines(version.Lines);
             }
+        }
+        var images = new HashSet<(Guid, long)>();
+        foreach (var image in manifest.BookmarkImages ?? [])
+        {
+            if (image == null || image.Bytes is <= 0 or > MaxImageBytes || image.Sha256 is not { Length: 64 } ||
+                !media.TryGetValue(image.MediaId, out var owner) || !images.Add((image.MediaId, image.Ticks)) ||
+                Array.BinarySearch(owner.Bookmarks, TimeSpan.FromTicks(image.Ticks)) < 0)
+                throw new InvalidDataException("备份截图无效、重复或与书签不匹配。");
+            if (zip != null) ArchiveEntry(zip, ImageEntry(image), image.Bytes);
+            entries++;
         }
         if (zip != null && entries != zip.Entries.Count) throw new InvalidDataException("备份条目与清单不一致。");
     }
@@ -298,6 +379,8 @@ internal sealed partial class LibraryDatabase
     }
 
     private static string MediaEntry(ArchivedMedia item) => $"media/{item.MediaId:N}{Path.GetExtension(item.Name)}";
+    private static string ImageEntry(ArchivedImage image) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"images/{image.MediaId:N}/{image.Ticks}.png");
 
     private static ZipArchiveEntry ArchiveEntry(ZipArchive zip, string name, long? bytes = null)
     {

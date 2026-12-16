@@ -54,6 +54,8 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin, ITimelinePlayer
         View = (FrameworkElement)XamlReader.Load(reader.ReadToEnd());
         video = Find<MediaPlayerElement>("Video");
         stage = Find<Grid>("Stage");
+        subtitleLine = Find<TextBlock>("SubtitleLine");
+        subtitleBox = Find<Border>("SubtitleBox");
         header = Find<Grid>("Header");
         footer = Find<Grid>("Footer");
         loading = Find<ProgressRing>("Loading");
@@ -367,6 +369,10 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin, ITimelinePlayer
         CancelDrag(false);
         CloseFlyouts();
         ExitFullScreen();
+        subtitles = null;
+        offsetMs = 0;
+        subtitlesHidden = false;
+        DisplaySubtitle();
         SaveHistory();
         history = null;
         marks.Children.Clear();

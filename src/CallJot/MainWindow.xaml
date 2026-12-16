@@ -244,6 +244,9 @@
                                 <DropDownButton.Flyout>
                                     <MenuFlyout>
                                         <MenuFlyoutItem Text="Markdown 笔记" Tag=".md" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="Word 文档" Tag=".docx" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="PDF 报告" Tag=".pdf" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="归档到笔记库" Tag="vault" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="SRT 字幕" Tag=".srt" Click="ExportTimeline" />
                                         <MenuFlyoutItem Text="WebVTT 字幕" Tag=".vtt" Click="ExportTimeline" />
                                     </MenuFlyout>
