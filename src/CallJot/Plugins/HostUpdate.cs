@@ -216,6 +216,28 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
                 foreach ($name in 'CallJot.exe','CallJot.dll') {
                     if (![IO.File]::Exists([IO.Path]::Combine($payload, $name))) { throw '便携包不完整' }
                 }
+                # Validate the staged application against a private copy before touching the old binaries.
+                $probe = [IO.Path]::Combine($stage, 'probe')
+                [void][IO.Directory]::CreateDirectory($probe)
+                $data = [IO.Directory]::GetParent([IO.Path]::GetDirectoryName($receipt)).FullName
+                foreach ($name in 'library.db','library.db-wal','library.db-journal','settings.json') {
+                    $source = [IO.Path]::Combine($data, $name)
+                    if ([IO.File]::Exists($source)) { [IO.File]::Copy($source, [IO.Path]::Combine($probe, $name)) }
+                }
+                $check = [Diagnostics.ProcessStartInfo]::new([IO.Path]::Combine($payload, 'CallJot.exe'), '--validate-upgrade')
+                $check.UseShellExecute = $false
+                $check.WorkingDirectory = $payload
+                $candidate = [Diagnostics.Process]::Start($check)
+                if (!$candidate.WaitForExit(45000)) {
+                    $candidate.Kill()
+                    $candidate.WaitForExit()
+                    throw '新版启动验证超时，已保留原版本'
+                }
+                $ready = [IO.Path]::Combine($probe, 'ready')
+                if ($candidate.ExitCode -ne 0 -or ![IO.File]::Exists($ready) -or
+                    [IO.File]::ReadAllText($ready) -ne [IO.File]::ReadAllLines($receipt)[0]) {
+                    throw '新版启动或资料库验证失败，已保留原版本'
+                }
                 $changes = [Collections.Generic.Stack[string]]::new()
                 try {
                     foreach ($source in [IO.Directory]::EnumerateFiles($payload, '*', 'AllDirectories')) {

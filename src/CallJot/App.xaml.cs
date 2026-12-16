@@ -32,6 +32,11 @@ public partial class App : Application
             Exit();
             return;
         }
+        if (Environment.GetCommandLineArgs() is [_, "--validate-upgrade"])
+        {
+            ValidateUpgrade();
+            return;
+        }
         bool trayOnly = Environment.GetCommandLineArgs().Skip(1).Contains(StartupRegistration.TrayArgument, StringComparer.OrdinalIgnoreCase);
         // Keep one window per installation, including manual launches after sign-in.
         var instancePath = System.Text.Encoding.UTF8.GetBytes(Environment.ProcessPath!.ToUpperInvariant());
@@ -63,6 +68,33 @@ public partial class App : Application
         if (!trayOnly) window.Activate();
         window.Initialize(warning ?? migration);
         detection = DetectAsync();
+    }
+
+    private void ValidateUpgrade()
+    {
+        var payload = new DirectoryInfo(AppContext.BaseDirectory);
+        if (payload.Name != "files" || payload.Parent is not { } stage || !stage.Name.StartsWith(".update-", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(stage.Name[8..], "N", out _)) { Exit(); return; }
+        var probe = Path.Combine(stage.FullName, "probe");
+        if (!Directory.Exists(probe)) { Exit(); return; }
+        try
+        {
+            NetworkPolicy.Apply(true);
+            var settings = AppSettings.Load(Path.Combine(probe, "settings.json"), out var warning);
+            if (warning != null) return;
+            Appearance.Apply(settings.Appearance);
+            var database = new LibraryDatabase(probe);
+            database.Query();
+            var store = new RecordingStore(database);
+            window = new MainWindow(new(null, store, settings), store, detector);
+            File.WriteAllText(Path.Combine(probe, "ready"), Plugins.Updates.Current.ToString());
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // No readiness receipt means the updater must retain the previous build.
+            Environment.ExitCode = 1;
+        }
+        finally { Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(Exit); }
     }
 
     private async Task DetectAsync()
