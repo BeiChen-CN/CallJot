@@ -25,6 +25,29 @@ public class CallReviewTests
     private static ReviewScope Scope(params ReviewCall[] calls) => new(calls.Select(c => c.File.RecordingId).ToHashSet(), new(2026,12,31), new(2027,1,2), TimeZoneInfo.Utc);
 
     [TestMethod]
+    public void EditableTreesAndCopyOnlyDraftsUseTheSelectedEvidence()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var call = Sample("本周五报价2.5万元。暂不签约。");
+        db.Import(call.File);
+        var draft = call.Draft!;
+        db.SaveVersion(draft);
+        var nodes = db.Outline(draft);
+        Assert.AreEqual(draft.Lines.Length, nodes.Sum(n => n.Children.Length));
+        nodes[0] = nodes[0] with { Text = "修改标题" };
+        db.SaveOutline(draft, nodes);
+        Assert.AreEqual("修改标题", db.Outline(draft)[0].Text);
+        Assert.AreEqual(draft.Lines[0].Id, db.Outline(draft)[0].Children[0].Line);
+        nodes[0] = nodes[0] with { Line = Guid.NewGuid() };
+        Assert.ThrowsExactly<InvalidDataException>(() => db.SaveOutline(draft, nodes));
+        string reply = CallDrafts.Reply("小林", "正式", draft.Lines[..1]);
+        Assert.Contains("小林，您好", reply);
+        Assert.Contains("本周五报价2.5万元。暂不签约。", reply);
+        Assert.DoesNotContain("确认交付时间", reply);
+        Assert.ThrowsExactly<InvalidOperationException>(() => CallDrafts.Reply("", "简短", Array.Empty<TranscriptLine>()));
+    }
+
+    [TestMethod]
     public void MidnightAndTwoFilesDoNotDoubleCountDurationOrCallStarts()
     {
         var call = Sample("测试");
