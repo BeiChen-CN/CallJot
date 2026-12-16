@@ -37,7 +37,11 @@ internal static class WindowInspection
                         result.Append($"HWND=0x{hwnd:X} ");
                         Describe(window, result);
                         // Never walk the main window, chat or contact lists.
-                        if (root.Source == CallSource.QQ)
+                        if (root.Source is CallSource.Feishu or CallSource.TencentMeeting)
+                        {
+                            if (!MeetingAdapter.Candidate(root.Source, cls, window.Current.Name)) continue;
+                        }
+                        else if (root.Source == CallSource.QQ)
                         {
                             bool match = QqAdapter.IsCallWindow(cls, window.Current.Name);
                             result.AppendLine(match ? "  QQ 单人通话窗口匹配" : "  未匹配 QQ 通话窗口，已跳过内容");

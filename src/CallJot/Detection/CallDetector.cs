@@ -107,7 +107,7 @@ internal sealed class CallDetector
         foreach (var (root, handles) in windows)
         {
             if (!trackers.TryGetValue(root, out var tracker))
-                trackers[root] = tracker = (new(root.Source == CallSource.QQ ? DetectionRules.BuiltIn : Rules), CreateAdapter(root.Source, Rules));
+                trackers[root] = tracker = (new(root.Source == CallSource.Weixin ? Rules : DetectionRules.BuiltIn), CreateAdapter(root.Source, Rules));
             var observation = Inspect(tracker.Adapter, root, handles, processRoots, tracker.Machine.TrackedWindow, out var probe, out var window);
             result.Add(Observe(tracker, observation, evidence, probe, window));
         }
@@ -118,20 +118,22 @@ internal sealed class CallDetector
     {
         CallSource.Weixin => new WeixinAdapter(rules),
         CallSource.QQ => new QqAdapter(),
+        CallSource.TencentMeeting or CallSource.Feishu => new MeetingAdapter(source),
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
     // Recheck exactly the requested window before each segment, including after a pause.
     internal static void VerifyTarget(CallIdentity id, CallDetails expected, bool video, DetectionRules rules)
     {
-        var enabled = new SourceSettings { Weixin = id.Source == CallSource.Weixin, QQ = id.Source == CallSource.QQ };
+        var enabled = new SourceSettings { Weixin = id.Source == CallSource.Weixin, QQ = id.Source == CallSource.QQ,
+            TencentMeeting = id.Source == CallSource.TencentMeeting, Feishu = id.Source == CallSource.Feishu };
         var root = new ProcessRoot(id.RootProcessId, id.RootStartedUtc, id.Source);
         var windows = WindowsByRoot(enabled, out var owners, out _);
         if (windows.TryGetValue(root, out var handles) && handles.Contains(expected.Window))
         {
             var adapter = CreateAdapter(id.Source, rules);
-            var observation = Inspect(adapter, root, [expected.Window], owners, expected.Window, out var probe, out var window);
-            if (window != null && probe != null && observation.WindowPid == expected.WindowPid)
+            var observation = Inspect(adapter, root, adapter is MeetingAdapter ? handles : [expected.Window], owners, expected.Window, out var probe, out var window);
+            if (window != null && probe != null && observation.CallWindow == expected.Window && observation.WindowPid == expected.WindowPid)
             {
                 var live = adapter.ReadDetails(window, observation, probe);
                 if ((!video || live.IsVideo) && live.ContactId == expected.ContactId && live.Contact == expected.Contact) return;
@@ -164,7 +166,7 @@ internal sealed class CallDetector
                 var match = adapter.Inspect(window, pid, !hidden && !minimized);
                 if (match == null)
                 {
-                    if (rank < 4 && hwnd == tracked && root.Source == CallSource.QQ && !hidden && !minimized)
+                    if (rank < 4 && hwnd == tracked && root.Source != CallSource.Weixin && !hidden && !minimized)
                     {
                         // The same Electron HWND can revert to a non-call page after hang-up.
                         best = Missing(root, hwnd, true) with { WindowExists = true, WindowPid = pid, QqEvidence = QqEvidence.OtherPage };
@@ -176,6 +178,12 @@ internal sealed class CallDetector
                 bool ready = match.Ready && match.HasTimer && match.CallWindow;
                 int score = ready && !hidden && !minimized ? 6 : match.HasTimer ? 5 :
                     hwnd == tracked ? 4 : hidden || minimized ? 1 : match.CallWindow ? 3 : 2;
+                if (adapter is MeetingAdapter && score == 6 && rank == 6)
+                {
+                    probe = null;
+                    readyWindow = null;
+                    return Missing(root, tracked, false) with { QqEvidence = QqEvidence.OtherPage };
+                }
                 if (score > rank)
                 {
                     best = new(root.Id, root.StartedUtc, hwnd, true, true, match.HasTimer, ready, minimized, hidden, true)
@@ -204,7 +212,7 @@ internal sealed class CallDetector
         out Dictionary<int, ProcessRoot> processRoots, out HashSet<int>? inaccessible)
     {
         inaccessible = null;
-        if (!options.Weixin && !options.QQ)
+        if (!options.Weixin && !options.QQ && !options.TencentMeeting && !options.Feishu)
         {
             processRoots = [];
             return [];
@@ -221,6 +229,8 @@ internal sealed class CallDetector
             CallSource source;
             if (options.Weixin && item.Image.Equals(CallSource.Weixin.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.Weixin;
             else if (options.QQ && item.Image.Equals(CallSource.QQ.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.QQ;
+            else if (options.TencentMeeting && item.Image.Equals(CallSource.TencentMeeting.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.TencentMeeting;
+            else if (options.Feishu && item.Image.Equals(CallSource.Feishu.Image(), StringComparison.OrdinalIgnoreCase)) source = CallSource.Feishu;
             else continue;
             try
             {

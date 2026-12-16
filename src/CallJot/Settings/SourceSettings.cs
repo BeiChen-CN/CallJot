@@ -18,32 +18,33 @@ internal sealed record SourceSettings
 {
     public bool Weixin { get; init; } = true;
     public bool QQ { get; init; }
+    public bool TencentMeeting { get; init; }
+    public bool Feishu { get; init; }
     public IgnoreRule[] Rules { get; init; } = [];
 
     public bool Equals(SourceSettings? other) => ReferenceEquals(this, other) ||
-        other != null && Weixin == other.Weixin && QQ == other.QQ && Rules.AsSpan().SequenceEqual(other.Rules);
+        other != null && Weixin == other.Weixin && QQ == other.QQ && TencentMeeting == other.TencentMeeting &&
+        Feishu == other.Feishu && Rules.AsSpan().SequenceEqual(other.Rules);
 
     public override int GetHashCode()
     {
         var hash = new HashCode();
         hash.Add(Weixin);
         hash.Add(QQ);
+        hash.Add(TencentMeeting);
+        hash.Add(Feishu);
         foreach (var rule in Rules) hash.Add(rule);
         return hash.ToHashCode();
     }
 
-    internal string Labels => (Weixin, QQ) switch
-    {
-        (true, true) => "微信、QQ",
-        (true, false) => "微信",
-        (false, true) => "QQ",
-        _ => ""
-    };
+    internal string Labels => string.Join("、", Enum.GetValues<CallSource>().Where(Enabled).Select(source => source.Label()));
 
     internal bool Enabled(CallSource source) => source switch
     {
         CallSource.Weixin => Weixin,
         CallSource.QQ => QQ,
+        CallSource.TencentMeeting => TencentMeeting,
+        CallSource.Feishu => Feishu,
         _ => false
     };
 

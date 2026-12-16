@@ -29,9 +29,13 @@ internal sealed class SourcesDialog : ContentDialog
         }
         var weixin = Toggle(CallSource.Weixin);
         var qq = Toggle(CallSource.QQ);
+        switches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
+        stack.Children.Add(switches);
+        var meeting = Toggle(CallSource.TencentMeeting);
+        var feishu = Toggle(CallSource.Feishu);
         stack.Children.Add(new TextBlock
         {
-            Text = "QQ NT 识别仍在试验，可能漏掉通话。开启录制提醒后，接通时需确认才会录制。",
+            Text = "QQ NT、腾讯会议和飞书识别尚在试验，可能漏检。仅在确认后录制应用进程和麦克风。共享工具条不作为会议窗口。",
             Style = (Style)Application.Current.Resources["Hint"], TextWrapping = TextWrapping.Wrap
         });
         stack.Children.Add(new TextBlock { Text = "静默忽略", Style = (Style)Application.Current.Resources["SectionHeading"] });
@@ -127,7 +131,8 @@ internal sealed class SourcesDialog : ContentDialog
             ShowRule(rule);
             ClearDraft();
         };
-        PrimaryButtonClick += (_, _) => Value = new() { Weixin = weixin.IsOn, QQ = qq.IsOn, Rules = rules.ToArray() };
+        PrimaryButtonClick += (_, _) => Value = new() { Weixin = weixin.IsOn, QQ = qq.IsOn,
+            TencentMeeting = meeting.IsOn, Feishu = feishu.IsOn, Rules = rules.ToArray() };
         Refresh();
     }
 }

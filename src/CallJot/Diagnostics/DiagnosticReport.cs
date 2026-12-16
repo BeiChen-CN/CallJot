@@ -5,7 +5,7 @@ namespace CallJot.Diagnostics;
 
 internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRules)
 {
-    private readonly DetectionRules rules = sample.Status.Root.Source == CallSource.QQ ? DetectionRules.BuiltIn : weixinRules;
+    private readonly DetectionRules rules = sample.Status.Root.Source == CallSource.Weixin ? weixinRules : DetectionRules.BuiltIn;
     private CallObservation Observation => sample.Observation;
     private bool RecheckingEnd => sample.Status.Phase == CallPhase.Connected &&
         ((!Observation.WindowExists && Observation.CallWindow != 0) ||
@@ -53,7 +53,9 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRule
         !Observation.ReadSucceeded || Observation.IsHidden || Observation.IsMinimized ? 4 :
         RecheckingEnd ? 3 : sample.Status.Phase == CallPhase.Pending ? 2 : sample.Status.Phase == CallPhase.Connected ? 1 : 0;
 
-    private string? QqHint => Observation.QqEvidence switch
+    private string? QqHint => sample.Status.Root.Source is CallSource.Feishu or CallSource.TencentMeeting
+        ? Observation.DurationReady ? null : $"无法确认{App}通话，请只保留一个独立通话窗口，并显示计时、麦克风和离开按钮。"
+        : Observation.QqEvidence switch
     {
         QqEvidence.Inactive => "QQ 正在呼叫、等待接听或已结束。",
         QqEvidence.NoHangUp => "QQ 窗口已匹配，未找到可用的挂断按钮。",
