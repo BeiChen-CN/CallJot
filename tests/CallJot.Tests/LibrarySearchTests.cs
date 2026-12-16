@@ -44,6 +44,28 @@ public sealed class LibrarySearchTests
     }
 
     [TestMethod]
+    public void SuggestedLabelsAreLocalUntilAcceptedAndKeepMediaIdentity()
+    {
+        var db = Open();
+        var file = new RecordingFile(Path.Combine(root.FullName, "meeting.wav"), TimeSpan.FromSeconds(20), 512, "已保存")
+            { Text = "你好。项目交付会议。再见。" };
+        db.Import(file);
+        var proposal = RecordingLabels.Suggest(file, null);
+        Assert.AreEqual("项目交付会议", proposal.Title);
+        Assert.IsNull(db.Query().Single().Title);
+        db.SetLabels(file, proposal with { Tags = "里程碑、里程碑", Pinned = true, Favorite = true });
+        var saved = db.Query().Single();
+        Assert.AreEqual(file.MediaId, saved.MediaId);
+        Assert.AreEqual(file.Path, saved.Path);
+        Assert.AreEqual("里程碑", saved.Tags);
+        Assert.AreEqual(file.MediaId, db.Search("里程碑").Single().MediaId);
+        Assert.IsTrue(saved.Favorite && saved.Pinned);
+        db.SetLabels(file, new("", "", false, false));
+        Assert.IsEmpty(db.Search("里程碑"));
+        Assert.AreEqual(file.Name, db.Query().Single().DisplayTitle);
+    }
+
+    [TestMethod]
     public void EditsPreserveSourceAndReindexOnlyTheCurrentDraft()
     {
         var db = Open();

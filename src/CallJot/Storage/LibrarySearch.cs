@@ -70,6 +70,8 @@ internal sealed partial class LibraryDatabase
         )
         INSERT INTO search_entries(media_id,field,body,start_ms,version_id)
         SELECT l.id,'文件名',leaf_name(l.path),NULL,NULL FROM live l
+        UNION ALL SELECT l.id,'标题',a.title,NULL,NULL FROM live l JOIN recording_labels a ON a.recording_id=l.recording_id WHERE a.title<>''
+        UNION ALL SELECT l.id,'标签',a.tags,NULL,NULL FROM live l JOIN recording_labels a ON a.recording_id=l.recording_id WHERE a.tags<>''
         UNION ALL SELECT l.id,'联系人',r.contact,NULL,NULL FROM live l JOIN recordings r ON r.id=l.recording_id
             WHERE r.contact<>''
         UNION ALL SELECT l.id,'转写',r.transcript,NULL,NULL FROM live l JOIN recordings r ON r.id=l.recording_id

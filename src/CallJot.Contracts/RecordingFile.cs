@@ -15,6 +15,11 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public long ModifiedTicks { get; init; }
     public string? Contact { get; init; }
     public Guid? ContactProfileId { get; init; }
+    public string? Title { get; init; }
+    public string Tags { get; init; } = "";
+    public bool Favorite { get; init; }
+    public bool Pinned { get; init; }
+    public string DisplayTitle => (Pinned ? "[置顶] " : "") + (Favorite ? "[收藏] " : "") + (Title ?? Name);
     public string PersonalVocabulary { get; init; } = "";
     public string PersonalTemplate { get; init; } = "";
     public string Source { get; init; } = "本地";

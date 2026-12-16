@@ -25,6 +25,7 @@ public sealed partial class MainWindow
         AddAction(menu, "查看逐字稿与导出", "\uE8A5", () => OpenTranscriptAsync(file));
         AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
         AddAction(menu, "关联联系人", "\uE77B", () => ManageContacts(file));
+        AddAction(menu, "标题、标签和收藏", "\uE8EC", () => ManageLabels(db, file));
         if (file.Missing)
             AddAction(menu, "重新指定文件…", "\uE71B", async () =>
             {
@@ -52,6 +53,41 @@ public sealed partial class MainWindow
             });
         }
         menu.ShowAt(button);
+    }
+
+    private async Task ManageLabels(LibraryDatabase db, RecordingFile file)
+    {
+        var title = new TextBox { Header = "录制标题", PlaceholderText = file.Name, Text = file.Title ?? "", MaxLength = 128 };
+        var tags = new TextBox { Header = "标签 · 用逗号分隔", Text = file.Tags };
+        var favorite = new CheckBox { Content = "收藏", IsChecked = file.Favorite };
+        var pin = new CheckBox { Content = "置顶", IsChecked = file.Pinned };
+        var suggest = new Button { Content = "从逐字稿生成建议" };
+        var info = new TextBlock { Text = "只修改资料库，不更改原文件名。", TextWrapping = TextWrapping.Wrap };
+        var editor = new ContentDialog { Title = "标题、标签和收藏", PrimaryButtonText = "保存", CloseButtonText = "取消",
+            Content = new StackPanel { Width = 370, Spacing = 10, Children = { title, tags, suggest, favorite, pin, info } } };
+        suggest.Click += async (_, _) =>
+        {
+            suggest.IsEnabled = false;
+            try
+            {
+                var candidate = await Task.Run(() => RecordingLabels.Suggest(file with { Title = null, Tags = "" }, db.Versions(file.MediaId).FirstOrDefault()));
+                if (candidate.Title.Length == 0) { info.Text = "请先转写录音。"; return; }
+                title.Text = candidate.Title;
+                tags.Text = candidate.Tags;
+                info.Text = "本机提取的建议，请核对后保存。";
+            }
+            catch (Exception e) when (LibraryError(e)) { info.Text = e.Message; }
+            finally { suggest.IsEnabled = true; }
+        };
+        RecordingLabels Read() => new(title.Text, tags.Text, favorite.IsChecked == true, pin.IsChecked == true);
+        editor.PrimaryButtonClick += (_, args) =>
+        {
+            try { Read().Normalize(); }
+            catch (ArgumentException e) { args.Cancel = true; info.Text = e.Message; }
+        };
+        if (await ShowDialogAsync(editor) != ContentDialogResult.Primary || exiting) return;
+        var values = Read();
+        await ChangeFile(() => db.SetLabels(file, values), "已更新录制信息");
     }
 
     private async Task EditBookmarkNotes(LibraryDatabase db, RecordingFile file)

@@ -15,7 +15,7 @@ internal sealed partial class LibraryDatabase
     private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls);
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
         string? Contact = null, bool? SplitChannels = null, string? Text = null, string? Summary = null,
-        TranscriptVersion[]? Versions = null);
+        TranscriptVersion[]? Versions = null, RecordingLabels? Labels = null);
     private sealed record ArchivedMedia(Guid MediaId, string Name, long Bytes, long ModifiedTicks, string Status,
         TimeSpan Resume, TimeSpan[] Bookmarks, bool Missing, TimeSpan? Length = null, string? OriginalName = null,
         string? Sha256 = null, Dictionary<long, string>? BookmarkNotes = null);
@@ -55,7 +55,8 @@ internal sealed partial class LibraryDatabase
                             BookmarkNotes = notes.Contains(file.MediaId) ? notes[file.MediaId].ToDictionary(n => n.Ticks, n => n.Note) : null
                         }).ToArray();
                         return new ArchivedCall(group.Key, first.Source, first.Created, media, first.Contact,
-                            first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null);
+                            first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null,
+                            new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
                     }).ToArray();
                     var manifest = new ArchiveManifest(1, PortableSettings(settings, ""), calls);
                     ValidateArchive(manifest);
@@ -151,6 +152,8 @@ internal sealed partial class LibraryDatabase
                         files.Add(new RecordingFile(path, item.Length, item.Bytes, item.Status)
                         {
                             RecordingId = recordingId, MediaId = mediaId, Source = call.Source, Contact = call.Contact,
+                            Title = call.Labels?.Title is { Length: > 0 } title ? title : null, Tags = call.Labels?.Tags ?? "",
+                            Favorite = call.Labels?.Favorite == true, Pinned = call.Labels?.Pinned == true,
                             Created = call.Created, SplitChannels = call.SplitChannels, Text = call.Text, Summary = call.Summary,
                             Resume = item.Resume, Bookmarks = item.Bookmarks, Missing = item.Missing, ModifiedTicks = modified,
                             OriginalPath = item.OriginalName == null ? null : Path.Combine(child, item.OriginalName)

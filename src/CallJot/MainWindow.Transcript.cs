@@ -17,7 +17,7 @@ public sealed partial class MainWindow
 {
     private sealed record SearchRow(RecordingFile File, LibraryHit Hit)
     {
-        public string Title => File.Name;
+        public string Title => File.DisplayTitle;
         public string Preview => $"{Hit.Field} · {Hit.Snippet}";
         public override string ToString() => $"{Title} · {Preview} · {Action}";
         public string Action => File.Missing ? "文件缺失" : Hit.StartMs is long ms
@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             activePage = TranscriptPage;
             if (dockVisible) ShowDock(true);
             PageTitle.Text = "逐字稿";
-            TranscriptTitle.Text = latest.Name;
+            TranscriptTitle.Text = latest.DisplayTitle;
             ToolTipService.SetToolTip(TranscriptTitle, latest.Path);
             versions = drafts;
             VersionPicker.ItemsSource = versions.Select((v, index) => $"v{versions.Length - index} · {v.Created.ToLocalTime():MM-dd HH:mm:ss}").ToArray();
