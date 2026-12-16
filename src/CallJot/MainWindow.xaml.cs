@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         shortcuts = new(HandleShortcut);
         InitializeTranscript();
+        Root.PreviewKeyDown += PaletteKeyDown;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitle);
         DesktopWindow.Center(this, 1080, 780);

@@ -5,7 +5,7 @@ using CallJot.Settings;
 
 namespace CallJot.Shell;
 
-internal enum ShortcutAction { Start, Pause, Stop, Bookmark, Panel, Search }
+internal enum ShortcutAction { Start, Pause, Stop, Bookmark, Panel, Search, Palette }
 
 internal sealed class ShortcutManager : NativeWindow, IDisposable
 {

@@ -63,6 +63,8 @@ public sealed partial class MainWindow
         {
             shortcuts.Apply(settings);
             appliedShortcuts = settings;
+            ToolTipService.SetToolTip(PaletteButton, settings.Palette == System.Windows.Forms.Keys.None ? "命令面板" :
+                $"命令面板 · {ShortcutSettings.Modifiers[settings.Palette & System.Windows.Forms.Keys.Modifiers]} + {ShortcutSettings.KeyNames[settings.Palette & System.Windows.Forms.Keys.KeyCode]}");
             ShortcutStatus.Text = settings.Enabled ? "已启用" : "未启用";
         }
         catch (InvalidOperationException error) { ShortcutStatus.Text = error.Message; }

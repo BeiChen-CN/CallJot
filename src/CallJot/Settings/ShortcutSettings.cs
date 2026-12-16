@@ -6,6 +6,7 @@ namespace CallJot.Settings;
 internal sealed record ShortcutSettings
 {
     public bool Enabled { get; init; }
+    public Keys Palette { get; init; } = Keys.Control | Keys.K;
     public Keys Start { get; init; } = Keys.Control | Keys.Alt | Keys.R;
     public Keys Pause { get; init; } = Keys.Control | Keys.Alt | Keys.P;
     public Keys Stop { get; init; } = Keys.Control | Keys.Alt | Keys.S;
@@ -51,6 +52,12 @@ internal sealed record ShortcutSettings
     internal string? Error()
     {
         Dictionary<Keys, string> used = [];
+        if (Palette != Keys.None)
+        {
+            if (!Modifiers.ContainsKey(Palette & Keys.Modifiers) || (Palette & Keys.KeyCode) == Keys.None || !KeyNames.ContainsKey(Palette & Keys.KeyCode))
+                return "命令面板快捷键无效。";
+            used.Add(Palette, "命令面板");
+        }
         foreach (var (_, label, chord) in Bindings())
         {
             if (chord == Keys.None) continue;

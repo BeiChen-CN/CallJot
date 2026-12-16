@@ -32,7 +32,7 @@ internal sealed class ShortcutDialog : ContentDialog
         var modifierLabels = ShortcutSettings.Modifiers.Values.ToArray();
         var keyLabels = ShortcutSettings.KeyNames.Values.ToArray();
         Dictionary<ShortcutAction, (ComboBox Modifier, ComboBox Key)> fields = [];
-        foreach (var (action, label, chord) in initial.Bindings())
+        foreach (var (action, label, chord) in initial.Bindings().Append((ShortcutAction.Palette, "命令面板（应用内）", initial.Palette)))
         {
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star), MinWidth = 116 });
@@ -53,8 +53,8 @@ internal sealed class ShortcutDialog : ContentDialog
         Keys Read(ShortcutAction action)
         {
             var (modifier, key) = fields[action];
-            key.IsEnabled = enabled.IsOn;
-            modifier.IsEnabled = enabled.IsOn && key.SelectedIndex > 0;
+            key.IsEnabled = enabled.IsOn || action == ShortcutAction.Palette;
+            modifier.IsEnabled = key.IsEnabled && key.SelectedIndex > 0;
             return key.SelectedIndex > 0 ? modifiers[modifier.SelectedIndex] | keys[key.SelectedIndex] : Keys.None;
         }
         void Refresh()
@@ -62,6 +62,7 @@ internal sealed class ShortcutDialog : ContentDialog
             Value = new()
             {
                 Enabled = enabled.IsOn,
+                Palette = Read(ShortcutAction.Palette),
                 Start = Read(ShortcutAction.Start), Pause = Read(ShortcutAction.Pause), Stop = Read(ShortcutAction.Stop),
                 Bookmark = Read(ShortcutAction.Bookmark), Panel = Read(ShortcutAction.Panel), Search = Read(ShortcutAction.Search)
             };
