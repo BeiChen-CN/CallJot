@@ -221,6 +221,56 @@
                             </Grid>
                         </Border>
                     </Grid>
+                    <Grid Grid.Row="1" x:Name="TranscriptPage" Visibility="Collapsed" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                            <Button Click="CloseTranscript" ToolTipService.ToolTip="返回录制库" AutomationProperties.Name="返回录制库"><FontIcon Glyph="&#xE72B;" FontSize="16" /></Button>
+                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                <TextBlock x:Name="TranscriptTitle" Style="{StaticResource SectionHeading}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="TranscriptMeta" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <ComboBox x:Name="VersionPicker" Grid.Column="2" MaxWidth="185" SelectionChanged="ChooseTranscriptVersion" AutomationProperties.Name="逐字稿版本" />
+                            <DropDownButton Grid.Column="3" x:Name="ExportTranscript" Content="导出">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="Markdown 笔记" Tag=".md" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="SRT 字幕" Tag=".srt" Click="ExportTimeline" />
+                                        <MenuFlyoutItem Text="WebVTT 字幕" Tag=".vtt" Click="ExportTimeline" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
+                        </Grid>
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                            <TextBox x:Name="FindSentence" PlaceholderText="在稿内查找" AutomationProperties.Name="在稿内查找" TextChanged="FindSentenceChanged" KeyDown="FindKey" />
+                            <TextBlock Grid.Column="1" x:Name="MatchCount" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                            <Button Grid.Column="2" x:Name="PreviousMatch" Click="MoveMatch" AutomationProperties.Name="上一处"><FontIcon Glyph="&#xE70E;" FontSize="14" /></Button>
+                            <Button Grid.Column="3" x:Name="NextMatch" Click="MoveMatch" AutomationProperties.Name="下一处"><FontIcon Glyph="&#xE70D;" FontSize="14" /></Button>
+                            <ToggleButton Grid.Column="4" x:Name="FollowPlayback" IsChecked="True" Content="跟随播放" Click="ResumeFollow" />
+                        </Grid>
+                        <ScrollViewer Grid.Row="2" MaxHeight="84" x:Name="SummaryBox" Visibility="Collapsed">
+                            <TextBlock x:Name="TranscriptSummary" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        </ScrollViewer>
+                        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="5">
+                            <Grid>
+                                <ListView x:Name="Sentences" SelectionMode="None" IsItemClickEnabled="True" ItemClick="PlaySentence" AutomationProperties.Name="逐字稿分句" ContainerContentChanging="PrepareSentence">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Padding="12,11" ColumnDefinitions="92,*" ColumnSpacing="12" CornerRadius="8">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="{Binding Time}" FontFamily="Consolas" Foreground="{StaticResource Subtle}" />
+                                                    <TextBlock Text="{Binding Speaker}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{Binding Body}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="15" LineHeight="24" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Padding" Value="2" /></Style>
+                                    </ListView.ItemContainerStyle>
+                                </ListView>
+                                <TextBlock x:Name="NoSentences" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </Grid>
                     <Grid Grid.Row="1" x:Name="Library" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="14">
                         <Grid x:Name="Stats" ColumnDefinitions="*,*,*" ColumnSpacing="12">
                             <Border Style="{StaticResource Card}">
@@ -244,7 +294,7 @@
                         </Grid>
                         <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                             <Grid>
-                                <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制" AutomationProperties.Name="搜索录制文件名" TextChanged="FilterChanged" />
+                                <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制、联系人、逐字稿" AutomationProperties.Name="搜索录制和内容" TextChanged="FilterChanged" />
                                 <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
                             </Grid>
                             <ComboBox Grid.Column="1" x:Name="Filter" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制状态">
@@ -277,6 +327,23 @@
                                     </Style>
                                 </GridView.ItemContainerStyle>
                             </GridView>
+                            <ListView x:Name="SearchResults" Visibility="Collapsed" SelectionMode="None" AutomationProperties.Name="全文搜索结果" ItemClick="OpenSearchHit" IsItemClickEnabled="True">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Padding="8,10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="18" Foreground="{StaticResource Accent}" />
+                                            <StackPanel Grid.Column="1" Spacing="5">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Preview}" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxLines="2" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding Action}" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
+                                </ListView.ItemContainerStyle>
+                            </ListView>
                             <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12">
                                 <Image x:Name="LibraryArt" Source="ms-appx:///Assets/Library.png" Width="124" Height="88" />
                                 <TextBlock x:Name="EmptyText" FontWeight="SemiBold" FontSize="16" HorizontalAlignment="Center" />

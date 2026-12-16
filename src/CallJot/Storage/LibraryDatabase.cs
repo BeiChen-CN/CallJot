@@ -26,14 +26,14 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE UNIQUE INDEX IF NOT EXISTS media_present ON media(path) WHERE missing=0;
         CREATE INDEX IF NOT EXISTS media_recording ON media(recording_id);
         CREATE TABLE IF NOT EXISTS bookmarks(
-            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL,
+            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ticks INTEGER NOT NULL, note TEXT,
             PRIMARY KEY(media_id,ticks));
         CREATE TABLE IF NOT EXISTS segments(
             media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
             start_ms INTEGER NOT NULL, end_ms INTEGER, PRIMARY KEY(media_id,ordinal));
         CREATE TABLE IF NOT EXISTS legacy_imports(history_name TEXT PRIMARY KEY, outcome TEXT NOT NULL);
-        """ + TranscriptSchema + """
-        PRAGMA user_version=2;
+        """ + TranscriptSchema + SearchChanges + """
+        PRAGMA user_version=3;
         """;
 
     internal SqliteConnection Open()
@@ -48,10 +48,16 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             db.Open();
             if (!initialized)
             {
-                using var version = Sql(db, null, "PRAGMA user_version");
-                if ((long)version.ExecuteScalar()! > 2) throw new InvalidDataException("资料库版本较新，请升级声笺。");
                 using var transaction = db.BeginTransaction();
+                using var version = Sql(db, transaction, "PRAGMA user_version");
+                long previous = (long)version.ExecuteScalar()!;
+                if (previous > 3) throw new InvalidDataException("资料库版本较新，请升级声笺。");
                 Execute(db, transaction, Schema);
+                if (previous < 3)
+                {
+                    using var note = Sql(db, transaction, "SELECT 1 FROM pragma_table_info('bookmarks') WHERE name='note'");
+                    if (note.ExecuteScalar() == null) Execute(db, transaction, "ALTER TABLE bookmarks ADD COLUMN note TEXT");
+                }
                 transaction.Commit();
                 initialized = true;
             }
@@ -79,19 +85,20 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
 
     internal void ImportMany(ICollection<RecordingFile> files) => ImportMany(files, []);
 
-    private void ImportMany(ICollection<RecordingFile> files, IReadOnlyList<Plugins.TranscriptVersion> versions)
+    private void ImportMany(ICollection<RecordingFile> files, IReadOnlyList<Plugins.TranscriptVersion> versions,
+        Dictionary<Guid, Dictionary<long, string>>? notes = null)
     {
         lock (Gate)
         {
             using var db = Open();
             using var tx = db.BeginTransaction();
-            foreach (var file in files) Insert(db, tx, file);
+            foreach (var file in files) Insert(db, tx, file, notes?.GetValueOrDefault(file.MediaId));
             foreach (var version in versions) InsertVersion(db, tx, version);
             tx.Commit();
         }
     }
 
-    private static void Insert(SqliteConnection db, SqliteTransaction tx, RecordingFile file)
+    private static void Insert(SqliteConnection db, SqliteTransaction tx, RecordingFile file, Dictionary<long, string>? notes = null)
     {
         string recording = file.RecordingId.ToString("N"), media = file.MediaId.ToString("N");
         Execute(db, tx, """
@@ -105,7 +112,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             file.Length?.Ticks, file.Status, file.Resume.Ticks, file.Missing);
         Execute(db, tx, "INSERT INTO segments VALUES(@p0,0,0,@p1)", media, file.Length?.Ticks / TimeSpan.TicksPerMillisecond);
         foreach (var bookmark in file.Bookmarks)
-            Execute(db, tx, "INSERT INTO bookmarks VALUES(@p0,@p1)", media, bookmark.Ticks);
+            Execute(db, tx, "INSERT INTO bookmarks(media_id,ticks,note) VALUES(@p0,@p1,@p2)",
+                media, bookmark.Ticks, notes?.GetValueOrDefault(bookmark.Ticks));
     }
 
     internal RecordingFile[] Query(bool trash = false)
@@ -286,10 +294,44 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             string key = id.ToString("N");
             if (Execute(db, tx, "UPDATE media SET resume_ticks=@p1 WHERE id=@p0", key, resume.Ticks) == 0)
                 throw new IOException("文件记录已移除");
-            Execute(db, tx, "DELETE FROM bookmarks WHERE media_id=@p0", key);
-            foreach (var mark in bookmarks) Execute(db, tx, "INSERT INTO bookmarks VALUES(@p0,@p1)", key, mark.Ticks);
+            // Keep unchanged rows and their notes when playback only advances the resume position.
+            Execute(db, tx, """
+                DELETE FROM bookmarks WHERE media_id=@p0 AND ticks NOT IN (SELECT value FROM json_each(@p1));
+                INSERT OR IGNORE INTO bookmarks(media_id,ticks) SELECT @p0,value FROM json_each(@p1);
+                """, key, System.Text.Json.JsonSerializer.Serialize(bookmarks.Select(t => t.Ticks)));
             tx.Commit();
         }
+    }
+
+    internal void SaveBookmarkNote(Guid mediaId, TimeSpan position, string? note)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            using var tx = db.BeginTransaction();
+            if (Execute(db, tx, "UPDATE bookmarks SET note=@p2 WHERE media_id=@p0 AND ticks=@p1",
+                mediaId.ToString("N"), position.Ticks, string.IsNullOrWhiteSpace(note) ? null : note) != 1)
+                throw new IOException("书签已移除，请刷新后重试。");
+            tx.Commit();
+        }
+    }
+
+    internal Dictionary<TimeSpan, string> BookmarkNotes(Guid mediaId)
+    {
+        lock (Gate)
+        {
+            using var db = Open();
+            return ReadBookmarkNotes(db, mediaId).ToDictionary(n => TimeSpan.FromTicks(n.Ticks), n => n.Note);
+        }
+    }
+
+    private static IEnumerable<(Guid MediaId, long Ticks, string Note)> ReadBookmarkNotes(SqliteConnection db, Guid? mediaId = null)
+    {
+        const string select = "SELECT media_id,ticks,note FROM bookmarks WHERE note IS NOT NULL";
+        using var cmd = mediaId.HasValue ? Sql(db, null, select + " AND media_id=@p0", mediaId.Value.ToString("N"))
+            : Sql(db, null, select);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) yield return (Guid.Parse(reader.GetString(0)), reader.GetInt64(1), reader.GetString(2));
     }
 
     internal void SaveText(Guid recordingId, string transcript, string? summary)

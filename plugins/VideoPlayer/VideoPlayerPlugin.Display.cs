@@ -122,6 +122,12 @@ internal sealed partial class VideoPlayerPlugin
     {
         if (args.Handled || file == null || Choosing || Down(VirtualKey.Control) || Down(VirtualKey.Menu) ||
             Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) return;
+        if (openPosition.HasValue && owner == null)
+        {
+            var source = args.OriginalSource as DependencyObject;
+            while (source != null && source != View) source = VisualTreeHelper.GetParent(source);
+            if (source == null) return;
+        }
         RevealControls();
         if (args.Key == VirtualKey.Escape)
         {

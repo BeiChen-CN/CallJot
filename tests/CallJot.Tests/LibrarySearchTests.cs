@@ -1,0 +1,173 @@
+using CallJot.Plugins;
+using CallJot.Storage;
+
+namespace CallJot.Tests;
+
+[TestClass]
+public sealed class LibrarySearchTests
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
+    private LibraryDatabase Open() => new(Path.Combine(root.FullName, "profile"));
+    private RecordingFile Take(string name = "录音.wav") =>
+        new(Path.Combine(root.FullName, name), TimeSpan.FromMinutes(2), 3, "已保存") { Missing = true };
+
+    private static TranscriptVersion Version(RecordingFile file, string text, params TranscriptLine[] lines) =>
+        new(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.UnixEpoch, "本地模型", text, lines);
+
+    private static void Execute(LibraryDatabase library, string sql)
+    {
+        using var db = library.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    [TestCleanup] public void Cleanup() => root.Delete(true);
+
+    [TestMethod]
+    public void LiteralTermsIncludeShortChineseSupplementaryCharactersAndFtsSyntax()
+    {
+        var library = Open();
+        var file = Take("项目_a.wav") with
+        {
+            Contact = "小王", Summary = "下周复核",
+            Text = new string('前', 300) + "预算表 +\"OR\"* 50%_ \\ 𠀀甲" + new string('后', 300)
+        };
+        library.ImportMany([file, Take("项目xa.wav") with { Text = "预算 5000" }]);
+        foreach (var term in new[] { "预算表", "+\"OR\"*", "50%_", "%_", "\\", "𠀀甲" })
+        {
+            var hit = library.Search(term).Single();
+            Assert.AreEqual(file.MediaId, hit.MediaId);
+            Assert.AreEqual("转写", hit.Field);
+            Assert.Contains(term, hit.Snippet);
+            Assert.IsLessThanOrEqualTo(96, hit.Snippet.Length);
+            Assert.IsNull(hit.StartMs);
+            Assert.IsNull(hit.VersionId);
+        }
+        Assert.AreEqual("联系人", library.Search("王").Single().Field);
+        Assert.AreEqual("文件名", library.Search("_A").Single().Field);
+        Assert.AreEqual("摘要", library.Search("复核").Single().Field);
+        Assert.IsEmpty(library.Search("   "));
+        Assert.Throws<OperationCanceledException>(() => library.Search("王", new CancellationToken(true)));
+        library.SaveText(file.RecordingId, "更新原文", null);
+        Assert.IsEmpty(library.Search("预算表"));
+        Assert.IsEmpty(library.Search("复核"));
+        Assert.AreEqual(file.MediaId, Open().Search("更新原文").Single().MediaId);
+    }
+
+    [TestMethod]
+    public void EarliestTimedSentenceWinsAndRerunsDoNotCrossTakeBoundaries()
+    {
+        var db = Open();
+        var first = Take("红杉树.wav") with { Contact = "红杉树", Text = "旧版原文" };
+        var second = Take("另一段.wav") with { RecordingId = first.RecordingId };
+        db.Import(first);
+        Assert.AreEqual(first.MediaId, db.Search("旧版原文").Single().MediaId);
+        db.Import(second);
+        Assert.IsEmpty(db.Search("旧版原文"));
+        var version = Version(first, "红杉树原稿",
+            new(1900, 2300, "红杉树后句", SpeechChannel.Microphone, TimingPrecision.Segment),
+            new(350, 900, "红杉树前句", SpeechChannel.Remote, TimingPrecision.Segment));
+        db.SaveVersion(version);
+        var hits = db.Search("红杉树");
+        Assert.HasCount(2, hits);
+        var match = hits.Single(h => h.MediaId == first.MediaId);
+        Assert.AreEqual(new LibraryHit(first.MediaId, "转写", "红杉树前句", 350, version.Id), match);
+        Assert.AreEqual("联系人", hits.Single(h => h.MediaId == second.MediaId).Field);
+        Assert.AreEqual(first.MediaId, db.Search("树原稿").Single().MediaId);
+        var other = Version(second, "第二段私有内容") with { Summary = "另一个摘要" };
+        db.SaveVersion(other);
+        db.SaveVersion(version with { Summary = "甲的摘要" });
+        Assert.AreEqual(version.Id, db.Search("甲的摘要").Single().VersionId);
+        Assert.AreEqual(second.MediaId, db.Search("另一个摘要").Single().MediaId);
+        var latest = Version(first, "新原文", new TranscriptLine(123, 456, "未知时间", SpeechChannel.Mixed, TimingPrecision.Unknown));
+        db.SaveVersion(latest);
+        db.SaveVersion(version with { Summary = "过时摘要" });
+        var reopened = Open();
+        foreach (string term in new[] { "过时摘要", "甲的摘要", "树原稿", "树前句", "旧版原文" })
+            Assert.IsEmpty(reopened.Search(term));
+        var untimed = reopened.Search("未知时间").Single();
+        Assert.IsNull(untimed.StartMs);
+        Assert.AreEqual(latest.Id, untimed.VersionId);
+        Assert.AreEqual(other.Id, reopened.Search("私有内容").Single().VersionId);
+    }
+
+    [TestMethod]
+    public void BookmarkChangesPreserveUnchangedNotesAndArchiveRemapsTheirMedia()
+    {
+        var db = Open();
+        var mark = TimeSpan.FromTicks(654321234);
+        var file = Take() with { Bookmarks = [TimeSpan.Zero, mark] };
+        db.Import(file);
+        Assert.AreEqual(65432L, db.Search("00:01:05.432").Single().StartMs);
+        db.SaveBookmarkNote(file.MediaId, mark, "签订合同");
+        Assert.AreEqual(65432L, db.Search("签订合同").Single().StartMs);
+        db.SaveBookmarkNote(file.MediaId, mark, "跟进合同");
+        db.SaveHistory(file.MediaId, TimeSpan.FromSeconds(2), new[] { TimeSpan.FromSeconds(1), mark });
+        Assert.IsEmpty(db.Search("签订合同"));
+        Assert.IsEmpty(db.Search("00:00:00"));
+        Assert.AreEqual("跟进合同", Open().BookmarkNotes(file.MediaId)[mark]);
+        string archive = Path.Combine(root.FullName, "backup.zip");
+        db.Backup(archive, new());
+        db.SaveBookmarkNote(file.MediaId, mark, null);
+        Assert.IsEmpty(db.Search("跟进合同"));
+        db.Restore(archive, Path.Combine(root.FullName, "restored"));
+        var copy = db.Query().Single(f => f.MediaId != file.MediaId);
+        Assert.AreEqual(new LibraryHit(copy.MediaId, "备注", "跟进合同", 65432, null), db.Search("跟进合同").Single());
+        db.SaveHistory(copy.MediaId, TimeSpan.Zero, []);
+        Assert.IsEmpty(db.Search("跟进合同"));
+        Assert.Throws<IOException>(() => db.SaveBookmarkNote(copy.MediaId, mark, "已过期"));
+    }
+
+    [TestMethod]
+    public void RenameRecycleRestoreAndPurgeUpdateAlreadyIndexedHits()
+    {
+        var db = Open();
+        var file = Take("原始文件.wav");
+        File.WriteAllBytes(file.Path, [1, 2, 3]);
+        file = file with { Missing = false, ModifiedTicks = File.GetLastWriteTimeUtc(file.Path).Ticks, Text = "测试原文" };
+        db.Import(file);
+        Assert.AreEqual(file.MediaId, db.Search("原始文件").Single().MediaId);
+        db.Rename(file, "改名文件.wav");
+        Assert.IsEmpty(db.Search("原始文件"));
+        Assert.AreEqual(file.MediaId, db.Search("改名文件").Single().MediaId);
+        db.Recycle(db.Query().Single());
+        Assert.IsEmpty(db.Search("测试原文"));
+        db.RestoreFile(db.Query(true).Single());
+        Assert.AreEqual(file.MediaId, db.Search("测试原文").Single().MediaId);
+        db.Recycle(db.Query().Single());
+        db.Purge(db.Query(true).Single());
+        Assert.IsEmpty(db.Search("改名文件"));
+        Assert.IsEmpty(db.Search("测试原文"));
+    }
+
+    [TestMethod]
+    public void RebuildRestoresLostTrigramsWithoutChangingSourceOrShortSearch()
+    {
+        var db = Open();
+        var file = Take() with { Text = "华东区项目" };
+        db.Import(file);
+        var expected = db.Search("东区项").Single();
+        Execute(db, "INSERT INTO library_fts(library_fts) VALUES('delete-all')");
+        Assert.IsEmpty(db.Search("东区项"));
+        Assert.AreEqual(expected, db.Search("东区").Single());
+        db.RebuildSearch();
+        Assert.AreEqual(expected, Open().Search("东区项").Single());
+        Assert.AreEqual(file.Text, db.Query().Single().Text);
+    }
+
+    [TestMethod]
+    public void LegacyBookmarksAcquireNullableNotesWithoutLosingTicks()
+    {
+        var db = Open();
+        var position = TimeSpan.FromTicks(9912321);
+        var file = Take() with { Bookmarks = [position] };
+        db.Import(file);
+        Execute(db, "ALTER TABLE bookmarks DROP COLUMN note; PRAGMA user_version=2;");
+        var migrated = Open();
+        Assert.IsEmpty(migrated.BookmarkNotes(file.MediaId));
+        migrated.SaveBookmarkNote(file.MediaId, position, "新版备注");
+        Assert.AreEqual(991L, migrated.Search("新版备注").Single().StartMs);
+        Assert.AreEqual(position, migrated.LoadHistory(file.MediaId).Bookmarks.Single());
+    }
+}

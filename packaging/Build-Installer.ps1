@@ -48,7 +48,7 @@ try {
         Copy-Item (Join-Path $bin "$name.dll") $module
         $pluginVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $module "$name.dll")).Version.ToString(3)
         $metadata = [ordered]@{ Name = "$name.zip"; PluginVersion = $pluginVersion; ApiMin = 1; ApiMax = 1;
-            Architecture = 'x64'; MinimumHost = $(if ($id -eq 'AI') { '1.6.0' } else { '1.4.0' }); Capability = $capabilities[$id] }
+            Architecture = 'x64'; MinimumHost = '1.6.0'; Capability = $capabilities[$id] }
         $plugins += $metadata
         [IO.File]::WriteAllText((Join-Path $module 'plugin.json'), ($metadata | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
         Copy-Item (Join-Path $root 'LICENSE') $module

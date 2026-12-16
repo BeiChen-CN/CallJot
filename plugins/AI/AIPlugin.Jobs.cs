@@ -55,7 +55,7 @@ internal sealed partial class AIPlugin
         var dialog = new ContentDialog { Title = "历史版本", Content = list, PrimaryButtonText = "查看", CloseButtonText = "取消" };
         if (await ShowAsync(dialog, token) != ContentDialogResult.Primary || list.SelectedIndex < 0) return;
         var version = versions[list.SelectedIndex];
-        workspace.ShowResult(file, version.Summary == null ? version.Text : $"摘要\r\n{version.Summary}\r\n\r\n转写原文\r\n{version.Text}");
+        workspace.ShowResult(file, version.Summary == null ? version.Text : $"摘要\r\n{version.Summary}\r\n\r\n转写原文\r\n{version.Text}", version.Id);
         workspace.Status($"{version.Created.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {version.Model}");
     }, showProgress: false);
 
@@ -202,7 +202,11 @@ internal sealed partial class AIPlugin
         string text = TranscriptQueue.Format(lines, split && file.Source is "微信" or "QQ" ? file.Contact : null);
         var version = new TranscriptVersion(job.Id, file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, job.Model, text, lines);
         workspace.ShowResult(file, text);
-        if (store != null) await Task.Run(() => store.SaveVersion(version), token);
+        if (store != null)
+        {
+            await Task.Run(() => store.SaveVersion(version), token);
+            workspace.ShowResult(file, text, version.Id);
+        }
         else if (text.Length > 0) await services.SaveTextAsync(file, text, null);
         queue.Update(job.Id, JobState.Complete, 100);
         Host?.RefreshLibrary();
@@ -234,7 +238,7 @@ internal sealed partial class AIPlugin
             var updates = ProgressFor<string>(token, workspace.AppendSummary);
             var summary = await LongSummary.GenerateAsync(new ModelClient(digest), digest, text, token, plan.SummaryPrompt, updates, bookmarks);
             token.ThrowIfCancellationRequested();
-            workspace.ShowResult(file, $"{digest.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}");
+            workspace.ShowResult(file, $"{digest.ActivePreset}\r\n{summary}\r\n\r\n转写原文\r\n{text}", store == null ? null : version.Id);
             if (store != null) await Task.Run(() => store.SaveVersion(version with { Summary = summary }), token);
             else await services.SaveTextAsync(file, text, summary);
             Host?.RefreshLibrary();

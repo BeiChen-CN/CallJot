@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window
         current = coordinator.Snapshot;
         InitializeComponent();
         shortcuts = new(HandleShortcut);
+        InitializeTranscript();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitle);
         DesktopWindow.Center(this, 1080, 780);
@@ -299,8 +300,7 @@ public sealed partial class MainWindow : Window
         foreach (CallView call in Calls.Children) call.ApplyStyle();
         RefreshEmptyArtwork();
         bool tiles = settings.LibraryTiles;
-        ListPanel.Visibility = tiles ? Visibility.Collapsed : Visibility.Visible;
-        Tiles.Visibility = tiles ? Visibility.Visible : Visibility.Collapsed;
+        SetSearchLayout(SearchResults.Visibility == Visibility.Visible, tiles);
         string layout = tiles ? "切换到列表" : "切换到卡片";
         ViewIcon.Glyph = tiles ? "\uE8FD" : "\uE80A";
         ToolTipService.SetToolTip(SwitchView, layout);
@@ -370,6 +370,7 @@ public sealed partial class MainWindow : Window
     private void InvokeNavigation(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         if (args.InvokedItemContainer?.Tag is "diagnose") OpenDiagnostics();
+        else if (activePage == TranscriptPage && args.InvokedItemContainer == LibraryItem) ReturnToLibrary();
     }
 
     private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -385,7 +386,9 @@ public sealed partial class MainWindow : Window
             pageMotion.Navigate(activePage, next);
             Motion.Reveal(PageTitle, offset: 6);
         }
+        if (activePage == TranscriptPage && next != TranscriptPage && plugins.IsActive(ExtensionId.VideoPlayer, activePlayer)) DetachPlayer();
         activePage = next;
+        if (dockVisible) ShowDock(true);
         UpdateShortcut();
         if (item == SettingsItem) RefreshStartup();
         if (item == PluginsItem) RefreshPlugins();
@@ -519,20 +522,42 @@ public sealed partial class MainWindow : Window
         FilterFiles();
     }
 
-    private void FilterFiles()
+    private async void FilterFiles()
     {
-        if (Tiles == null) return;
+        if (SearchResults == null) return;
+        activeSearch?.Cancel();
+        using var search = activeSearch = new();
         string query = Search.Text.Trim();
+        Dictionary<Guid, LibraryHit>? hits = null;
+        try
+        {
+            if (query.Length > 0 && Database is { } db)
+            {
+                await Task.Delay(150, search.Token);
+                hits = await Task.Run(() => db.Search(query, search.Token).ToDictionary(h => h.MediaId), search.Token);
+                if (search.IsCancellationRequested || exiting) return;
+            }
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception e) when (LibraryError(e))
+        {
+            if (search.IsCancellationRequested || exiting) return;
+            ShowError("全文检索暂不可用，已改用文件名搜索 · " + e.Message);
+        }
+        finally { if (activeSearch == search) activeSearch = null; }
         var status = Filter.SelectedIndex > 0 ? Filter.SelectedItem as string : null;
         var matches = query.Length == 0 && status == null ? recordings : Array.FindAll(recordings,
-            f => (status == null || f.Status == status) && f.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
-        Tiles.ItemsSource = Files.ItemsSource = SortOrder.SelectedIndex switch
+            f => (status == null || f.Status == status) && (hits?.ContainsKey(f.MediaId) ?? f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        var sorted = SortOrder.SelectedIndex switch
         {
             1 => matches.Reverse().ToArray(),
             2 => matches.OrderByDescending(f => f.Length).ToArray(),
             3 => matches.OrderByDescending(f => f.Bytes).ToArray(),
             _ => matches
         };
+        SetSearchLayout(hits != null, current.Settings.Appearance.LibraryTiles);
+        SearchResults.ItemsSource = hits == null ? null : sorted.Select(f => new SearchRow(f, hits[f.MediaId])).ToArray();
+        Tiles.ItemsSource = Files.ItemsSource = hits == null ? sorted : null;
         FileCount.Text = directoryFailed ? "—" : $"{matches.Length:N0} 条";
         TotalTime.Text = directoryFailed ? "—" : RecordingFile.FormatDuration(TimeSpan.FromTicks(matches.Sum(f => f.Playable ? f.Length!.Value.Ticks : 0)));
         TotalSize.Text = directoryFailed ? "—" : RecordingFile.FormatSize(matches.Sum(f => f.Missing ? 0 : f.Bytes));
@@ -715,6 +740,7 @@ public sealed partial class MainWindow : Window
     internal void PrepareExit()
     {
         exiting = true;
+        activeSearch?.Cancel();
         shortcuts.Dispose();
         var recovery = recoveryWindow?.Completion ?? Task.CompletedTask;
         recoveryWindow?.Close();

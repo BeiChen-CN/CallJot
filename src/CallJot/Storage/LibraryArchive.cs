@@ -18,7 +18,7 @@ internal sealed partial class LibraryDatabase
         TranscriptVersion[]? Versions = null);
     private sealed record ArchivedMedia(Guid MediaId, string Name, long Bytes, long ModifiedTicks, string Status,
         TimeSpan Resume, TimeSpan[] Bookmarks, bool Missing, TimeSpan? Length = null, string? OriginalName = null,
-        string? Sha256 = null);
+        string? Sha256 = null, Dictionary<long, string>? BookmarkNotes = null);
 
     private static readonly JsonSerializerOptions ArchiveJson = new()
     {
@@ -46,10 +46,14 @@ internal sealed partial class LibraryDatabase
                     var buffer = new byte[81920];
                     using var db = Open();
                     var versions = ReadVersions(db).ToLookup(v => v.RecordingId);
+                    var notes = ReadBookmarkNotes(db).ToLookup(n => n.MediaId);
                     var calls = Rows(db, null, false).Concat(Rows(db, null, true)).GroupBy(f => f.RecordingId).Select(group =>
                     {
                         var first = group.First();
-                        var media = group.Select(file => BackupMedia(zip, file, buffer)).ToArray();
+                        var media = group.Select(file => BackupMedia(zip, file, buffer) with
+                        {
+                            BookmarkNotes = notes.Contains(file.MediaId) ? notes[file.MediaId].ToDictionary(n => n.Ticks, n => n.Note) : null
+                        }).ToArray();
                         return new ArchivedCall(group.Key, first.Source, first.Created, media, first.Contact,
                             first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null);
                     }).ToArray();
@@ -115,6 +119,7 @@ internal sealed partial class LibraryDatabase
             var files = new List<RecordingFile>();
             var versions = new List<TranscriptVersion>();
             var mediaIds = new Dictionary<Guid, Guid>();
+            var notes = new Dictionary<Guid, Dictionary<long, string>>();
             var buffer = new byte[81920];
             if (Path.Exists(child)) throw new IOException("恢复目录已存在。");
             Directory.CreateDirectory(child);
@@ -127,6 +132,7 @@ internal sealed partial class LibraryDatabase
                     {
                         var mediaId = RestoreId(item.MediaId);
                         mediaIds.Add(item.MediaId, mediaId);
+                        if (item.BookmarkNotes != null) notes.Add(mediaId, item.BookmarkNotes);
                         string path = item.OriginalName == null
                             ? Path.Combine(child, UniqueArchiveName(item, names))
                             : Path.Combine(child, "Trash", mediaId.ToString("N"), item.Name);
@@ -160,7 +166,7 @@ internal sealed partial class LibraryDatabase
                         versions.Add(version with { Id = id, RecordingId = recordingId, MediaId = mediaIds[version.MediaId] });
                     }
                 }
-                ImportMany(files, versions);
+                ImportMany(files, versions, notes);
                 return settings;
             }
             catch
@@ -242,6 +248,9 @@ internal sealed partial class LibraryDatabase
                     throw new InvalidDataException("备份媒体记录或文件名无效。");
                 for (int i = 1; i < item.Bookmarks.Length; i++)
                     if (item.Bookmarks[i] <= item.Bookmarks[i - 1]) throw new InvalidDataException("备份书签重复或顺序无效。");
+                if (item.BookmarkNotes?.Any(n => string.IsNullOrWhiteSpace(n.Value) ||
+                    Array.BinarySearch(item.Bookmarks, TimeSpan.FromTicks(n.Key)) < 0) == true)
+                    throw new InvalidDataException("备份备注与书签不匹配。");
                 if (!item.Missing && zip != null)
                 {
                     ArchiveEntry(zip, MediaEntry(item), item.Bytes);

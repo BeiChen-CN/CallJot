@@ -38,6 +38,17 @@ public interface ITranscriptHost
     void RefreshLibrary();
 }
 
+public interface ITimelinePlayer
+{
+    void OpenAt(RecordingFile file, TimeSpan position);
+    event Action<Guid, TimeSpan>? PositionChanged;
+}
+
+public interface ITranscriptViewer
+{
+    void OpenTranscript(RecordingFile file, Guid? versionId = null);
+}
+
 public interface IAutomaticTranscriber
 {
     void EnqueueLocal(RecordingFile file);

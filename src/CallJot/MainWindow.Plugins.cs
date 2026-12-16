@@ -302,19 +302,34 @@ public sealed partial class MainWindow
     {
         if (activePlayer == null) return;
         activePlayer.VisibilityChanged -= ShowDock;
+        if (activePlayer is ITimelinePlayer timeline) timeline.PositionChanged -= ShowPosition;
         activePlayer.Notify -= ShowError;
         activePlayer.Shutdown();
         activePlayer = null;
         PlayerHost.Children.Clear();
-        DockSpace.Visibility = Visibility.Collapsed;
+        ShowDock(false);
     }
 
-    private void ShowDock(bool visible) => DockSpace.Visibility = visible && plugins.IsActive(ExtensionId.AudioPlayer, activePlayer)
-        ? Visibility.Visible : Visibility.Collapsed;
+    private bool dockVisible;
+    private void ShowDock(bool visible)
+    {
+        dockVisible = visible;
+        if (!visible) ClearPlayingLines();
+        bool audio = visible && plugins.IsActive(ExtensionId.AudioPlayer, activePlayer);
+        bool inlineVideo = visible && !audio && activePage == TranscriptPage &&
+            AppWindow.Presenter.Kind != Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
+        DockSpace.Height = inlineVideo ? Math.Clamp(Root.ActualHeight * .42, 246, 420) : 94;
+        PlayerHost.Height = inlineVideo ? DockSpace.Height : double.NaN;
+        DockSpace.Visibility = audio || inlineVideo ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetRow(PlayerHost, inlineVideo ? 2 : 1);
+        Grid.SetRowSpan(PlayerHost, inlineVideo ? 1 : 2);
+    }
 
-    private void OpenMedia(RecordingFile file)
+    private void OpenMedia(RecordingFile file, TimeSpan? position = null)
     {
         if (captureBusy) { ShowError("录制中，暂不可回放"); return; }
+        if (Settings.NetworkPolicy.Offline && Settings.NetworkPolicy.IsNetworkPath(file.Path)) { ShowError("完全离线模式下仅可回放本机文件。"); return; }
+        if (!file.Playable || !File.Exists(file.Path)) { ShowError("文件缺失或不可读取，请在录制库重新关联原文件。"); return; }
         var id = file.IsVideo ? ExtensionId.VideoPlayer : ExtensionId.AudioPlayer;
         if (!plugins.Enabled(id))
         {
@@ -330,11 +345,18 @@ public sealed partial class MainWindow
                 DetachPlayer();
                 activePlayer = player;
                 player.VisibilityChanged += ShowDock;
+                if (player is ITimelinePlayer timeline) timeline.PositionChanged += ShowPosition;
                 player.Notify += ShowError;
                 PlayerHost.Children.Add(player.View);
             }
             player.SetCaptureActive(false);
-            player.Open(file);
+            if (position == null) player.Open(file);
+            else if (player is ITimelinePlayer seekable) seekable.OpenAt(file, position.Value);
+            else
+            {
+                Nav.SelectedItem = PluginsItem;
+                ShowError("请更新对应播放器插件以使用逐句回听。");
+            }
         }
         catch (Exception ex) { DetachPlayer(); ShowError("播放器启动失败 · " + ex.GetBaseException().Message); }
     }
@@ -351,7 +373,8 @@ public sealed partial class MainWindow
         if (ai != null || !plugins.Enabled(ExtensionId.AI)) return;
         try
         {
-            var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI, new PluginServices(() => Database, () => { if (!exiting) ReloadList(); }));
+            var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI, new PluginServices(() => Database,
+                () => { if (!exiting) ReloadList(); }, (file, version) => _ = OpenTranscriptAsync(file, version)));
             plugin.Initialize(this, current.Settings.Ai, async settings =>
             {
                 if (!await Configure(current.Settings with { Ai = settings })) throw new IOException("请检查本机设置目录是否可写。");

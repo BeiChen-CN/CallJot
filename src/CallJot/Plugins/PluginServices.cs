@@ -6,11 +6,13 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed class PluginServices(Func<LibraryDatabase?>? library = null, Action? refresh = null) : IPluginServices, ITranscriptHost
+internal sealed class PluginServices(Func<LibraryDatabase?>? library = null, Action? refresh = null,
+    Action<RecordingFile, Guid?>? openTranscript = null) : IPluginServices, ITranscriptHost, ITranscriptViewer
 {
     internal static PluginServices Instance { get; } = new();
     public ITranscriptStore? Transcripts => library?.Invoke();
     public void RefreshLibrary() => refresh?.Invoke();
+    public void OpenTranscript(RecordingFile file, Guid? versionId) => openTranscript?.Invoke(file, versionId);
 
     public string DataDirectory => UserPaths.Data;
     public bool AnimationsEnabled => Appearance.Animations;

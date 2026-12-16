@@ -22,6 +22,8 @@ public sealed partial class MainWindow
         var button = (Button)sender;
         if (button.DataContext is not RecordingFile file || Database is not { } db) return;
         var menu = new MenuFlyout();
+        AddAction(menu, "查看逐字稿与导出", "\uE8A5", () => OpenTranscriptAsync(file));
+        AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
         if (file.Missing)
             AddAction(menu, "重新指定文件…", "\uE71B", async () =>
             {
@@ -51,6 +53,39 @@ public sealed partial class MainWindow
         menu.ShowAt(button);
     }
 
+    private async Task EditBookmarkNotes(LibraryDatabase db, RecordingFile file)
+    {
+        var marks = db.LoadHistory(file.MediaId).Bookmarks;
+        if (marks.Length == 0) { ShowError("请先在播放器或录制时添加书签。"); return; }
+        var notes = db.BookmarkNotes(file.MediaId);
+        var select = new ComboBox { Header = "书签时间", ItemsSource = marks.Select(t => $"{RecordingFile.FormatDuration(t)}.{t.Milliseconds:000}").ToArray(),
+            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var note = new TextBox { Header = "备注", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxLength = 2048,
+            Text = notes.GetValueOrDefault(marks[0]) ?? "" };
+        var body = new StackPanel { Spacing = 10, MinWidth = 320 };
+        body.Children.Add(select);
+        body.Children.Add(note);
+        int index = 0;
+        var edits = new Dictionary<TimeSpan, string>();
+        void Capture() => edits[marks[index]] = note.Text.Trim();
+        select.SelectionChanged += (_, _) =>
+        {
+            if (select.SelectedIndex < 0) return;
+            Capture();
+            index = select.SelectedIndex;
+            note.Text = edits.GetValueOrDefault(marks[index]) ?? notes.GetValueOrDefault(marks[index]) ?? "";
+        };
+        if (await ShowDialogAsync(new ContentDialog { Title = "书签备注", Content = body, PrimaryButtonText = "保存", CloseButtonText = "取消" })
+            != ContentDialogResult.Primary || exiting) return;
+        Capture();
+        await WriteLibrary(() => Task.Run(() =>
+        {
+            foreach (var (time, value) in edits)
+                if (value != (notes.GetValueOrDefault(time) ?? "")) db.SaveBookmarkNote(file.MediaId, time, value);
+        }));
+        FilterFiles();
+    }
+
     private void ShowLibraryMenu(object sender, RoutedEventArgs args)
     {
         var menu = new MenuFlyout();
@@ -59,6 +94,12 @@ public sealed partial class MainWindow
         menu.Items.Add(new MenuFlyoutSeparator());
         AddAction(menu, "备份资料库…", "\uE74E", db == null ? null : () => BackupLibrary(db));
         AddAction(menu, "从备份恢复…", "\uE777", db == null ? null : () => RestoreLibrary(db));
+        AddAction(menu, "重建搜索索引", "\uE721", db == null ? null : async () =>
+        {
+            await WriteLibrary(() => Task.Run(db.RebuildSearch));
+            FilterFiles();
+            ShowError("搜索索引已重建");
+        });
         AddAction(menu, "迁移诊断与回退", "\uE9D9", MigrationDiagnostics);
         menu.ShowAt((Button)sender);
     }

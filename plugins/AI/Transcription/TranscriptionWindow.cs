@@ -43,6 +43,9 @@ internal sealed class TranscriptionWindow
     private readonly Button manage = new();
     private readonly Button batch = new() { Content = "批量转写" };
     private readonly Button versions = new() { Content = "历史版本", IsEnabled = false };
+    private readonly Button review = new() { Content = "逐字稿", IsEnabled = false };
+    private RecordingFile? displayedFile;
+    private Guid? displayedVersion;
     private readonly ComboBox jobs = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "暂无任务" };
     private readonly Button retry = new() { Content = "重试", IsEnabled = false };
     private readonly TextBlock jobNote = Hint();
@@ -94,7 +97,11 @@ internal sealed class TranscriptionWindow
         inputs.Children.Add(Row(status, start, cancel));
         inputs.Children.Add(progress);
         var output = new StackPanel { Spacing = 10 };
-        output.Children.Add(Row(Heading("转写结果"), versions, copy, export));
+        output.Children.Add(Row(Heading("转写结果"), review, versions, copy, export));
+        review.Click += (_, _) =>
+        {
+            if (displayedFile != null && services is ITranscriptViewer viewer) viewer.OpenTranscript(displayedFile, displayedVersion);
+        };
         source.TextTrimming = TextTrimming.CharacterEllipsis;
         source.TextWrapping = TextWrapping.NoWrap;
         source.Visibility = Visibility.Collapsed;
@@ -281,8 +288,11 @@ internal sealed class TranscriptionWindow
         summary.Inlines.Clear();
     }
 
-    internal void ShowResult(RecordingFile file, string text)
+    internal void ShowResult(RecordingFile file, string text, Guid? versionId = null)
     {
+        displayedFile = file;
+        displayedVersion = versionId;
+        review.IsEnabled = versionId != null;
         outputFile = file.Name;
         source.Text = file.Name;
         source.Visibility = Visibility.Visible;

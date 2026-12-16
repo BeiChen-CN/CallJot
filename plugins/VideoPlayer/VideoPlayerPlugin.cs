@@ -12,7 +12,7 @@ using static CallJot.Plugins.VideoReview;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
+internal sealed partial class VideoPlayerPlugin : IPlayerPlugin, ITimelinePlayer
 {
     private readonly MediaPlayerElement video;
     private readonly Button back, play, goTo, mute, add, start, end, clear, fullScreen;
@@ -34,11 +34,12 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
     private VideoReview review = new(TimeSpan.Zero);
     private TimeSpan position;
     private double audibleVolume = 80;
-    private TimeSpan? pendingSeek;
+    private TimeSpan? openPosition, pendingSeek;
     private bool captureActive, pausedByUser, playing, ended, updating;
 
     public event Action<bool>? VisibilityChanged;
     public event Action<string>? Notify;
+    public event Action<Guid, TimeSpan>? PositionChanged;
     public FrameworkElement View { get; }
 
     private T Find<T>(string name) where T : FrameworkElement => View.FindName(name) as T
@@ -82,7 +83,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         help = (Flyout)Find<Button>("Help").Flyout;
 
         back.Click += (_, _) => Shutdown();
-        Find<Button>("Retry").Click += (_, _) => { if (file != null) Open(file); };
+        Find<Button>("Retry").Click += (_, _) => { if (file != null) OpenCore(file, openPosition); };
         play.Click += (_, _) => Toggle();
         Find<Button>("Previous").Click += (_, _) => Skip(-10);
         Find<Button>("Next").Click += (_, _) => Skip(10);
@@ -103,11 +104,24 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         dismiss.Tick += (_, _) => { dismiss.Stop(); notice.Visibility = Visibility.Collapsed; };
     }
 
-    public async void Open(RecordingFile recording)
+    public void Open(RecordingFile recording) => OpenCore(recording, null);
+    public void OpenAt(RecordingFile file, TimeSpan position) => OpenCore(file, position);
+
+    private async void OpenCore(RecordingFile recording, TimeSpan? startAt)
     {
         if (captureActive) { Notify?.Invoke("录制期间无法播放视频。"); return; }
+        if (startAt is { } target && player != null && file != null && file.MediaId == recording.MediaId && file.Path == recording.Path)
+        {
+            pausedByUser = false;
+            openPosition = target;
+            if (loading.IsActive) return;
+            CancelDrag(false);
+            SeekAndPlay(target);
+            return;
+        }
         if (file != null) Shutdown();
         file = recording;
+        openPosition = startAt;
         pausedByUser = false;
         Find<TextBlock>("Title").Text = recording.Name;
         ToolTipService.SetToolTip(Find<TextBlock>("Title"), recording.Path);
@@ -119,7 +133,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         state.Text = "正在打开";
         View.Visibility = Visibility.Visible;
         VisibilityChanged?.Invoke(true);
-        back.Focus(FocusState.Programmatic);
+        if (!startAt.HasValue) back.Focus(FocusState.Programmatic);
         MediaPlayer? current = null;
         try
         {
@@ -152,7 +166,10 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
                         ended = pausedByUser = false;
                         SetPlaying(true);
                         break;
-                    case MediaPlaybackState.Paused: SetPlaying(false); break;
+                    case MediaPlaybackState.Paused:
+                        SetPlaying(false);
+                        SyncPosition();
+                        break;
                     case MediaPlaybackState.Buffering: state.Text = "正在缓冲"; break;
                 }
             });
@@ -186,10 +203,28 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         }
         loading.IsActive = false;
         SetReady(true);
-        SetRate();
-        if (history != null && history.Resume > TimeSpan.Zero) Seek(history.Resume);
-        if (!pausedByUser) Start(); else SetPlaying(false);
-        if (!pausedByUser && !Choosing) video.Focus(FocusState.Programmatic);
+        SetRate(false);
+        if (openPosition is { } target) SeekAndPlay(target);
+        else
+        {
+            if (history != null && history.Resume > TimeSpan.Zero) Seek(history.Resume);
+            else Display(TimeSpan.Zero);
+            if (player != current) return;
+            if (!pausedByUser) Start(); else SetPlaying(false);
+            if (!pausedByUser && !Choosing) video.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void SeekAndPlay(TimeSpan target)
+    {
+        if (!seekBar.IsEnabled)
+        {
+            Pause();
+            ShowNotice("此视频不支持定位，无法跳转到所选时间。");
+            return;
+        }
+        Seek(target);
+        if (!pausedByUser && !ended) Start();
     }
 
     private void SetReady(bool ready)
@@ -205,12 +240,12 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         updating = false;
         if (!ready) Find<FontIcon>("PlayIcon").Glyph = "\uE768";
         Find<TextBlock>("Duration").Text = Timestamp(review.Duration);
-        Display(TimeSpan.Zero);
+        Display(TimeSpan.Zero, false);
         UpdateBookmarks();
         UpdateLoop();
     }
 
-    private void SetRate()
+    private void SetRate(bool publish = true)
     {
         if (player == null || loading.IsActive || rate.SelectedIndex < 0) return;
         double speed = .5 + rate.SelectedIndex * .25;
@@ -220,6 +255,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
             if (speed == 1 || session.IsSupportedPlaybackRateRange(speed, speed))
             {
                 session.PlaybackRate = speed;
+                if (publish) SyncPosition();
                 return;
             }
         }
@@ -276,7 +312,14 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         try { player.Pause(); }
         catch (Exception ex) when (MediaError(ex)) { Fail(ex.Message); return; }
         SetPlaying(false);
+        SyncPosition();
         SaveHistory();
+    }
+
+    private void SyncPosition()
+    {
+        if (player == null || loading.IsActive || dragging != null) return;
+        Display(pendingSeek.HasValue || ended ? position : player.PlaybackSession.Position);
     }
 
     private void Tick()
@@ -340,6 +383,7 @@ internal sealed partial class VideoPlayerPlugin : IPlayerPlugin
         if (file == null) return;
         Release();
         file = null;
+        openPosition = null;
         View.Visibility = Visibility.Collapsed;
         VisibilityChanged?.Invoke(false);
     }

@@ -82,7 +82,7 @@ internal sealed partial class PlayerDock
     private void DrawCursor()
     {
         if (total <= 0) return;
-        double x = Wave.ActualWidth * position / total;
+        double x = Wave.ActualWidth * position.TotalSeconds / total;
         PlayedClip.Rect = new(0, 0, x, Wave.ActualHeight);
         CursorOffset.X = Math.Max(0, x - 1);
     }
@@ -100,11 +100,11 @@ internal sealed partial class PlayerDock
         }
         if (a.HasValue)
         {
-            Pin(a.Value, 3, Wave.ActualHeight, 1);
+            Pin(a.Value.TotalSeconds, 3, Wave.ActualHeight, 1);
             if (b.HasValue)
             {
-                Pin(b.Value, 3, Wave.ActualHeight, 1);
-                Pin(a.Value, (b.Value - a.Value) * scale, Wave.ActualHeight, .16);
+                Pin(b.Value.TotalSeconds, 3, Wave.ActualHeight, 1);
+                Pin(a.Value.TotalSeconds, (b.Value - a.Value).TotalSeconds * scale, Wave.ActualHeight, .16);
             }
         }
         if (history != null)

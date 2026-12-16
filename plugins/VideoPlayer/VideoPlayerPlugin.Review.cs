@@ -68,16 +68,19 @@ internal sealed partial class VideoPlayerPlugin
         video.Focus(FocusState.Programmatic);
     }
 
-    private void Display(TimeSpan target)
+    private void Display(TimeSpan target, bool publish = true)
     {
         if (target < TimeSpan.Zero) target = TimeSpan.Zero;
         if (review.Duration > TimeSpan.Zero && target > review.Duration) target = review.Duration;
         position = target;
         elapsed.Text = Timestamp(target);
-        if (!seekBar.IsEnabled) return;
-        updating = true;
-        seekBar.Value = target.TotalSeconds;
-        updating = false;
+        if (seekBar.IsEnabled)
+        {
+            updating = true;
+            seekBar.Value = target.TotalSeconds;
+            updating = false;
+        }
+        if (publish && file != null) PositionChanged?.Invoke(file.MediaId, target);
     }
 
     private void Seek(TimeSpan target)
@@ -94,24 +97,25 @@ internal sealed partial class VideoPlayerPlugin
             SetPlaying(false);
         }
         else if (!playing) SetPlaying(false);
-        Display(target);
-        RequestSeek(player.PlaybackSession, target);
+        if (RequestSeek(player.PlaybackSession, target)) Display(target);
     }
 
     // Keep one native seek in flight. Repeated arrow presses update the displayed destination
     // immediately, and SeekCompleted submits only the latest destination to the decoder.
-    private void RequestSeek(MediaPlaybackSession session, TimeSpan target)
+    private bool RequestSeek(MediaPlaybackSession session, TimeSpan target)
     {
-        if (pendingSeek != null || target == session.Position) return;
+        if (pendingSeek != null || target == session.Position) return true;
         pendingSeek = target;
-        try { session.Position = target; }
+        try { session.Position = target; return true; }
         catch (Exception ex) when (MediaError(ex))
         {
             pendingSeek = null;
-            Display(session.Position);
+            ended = false;
             review.Clear();
             UpdateLoop();
+            Pause();
             ShowNotice("无法定位到此处 · " + ex.Message);
+            return false;
         }
     }
 
@@ -137,6 +141,7 @@ internal sealed partial class VideoPlayerPlugin
         seekBar.Value = target.TotalSeconds;
         updating = false;
         elapsed.Text = previewTime.Text;
+        if (file != null) PositionChanged?.Invoke(file.MediaId, target);
         args.Handled = true;
     }
 
@@ -180,7 +185,7 @@ internal sealed partial class VideoPlayerPlugin
         dragging = null;
         scrubArea.ReleasePointerCaptures();
         bubble.Visibility = Visibility.Collapsed;
-        Display(position);
+        Display(position, restore);
         if (restore && resumeDrag) Start(); else SetPlaying(false);
     }
 

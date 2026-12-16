@@ -39,12 +39,17 @@ internal sealed partial class PlayerDock
     private IPlaybackHistory? history;
     private CancellationTokenSource? loading;
     private string? path;
-    private bool captureActive, playing, ready, updating, ended, expanded, scrubbing;
-    private double total, position, volume = .8, speed = 1;
+    private Guid mediaId;
+    private TimeSpan duration, position;
+    private TimeSpan? openPosition, pendingSeek;
+    private bool captureActive, pausedByUser, playing, ready, updating, ended, expanded, scrubbing;
+    private double total => duration.TotalSeconds;
+    private double volume = .8, speed = 1;
     private long checkpoint;
-    private double? a, b;
+    private TimeSpan? a, b;
     internal event Action<bool>? VisibilityChanged;
     internal event Action<string>? Notify;
+    internal event Action<Guid, TimeSpan>? PositionChanged;
 
     internal PlayerDock(IPluginServices services)
     {
@@ -129,15 +134,27 @@ internal sealed partial class PlayerDock
         PlayButton.CenterPoint = new(22, 22, 0);
     }
 
-    internal async void Open(RecordingFile file)
+    internal async void Open(RecordingFile file, TimeSpan? startAt = null)
     {
         if (captureActive) { Notify?.Invoke("录音期间已暂停回放，结束录音后可继续播放。"); return; }
-        if (file.Length is not { } duration || duration <= TimeSpan.Zero) return;
-        if (file.Path == path) { Toggle(); return; }
+        if (file.Length is not { } length || length <= TimeSpan.Zero) return;
+        if (startAt.HasValue && expanded) SetExpanded(false, false);
+        if (file.MediaId == mediaId && file.Path == path)
+        {
+            if (startAt is not { } target) { Toggle(); return; }
+            pausedByUser = false;
+            if (!ready) { openPosition = target; return; }
+            CancelScrubbing();
+            Seek(target);
+            if (!ended && (!playing || player?.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)) Start();
+            return;
+        }
         Release();
         var token = (loading = new()).Token;
         path = file.Path;
-        total = duration.TotalSeconds;
+        mediaId = file.MediaId;
+        openPosition = startAt;
+        duration = length;
         TrackName.Text = file.Name;
         Help.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(TrackName, file.Path);
@@ -149,7 +166,7 @@ internal sealed partial class PlayerDock
         SeekBar.Maximum = total;
         updating = false;
         Duration.Text = Clock(total);
-        SetPosition(0);
+        SetPosition(TimeSpan.Zero);
         try
         {
             var storage = await StorageFile.GetFileFromPathAsync(file.Path);
@@ -168,17 +185,26 @@ internal sealed partial class PlayerDock
             current.MediaOpened += (_, _) => queue.TryEnqueue(() =>
             {
                 if (player != current) return;
+                var target = openPosition;
+                openPosition = null;
                 SetReady(true);
-                Seek(history?.Resume.TotalSeconds ?? 0);
-                if (!captureActive) Start(); else State.Text = "录音中，回放已暂停";
-                PlayButton.Focus(FocusState.Programmatic);
+                Seek(target ?? history?.Resume ?? TimeSpan.Zero);
+                if (player != current) return;
+                if (!captureActive && !pausedByUser && !ended) Start();
+                if (!target.HasValue && !pausedByUser) PlayButton.Focus(FocusState.Programmatic);
+            });
+            current.PlaybackSession.SeekCompleted += (_, _) => queue.TryEnqueue(() =>
+            {
+                if (player != current || pendingSeek is not { } requested) return;
+                pendingSeek = null;
+                if (requested != position) RequestSeek(current.PlaybackSession, position);
             });
             current.MediaEnded += (_, _) => queue.TryEnqueue(() =>
             {
-                if (player != current || !ready) return;
-                if (a.HasValue && b.HasValue && playing) { Seek(a.Value); Start(); return; }
+                if (player != current || !ready || !playing || pendingSeek.HasValue) return;
+                if (a.HasValue && b.HasValue) { Seek(a.Value); Start(); return; }
                 ended = true;
-                SetPosition(total);
+                SetPosition(duration);
                 StopClock();
                 State.Text = "播放完毕";
                 Save();
@@ -212,14 +238,16 @@ internal sealed partial class PlayerDock
     internal void SetCaptureActive(bool busy)
     {
         captureActive = busy;
-        if (busy && playing) Pause();
+        if (busy && path != null) Pause();
         if (ready && !playing) State.Text = busy ? "录音中，回放已暂停" : "已暂停";
     }
 
     private void Start()
     {
         if (!ready || player == null || captureActive) return;
-        if (ended || position >= total) Seek(a ?? 0);
+        if (ended || position >= duration) Seek(a ?? TimeSpan.Zero);
+        if (player == null) return;
+        pausedByUser = false;
         player.PlaybackSession.PlaybackRate = speed;
         player.Play();
         playing = true;
@@ -238,10 +266,12 @@ internal sealed partial class PlayerDock
 
     internal void Pause()
     {
+        pausedByUser = true;
         if (!playing || player == null) return;
         player.Pause();
         StopClock();
         State.Text = "已暂停";
+        SyncPosition();
         Save();
     }
 
@@ -249,7 +279,13 @@ internal sealed partial class PlayerDock
     private void PlayPause(object sender, RoutedEventArgs args) => Toggle();
     private void Forward(object sender, RoutedEventArgs args) => Jump(10);
     private void Backward(object sender, RoutedEventArgs args) => Jump(-10);
-    private void Jump(int delta) => Seek(Math.Clamp(position + delta, a ?? 0, b ?? total));
+    private void Jump(int delta)
+    {
+        var target = position + TimeSpan.FromSeconds(delta);
+        if (a is { } start && target < start) target = start;
+        if (b is { } end && target >= end) target = end - TimeSpan.FromMilliseconds(1);
+        Seek(target);
+    }
     private void ClosePlayer(object sender, RoutedEventArgs args) => Shutdown();
 
     internal void Shutdown()
@@ -260,8 +296,16 @@ internal sealed partial class PlayerDock
         VisibilityChanged?.Invoke(false);
     }
 
+    private void CancelScrubbing()
+    {
+        if (!scrubbing) return;
+        scrubbing = false;
+        ScrubArea.ReleasePointerCaptures();
+    }
+
     private void Release()
     {
+        CancelScrubbing();
         if (ready) Save();
         StopClock();
         loading?.Cancel();
@@ -274,7 +318,9 @@ internal sealed partial class PlayerDock
         source = null;
         history = null;
         path = null;
-        ready = ended = scrubbing = false;
+        mediaId = default;
+        openPosition = pendingSeek = null;
+        ready = ended = pausedByUser = false;
         peaks = [];
         Envelope.Data = Played.Data = null;
         Pins.Children.Clear();
@@ -285,7 +331,7 @@ internal sealed partial class PlayerDock
     private void Save()
     {
         if (history == null) return;
-        history.Resume = ended ? TimeSpan.Zero : TimeSpan.FromSeconds(position);
+        history.Resume = ended ? TimeSpan.Zero : position;
         try { history.Save(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -295,33 +341,64 @@ internal sealed partial class PlayerDock
 
     private void Tick()
     {
-        if (!playing || player == null || scrubbing) return;
-        double now = player.PlaybackSession.Position.TotalSeconds;
+        if (!playing || player == null || scrubbing || pendingSeek.HasValue) return;
+        var now = player.PlaybackSession.Position;
         if (a.HasValue && now >= b) Seek(a.Value);
-        else SetPosition(Math.Clamp(now, 0, total));
+        else SetPosition(Clamp(now));
         if (Environment.TickCount64 - checkpoint >= 10000) { checkpoint = Environment.TickCount64; Save(); }
     }
 
     private static string Clock(double seconds) => RecordingFile.FormatDuration(TimeSpan.FromSeconds(seconds));
-    private void SetPosition(double seconds)
+    private TimeSpan Clamp(TimeSpan target) => target < TimeSpan.Zero ? TimeSpan.Zero : target > duration ? duration : target;
+
+    private void SyncPosition()
     {
-        if ((int)position != (int)seconds || Elapsed.Text.Length == 0 || seconds == 0) Elapsed.Text = Clock(seconds);
-        position = seconds;
-        updating = true;
-        SeekBar.Value = position;
-        updating = false;
-        DrawCursor();
+        if (player == null || !ready) return;
+        SetPosition(pendingSeek.HasValue || ended || scrubbing ? position : Clamp(player.PlaybackSession.Position));
     }
 
-    private void Seek(double target)
+    private void SetPosition(TimeSpan target)
+    {
+        if ((long)position.TotalSeconds != (long)target.TotalSeconds || target == TimeSpan.Zero)
+            Elapsed.Text = RecordingFile.FormatDuration(target);
+        position = target;
+        updating = true;
+        SeekBar.Value = position.TotalSeconds;
+        updating = false;
+        DrawCursor();
+        if (ready) PositionChanged?.Invoke(mediaId, position);
+    }
+
+    private void Seek(double seconds) => Seek(TimeSpan.FromSeconds(seconds));
+
+    private void Seek(TimeSpan target)
     {
         if (!ready || player == null) return;
-        target = Math.Clamp(target, 0, total);
-        if (b.HasValue && (target < a || target > b)) ResetLoop();
-        ended = false;
-        player.PlaybackSession.Position = TimeSpan.FromSeconds(target);
-        SetPosition(target);
-        if (!playing) State.Text = captureActive ? "录音中，回放已暂停" : "已暂停";
+        target = Clamp(target);
+        if (b.HasValue && (target < a || target >= b)) ResetLoop();
+        ended = target == duration;
+        if (ended)
+        {
+            if (playing) player.Pause();
+            StopClock();
+            State.Text = "播放完毕";
+        }
+        else if (!playing) State.Text = captureActive ? "录音中，回放已暂停" : "已暂停";
+        RequestSeek(player.PlaybackSession, target);
+        if (ready) SetPosition(target);
+    }
+
+    // Only submit the latest destination once the previous native seek has settled.
+    private void RequestSeek(MediaPlaybackSession session, TimeSpan target)
+    {
+        if (pendingSeek.HasValue || target == session.Position) return;
+        if (!session.CanSeek) { Fail("此录音不支持定位。"); return; }
+        pendingSeek = target;
+        try { session.Position = target; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            Fail("无法定位到此处 · " + ex.Message);
+        }
     }
 
     private void SeekChanged(object sender, RangeBaseValueChangedEventArgs args)
@@ -333,7 +410,9 @@ internal sealed partial class PlayerDock
     {
         if (sender is not ComboBox { SelectedIndex: >= 0 and <= 6 } combo) return;
         speed = .5 + .25 * combo.SelectedIndex;
-        if (ready && player != null) player.PlaybackSession.PlaybackRate = speed;
+        if (!ready || player == null) return;
+        player.PlaybackSession.PlaybackRate = speed;
+        SyncPosition();
     }
 
     private void VolumeChanged(object sender, RangeBaseValueChangedEventArgs args)
@@ -345,19 +424,19 @@ internal sealed partial class PlayerDock
 
     private void SetStart(object sender, RoutedEventArgs args)
     {
-        if (total - position < .25) { LoopStatus.Text = "请将 A 点设在结束前至少 0.25 秒"; return; }
+        if (duration - position < TimeSpan.FromMilliseconds(250)) { LoopStatus.Text = "请将 A 点设在结束前至少 0.25 秒"; return; }
         a = position;
         b = null;
         ClearRegion.IsEnabled = true;
-        LoopStatus.Text = $"A {Clock(position)} · 请选择结束位置";
+        LoopStatus.Text = $"A {RecordingFile.FormatDuration(position)} · 请选择结束位置";
         DrawPins();
     }
 
     private void SetEnd(object sender, RoutedEventArgs args)
     {
-        if (!a.HasValue || position - a < .25) { LoopStatus.Text = "请先设置 A 点，B 点至少晚 0.25 秒"; return; }
+        if (!a.HasValue || position - a.Value < TimeSpan.FromMilliseconds(250)) { LoopStatus.Text = "请先设置 A 点，B 点至少晚 0.25 秒"; return; }
         b = position;
-        LoopStatus.Text = $"循环 {Clock(a.Value)} – {Clock(b.Value)}";
+        LoopStatus.Text = $"循环 {RecordingFile.FormatDuration(a.Value)} – {RecordingFile.FormatDuration(position)}";
         DrawPins();
         Seek(a.Value);
     }
@@ -373,7 +452,7 @@ internal sealed partial class PlayerDock
 
     private void Bookmark(object sender, RoutedEventArgs args)
     {
-        if (history == null || !history.Add(TimeSpan.FromSeconds(position)))
+        if (history == null || !history.Add(position))
         {
             Help.Text = history == null ? "无法读取书签" : "该位置已有书签或已到结尾";
             Help.Visibility = Visibility.Visible;
@@ -395,7 +474,7 @@ internal sealed partial class PlayerDock
             string label = Clock(mark.TotalSeconds) + $".{mark.Milliseconds / 100}";
             var group = new StackPanel { Orientation = Orientation.Horizontal };
             var jump = new Button { Content = label };
-            jump.Click += (_, _) => Seek(mark.TotalSeconds);
+            jump.Click += (_, _) => Seek(mark);
             var delete = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 } };
             AutomationProperties.SetName(delete, "删除书签 " + label);
             ToolTipService.SetToolTip(delete, "删除书签");
