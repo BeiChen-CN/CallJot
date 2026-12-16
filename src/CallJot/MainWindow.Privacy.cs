@@ -35,6 +35,8 @@ public sealed partial class MainWindow
     {
         if (shielded || exiting) return;
         shielded = true;
+        reviewFlow?.Cancel();
+        grouping?.Cancel();
         inactivity.Stop();
         activeSearch?.Cancel();
         openRequest++;

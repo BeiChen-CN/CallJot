@@ -74,7 +74,7 @@ public sealed partial class MainWindow
             await Configure(current.Settings with { Vault = Values() });
     }
 
-    private async Task ExportDraftAsync(RecordingFile file, TranscriptVersion selected, string extension)
+    private async Task<bool> ExportDraftAsync(RecordingFile file, TranscriptVersion selected, string extension)
     {
         bool vault = extension == "vault";
         string format = vault ? ".md" : extension;
@@ -84,7 +84,7 @@ public sealed partial class MainWindow
         {
             await ConfigureVaultAsync();
             target = current.Settings.Vault;
-            if (target.Folder.Length == 0 || exiting || shielded) return;
+            if (target.Folder.Length == 0 || exiting || shielded) return false;
         }
         var options = new StackPanel { Spacing = 7, Width = 395 };
         CheckBox Add(string label, bool value = true)
@@ -122,7 +122,7 @@ public sealed partial class MainWindow
         var db = Database;
         while (!shielded && !exiting)
         {
-            if (await ShowDialogAsync(choose) != ContentDialogResult.Primary || exiting || shielded) return;
+            if (await ShowDialogAsync(choose) != ContentDialogResult.Primary || exiting || shielded) return false;
             var selection = new ExportOptions
             {
                 Metadata = meta.IsChecked == true, IncludeSummary = summary.IsChecked == true, IncludeNotes = notes.IsChecked == true,
@@ -133,7 +133,7 @@ public sealed partial class MainWindow
                 Speakers = speaker.SelectedIndex > 0 ? new HashSet<string> { speakers[speaker.SelectedIndex - 1] } : null
             };
             var draft = await Task.Run(() => Draft(db, file, selected, format, selection));
-            if (shielded || exiting) return;
+            if (shielded || exiting) return false;
             var editor = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 282, Text = draft.Text, IsSpellCheckEnabled = false };
             if (editor.Text.ReplaceLineEndings("\n") != draft.Text.ReplaceLineEndings("\n"))
                 throw new InvalidDataException("预览无法完整显示文本，请缩小区间。未写入文件。");
@@ -162,13 +162,13 @@ public sealed partial class MainWindow
                 CloseButtonText = "取消", Content = previewBody };
             var decision = await ShowDialogAsync(preview);
             if (decision == ContentDialogResult.Secondary) continue;
-            if (decision != ContentDialogResult.Primary || exiting || shielded) return;
+            if (decision != ContentDialogResult.Primary || exiting || shielded) return false;
             var edited = draft.Edited(editor.Text.ReplaceLineEndings("\n"));
             string? saved = null;
             if (vault || format == ".md" && edited.Images.Count > 0)
             {
                 string? destination = vault ? target.Folder : await PickFolder("在此处创建图文笔记目录");
-                if (destination == null || shielded || exiting) return;
+                if (destination == null || shielded || exiting) return false;
                 var folder = target with { Enabled = true, Folder = destination };
                 await WriteLibrary(async () => saved = await Task.Run(() => ReportWriter.Archive(folder, file, selected, edited)));
             }
@@ -177,13 +177,14 @@ public sealed partial class MainWindow
                 var picker = new FileSavePicker { SuggestedFileName = $"通话记录-{file.Created:yyyyMMdd-HHmmss}" };
                 picker.FileTypeChoices.Add(format[1..].ToUpperInvariant(), new List<string> { format });
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-                if (await picker.PickSaveFileAsync() is not { } picked || exiting || shielded) return;
+                if (await picker.PickSaveFileAsync() is not { } picked || exiting || shielded) return false;
                 saved = picked.Path;
                 if (!Path.GetExtension(saved).Equals(format, StringComparison.OrdinalIgnoreCase)) throw new IOException("请使用所选格式的扩展名。");
                 await WriteLibrary(() => Task.Run(() => ReportWriter.Write(saved, edited)));
             }
             if (!exiting && !shielded) ShowError("已导出 · " + saved);
-            return;
+            return true;
         }
+        return false;
     }
 }

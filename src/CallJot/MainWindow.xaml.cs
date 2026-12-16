@@ -203,6 +203,8 @@ public sealed partial class MainWindow : Window
         captureBusy = busy;
         if (busy) clipExport?.Cancel();
         if (busy) compression?.Cancel();
+        if (busy) reviewFlow?.Cancel();
+        if (busy) grouping?.Cancel();
         activePlayer?.SetCaptureActive(busy);
         idle = snapshot.Phase switch
         {
@@ -296,10 +298,13 @@ public sealed partial class MainWindow : Window
             captionSource = source;
             var buffer = source.Captions = new Audio.CaptionBuffer();
             island.Caption = "等待语音…";
+            int dropped = 0;
             var display = new Progress<string>(text =>
             {
                 if (captionCancel != cancel || exiting) return;
-                island.Caption = text;
+                int gaps = buffer.Dropped;
+                island.Caption = (gaps > dropped ? $"[跳过 {(gaps - dropped) * 3} 秒] " : "") + text;
+                dropped = gaps;
                 captionUntil = Environment.TickCount64 + 5400;
             });
             await Task.Run(() => engine.RecognizeAsync(buffer.Read(cancel.Token), display, cancel.Token), cancel.Token);
@@ -974,6 +979,8 @@ public sealed partial class MainWindow : Window
     {
         exiting = true;
         StopCaptions();
+        reviewFlow?.Cancel();
+        grouping?.Cancel();
         compressionTimer.Stop();
         compression?.Cancel();
         inactivity.Stop();

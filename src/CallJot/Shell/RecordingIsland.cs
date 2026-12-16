@@ -715,7 +715,14 @@ internal sealed class RecordingIsland : IDisposable
             if (model.Caption is { } caption && model.warning == null && model.notice == null)
             {
                 float width = open ? 294 : Style == IslandStyle.Compact ? 108 : 168;
-                g.DrawString(caption, label, Ink, new RectangleF(-width / 2, open ? -41 : -15, width, open ? 40 : 30), align);
+                int newline = caption.IndexOf('\n');
+                if (newline < 0) g.DrawString(caption, label, Ink, new RectangleF(-width / 2, open ? -41 : -15, width, open ? 40 : 30), align);
+                else
+                {
+                    float top = open ? -41 : -17;
+                    g.DrawString(caption[..newline], label, Ink, new RectangleF(-width / 2, top, width, 17), align);
+                    g.DrawString(caption[(newline + 1)..], label, secondary, new RectangleF(-width / 2, top + 17, width, 17), align);
+                }
                 if (!open) return;
                 PaintButtons(g, model);
                 return;

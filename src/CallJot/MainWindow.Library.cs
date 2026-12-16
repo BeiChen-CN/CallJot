@@ -75,7 +75,7 @@ public sealed partial class MainWindow
         menu.ShowAt(button);
     }
 
-    private async Task ManageLabels(LibraryDatabase db, RecordingFile file)
+    private async Task<bool> ManageLabels(LibraryDatabase db, RecordingFile file)
     {
         var title = new TextBox { Header = "录制标题", PlaceholderText = file.Name, Text = file.Title ?? "", MaxLength = 128 };
         var tags = new TextBox { Header = "标签 · 用逗号分隔", Text = file.Tags };
@@ -105,9 +105,10 @@ public sealed partial class MainWindow
             try { Read().Normalize(); }
             catch (ArgumentException e) { args.Cancel = true; info.Text = e.Message; }
         };
-        if (await ShowDialogAsync(editor) != ContentDialogResult.Primary || exiting) return;
+        if (await ShowDialogAsync(editor) != ContentDialogResult.Primary || exiting || shielded) return false;
         var values = Read();
         await ChangeFile(() => db.SetLabels(file, values), "已更新录制信息");
+        return true;
     }
 
     private async Task EditBookmarkNotes(LibraryDatabase db, RecordingFile file)

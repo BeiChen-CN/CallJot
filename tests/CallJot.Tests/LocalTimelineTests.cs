@@ -170,6 +170,49 @@ public class LocalTimelineTests
     private static SegmentData Segment(string text, int start, int end) => new(text, TimeSpan.FromMilliseconds(start),
         TimeSpan.FromMilliseconds(end), 0, 0, 0, 0, "zh", []);
 
+    [TestMethod]
+    public void AnonymousGroupingKeepsUncertainIntervalsUnknownAndNeverOverwritesNames()
+    {
+        string path = Stereo(16000, i => (int)(9000 * Math.Sin(2 * Math.PI * 300 * i / 16000)), _ => 0);
+        var file = CallJot.Storage.RecordingStore.Read(new FileInfo(path));
+        var main = new TranscriptLine(0, 1100, "一", SpeechChannel.Remote, TimingPrecision.Segment);
+        var shortLine = new TranscriptLine(1200, 1300, "二", SpeechChannel.Remote, TimingPrecision.Segment);
+        var named = shortLine with { Id = Guid.NewGuid(), DisplayName = "已确认" };
+        var draft = new TranscriptVersion(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.Now, "Base", "一二", [main, shortLine, named]);
+        var result = SpeakerGroups.Analyze(file, draft, default);
+        Assert.AreEqual("说话人 1", result[main.Id]);
+        Assert.AreEqual("未知", result[shortLine.Id]);
+        Assert.IsFalse(result.ContainsKey(named.Id));
+    }
+
+    private sealed class Captions : IProgress<string>
+    {
+        internal List<string> Values { get; } = [];
+        public void Report(string value) => Values.Add(value);
+    }
+
+    [TestMethod]
+    public async Task BilingualModeUsesSameLocalSamplesAndNoImplicitTranslation()
+    {
+        static async IAsyncEnumerable<float[]> Audio()
+        {
+            await Task.Yield();
+            yield return [0.1f, 0.5f];
+        }
+        var source = new Factory((_, _) => new[] { Segment("会议", 0, 1) });
+        var translator = new Factory((_, data) =>
+        {
+            Assert.AreEqual(.5f, data.Span[1]);
+            return new[] { Segment("Meeting", 0, 1) };
+        });
+        var captions = new Captions();
+        var engine = new LocalTranscriber(backends: source);
+        await engine.CaptionAsync(Audio(), captions, default, false, translator);
+        Assert.AreEqual(0, translator.Slices);
+        await engine.CaptionAsync(Audio(), captions, default, true, translator);
+        CollectionAssert.AreEqual(new[] { "会议", "会议", "会议\nMeeting" }, captions.Values);
+    }
+
     private sealed class ProgressLog : IProgress<int>
     {
         internal List<int> Values { get; } = [];

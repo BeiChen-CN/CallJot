@@ -34,6 +34,7 @@ public sealed record ModelSettings
     public bool NormalizeSpeech { get; init; }
     public int LocalConcurrency { get; init; } = 1;
     public bool DenoiseSpeech { get; init; }
+    public bool BilingualCaptions { get; init; }
 
     // Legacy settings selected exactly one service. Never copy its key to the other one.
     public ModelService Service(ModelMode kind)

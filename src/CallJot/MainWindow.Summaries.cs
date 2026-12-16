@@ -8,20 +8,46 @@ namespace CallJot;
 
 public sealed partial class MainWindow
 {
-    private async void ReviewCandidates(object sender, RoutedEventArgs args)
+    private CancellationTokenSource? grouping;
+    private async void GroupSpeakers(object sender, RoutedEventArgs args)
     {
-        if (timeline == null) return;
+        if (grouping != null || version is not { } draft || transcriptFile is not { Playable: true } file || captureBusy) return;
+        if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
+        if (ai is not ISpeakerGrouping plugin) { ShowError("请安装最新版 AI 插件"); return; }
+        if (!await ConfirmLibrary("在本机按声音特征分组？", "仅本次分析音频频谱，结果可能受噪声、音色和说话内容影响。短句与重叠语音标为未知，不猜测身份，不修改手动标注。", "分析")) return;
+        using var cancel = grouping = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try
+        {
+            var groups = await plugin.GroupAsync(file, draft, cancel.Token);
+            if (version != draft || shielded || exiting || captureBusy) return;
+            var lines = draft.Lines.Select(l => groups.TryGetValue(l.Id, out string? speaker) ? l with { DisplayName = speaker } : l).ToArray();
+            if (groups.Count == 0) { ShowError("没有尚未标注的分句"); return; }
+            var revised = TranscriptRevision.Revise(draft, lines, file.Contact, "本机说话人分组");
+            if (await ConfirmLibrary("核对匿名分组", revised.Text, "另存版本") && version == draft && !shielded && !exiting)
+                await SaveRevisionAsync(revised, null);
+        }
+        catch (Exception error) when (LibraryError(error) || error is OperationCanceledException)
+        { if (!exiting && !shielded) ShowError("分组未完成 · " + error.Message); }
+        finally { grouping = null; }
+    }
+
+    private async void ReviewCandidates(object sender, RoutedEventArgs args) => await ReviewSuggestionsAsync();
+
+    private async Task<bool> ReviewSuggestionsAsync()
+    {
+        if (timeline == null) return false;
         var candidates = timeline.Rows.Select(row => (Row: row, Reason: TranscriptReview.Hint(row.Line))).Where(c => c.Reason != null).ToArray();
         var list = new ListView { MaxHeight = 320, ItemsSource = candidates.Select(c => $"{c.Row.Time} · {c.Reason} · {c.Row.Body}").ToArray(),
             SelectedIndex = candidates.Length == 0 ? -1 : 0 };
         var dialog = new ContentDialog { Title = "建议复听", CloseButtonText = "关闭", PrimaryButtonText = "定位原句",
             IsPrimaryButtonEnabled = candidates.Length > 0, Content = new StackPanel { Width = 390, Spacing = 10,
                 Children = { LibraryText(candidates.Length == 0 ? "没有命中复核规则。" : "按时码、字数和重复词标记。仅为启发式提示，未读取模型置信度。"), list } } };
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting || shielded || list.SelectedIndex < 0) return;
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting || shielded || list.SelectedIndex < 0) return false;
         var row = candidates[list.SelectedIndex].Row;
         FollowPlayback.IsChecked = false;
         Sentences.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
         if (row.Line.Precision != TimingPrecision.Unknown && transcriptFile?.Playable == true) PlayAt(row.Line.StartMs);
+        return true;
     }
 
     private async void ManageSummaries(object sender, RoutedEventArgs args)

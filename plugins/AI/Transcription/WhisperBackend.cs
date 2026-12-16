@@ -14,7 +14,7 @@ internal interface IInferenceBackend : IAsyncDisposable
     IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token);
 }
 
-internal sealed class WhisperBackendFactory(string path) : IInferenceBackendFactory
+internal sealed class WhisperBackendFactory(string path, bool translate = false) : IInferenceBackendFactory
 {
     public bool SupportsGpu
     {
@@ -37,6 +37,7 @@ internal sealed class WhisperBackendFactory(string path) : IInferenceBackendFact
         try
         {
             var builder = factory.CreateBuilder().WithLanguageDetection();
+            if (translate) builder.WithTranslate();
             if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
             return new Backend(factory, builder.Build());
         }

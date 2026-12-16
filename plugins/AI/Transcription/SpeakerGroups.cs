@@ -1,0 +1,92 @@
+using CallJot.Plugins;
+using CallJot.Storage;
+using NAudio.Dsp;
+
+namespace CallJot.Transcription;
+
+// Anonymous, per-recording clusters. Features never leave the operation or identify a person.
+internal static class SpeakerGroups
+{
+    private sealed record Cluster(int Number, float[] Center);
+    internal static Dictionary<Guid, string> Analyze(RecordingFile file, TranscriptVersion version, CancellationToken token)
+    {
+        TranscriptQueue.VerifyFile(file);
+        if (file.MediaId != version.MediaId || file.RecordingId != version.RecordingId) throw new InvalidDataException("录制已变化");
+        if (Settings.NetworkPolicy.IsNetworkPath(file.Path)) throw new IOException("说话人分组仅支持本机文件。");
+        using var source = TranscriptionAudio.Open(file.Path);
+        var result = new Dictionary<Guid, string>();
+        var groups = new List<Cluster>();
+        var ordered = version.Lines.OrderBy(l => l.StartMs).ToArray();
+        long latest = -1;
+        float[] samples = new float[16000 * 6];
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = ordered[i];
+            var overlaps = line.StartMs < latest || i + 1 < ordered.Length && ordered[i+1].StartMs < line.EndMs;
+            latest = Math.Max(line.EndMs, latest);
+            if (line.DisplayName != null || line.Channel == SpeechChannel.Microphone) continue;
+            result[line.Id] = "未知";
+            if (line.Precision != TimingPrecision.Segment || overlaps || line.EndMs - line.StartMs < 1000 || line.EndMs > file.Length?.TotalMilliseconds) continue;
+            source.CurrentTime = TimeSpan.FromMilliseconds(line.StartMs);
+            var mono = TranscriptionAudio.SpeechSamples(source, line.Channel);
+            int n = 0, size = (int)Math.Min(samples.Length, (line.EndMs - line.StartMs) * 16);
+            while (n < size)
+            {
+                int read = mono.Read(samples.AsSpan(n, size - n));
+                if (read == 0) break;
+                n += read;
+            }
+            var spectrum = Features(samples.AsSpan(0, n));
+            if (spectrum == null) continue;
+            double distance = double.MaxValue;
+            Cluster? best = null;
+            foreach (var group in groups)
+            {
+                double error = 0;
+                for (int j = 0; j < spectrum.Length; j++) error += Math.Pow(spectrum[j] - group.Center[j], 2);
+                if (error < distance) { best = group; distance = error; }
+            }
+            if (distance > .3 && groups.Count < 8)
+            {
+                best = new(groups.Count + 1, spectrum);
+                groups.Add(best);
+            }
+            else if (distance > .12 || best == null) continue;
+            result[line.Id] = $"说话人 {best.Number}";
+        }
+        return result;
+    }
+
+    private static float[]? Features(ReadOnlySpan<float> samples)
+    {
+        const int size = 512;
+        var frame = new Complex[size];
+        var bins = new float[28];
+        int voiced = 0;
+        for (int start = 0; start + size <= samples.Length; start += 256)
+        {
+            double power = 0;
+            for (int i = 0; i < size; i++)
+            {
+                float sample = samples[start + i];
+                power += sample * sample;
+                frame[i].X = sample * (float)FastFourierTransform.HammingWindow(i, size);
+                frame[i].Y = 0;
+            }
+            if (power < .0001 * size) continue;
+            FastFourierTransform.FFT(true, 9, frame);
+            voiced++;
+            for (int i = 3; i < 171; i++)
+            {
+                float amplitude = MathF.Sqrt(frame[i].X * frame[i].X + frame[i].Y * frame[i].Y);
+                bins[(i - 3) / 6] += amplitude / (float)Math.Sqrt(power);
+            }
+        }
+        if (voiced < 25) return null;
+        float norm = MathF.Sqrt(bins.Sum(value => value * value));
+        if (norm < .00001f) return null;
+        for (int i = 0; i < bins.Length; i++) bins[i] /= norm;
+        return bins;
+    }
+}

@@ -36,28 +36,34 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         catch (Exception e) when (session.CanRetryOnCpu(e)) { await session.SwitchToCpuAsync(); return await Recognize(); }
     }
 
-    internal async Task CaptionAsync(IAsyncEnumerable<float[]> audio, IProgress<string> display, CancellationToken token)
+    internal async Task CaptionAsync(IAsyncEnumerable<float[]> audio, IProgress<string> display, CancellationToken token,
+        bool bilingual = false, IInferenceBackendFactory? translationBackend = null)
     {
-        await using var session = new InferenceSession(models, backends, null, null);
-        async Task<string> Decode(float[] samples)
+        await using var source = new InferenceSession(models, backends, null, null);
+        await using var translation = bilingual ? new InferenceSession(models, translationBackend, null, null, true) : null;
+        async Task<string> Decode(InferenceSession session, float[] samples)
         {
-            var processor = await session.GetProcessorAsync(token);
-            var text = new System.Text.StringBuilder();
-            await foreach (var part in processor.ProcessAsync(samples, token)) text.Append(part.Text);
-            return Simplify(text.ToString().Trim());
+            async Task<string> Read()
+            {
+                var processor = await session.GetProcessorAsync(token);
+                var text = new System.Text.StringBuilder();
+                await foreach (var part in processor.ProcessAsync(samples, token)) text.Append(part.Text);
+                return Simplify(text.ToString().Trim());
+            }
+            try { return await Read(); }
+            catch (Exception error) when (session.CanRetryOnCpu(error)) { await session.SwitchToCpuAsync(); return await Read(); }
         }
         await foreach (var samples in audio.WithCancellation(token))
         {
             token.ThrowIfCancellationRequested();
-            string text;
-            try { text = await Decode(samples); }
-            catch (Exception error) when (session.CanRetryOnCpu(error))
-            {
-                await session.SwitchToCpuAsync();
-                text = await Decode(samples);
-            }
+            string text = await Decode(source, samples);
             token.ThrowIfCancellationRequested();
-            if (text.Length != 0) display.Report(text);
+            if (text.Length == 0) continue;
+            display.Report(text);
+            if (translation == null) continue;
+            string english = await Decode(translation, samples);
+            token.ThrowIfCancellationRequested();
+            display.Report(text + "\n" + (english.Length == 0 ? "（暂无译文）" : english));
         }
     }
 
@@ -199,7 +205,8 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt, Action<string>? status) : IAsyncDisposable
+    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt, Action<string>? status,
+        bool translate = false) : IAsyncDisposable
     {
         private IInferenceBackend? processor;
         private bool? useGpu;
@@ -214,7 +221,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 var path = await library.VerifiedPathAsync(library.Selected, token);
                 token.ThrowIfCancellationRequested();
                 await library.PrepareBackendAsync(token, status);
-                backends = new WhisperBackendFactory(path);
+                backends = new WhisperBackendFactory(path, translate);
             }
             useGpu ??= backends.SupportsGpu;
             if (library?.Preferred is { } requested && useGpu == false)

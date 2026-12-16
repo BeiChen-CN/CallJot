@@ -25,6 +25,8 @@ internal sealed class ModelDialog : ContentDialog
         var denoise = new CheckBox { Content = "转写前减弱低频噪声", IsChecked = settings.DenoiseSpeech };
         speech.Children.Insert(2, normalize);
         speech.Children.Insert(3, denoise);
+        var bilingual = new CheckBox { Content = "灵动岛双语字幕 · 原文与英文（本机）", IsChecked = settings.BilingualCaptions };
+        speech.Children.Insert(4, bilingual);
         var concurrency = new ComboBox { Header = "本地 CPU 任务并发上限", ItemsSource = new[] { "1 · 节省资源", "2 · 同时处理两份录音" },
             SelectedIndex = settings.LocalConcurrency == 2 ? 1 : 0 };
         speech.Children.Add(concurrency);
@@ -91,7 +93,8 @@ internal sealed class ModelDialog : ContentDialog
                 {
                     SummaryPreset = active, SummaryTemplates = edits.Count == 0 ? null : edits, Hotwords = words.Value,
                     ContextTokens = (int)context.Value, AutoTranscribe = automatic.IsChecked == true,
-                    NormalizeSpeech = normalize.IsChecked == true, DenoiseSpeech = denoise.IsChecked == true, LocalConcurrency = concurrency.SelectedIndex + 1
+                    NormalizeSpeech = normalize.IsChecked == true, DenoiseSpeech = denoise.IsChecked == true, LocalConcurrency = concurrency.SelectedIndex + 1,
+                    BilingualCaptions = bilingual.IsChecked == true
                 };
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.Security.Cryptography.CryptographicException)

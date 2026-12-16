@@ -9,6 +9,11 @@ public interface ICallSignalAdapter
 
 public readonly record struct TextSegment(Guid Id, long StartMs, long EndMs, string Text);
 
+public interface ISpeakerGrouping
+{
+    Task<Dictionary<Guid, string>> GroupAsync(Storage.RecordingFile file, TranscriptVersion version, CancellationToken token);
+}
+
 public interface ITextProcessor
 {
     Task<IReadOnlyList<TextSegment>> ProcessAsync(IReadOnlyList<TextSegment> input, CancellationToken cancellationToken);

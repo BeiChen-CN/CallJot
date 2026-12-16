@@ -4,8 +4,11 @@ namespace CallJot.Audio;
 
 internal sealed class CaptionBuffer
 {
-    private readonly Channel<float[]> queue = Channel.CreateBounded<float[]>(new BoundedChannelOptions(1)
-        { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+    private readonly Channel<float[]> queue;
+    private int dropped;
+    internal int Dropped => Volatile.Read(ref dropped);
+    internal CaptionBuffer() => queue = Channel.CreateBounded<float[]>(new BoundedChannelOptions(1)
+        { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest }, _ => Interlocked.Increment(ref dropped));
     private float[] samples = new float[48000];
     private int count, frames;
     private float sum;
