@@ -41,6 +41,7 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
     }
 
     private string Cached(WhisperModel model) => Path.Combine(dataDirectory, "Models", model.FileName);
+    internal InferenceHardware Hardware() => InferenceHardware.Read(dataDirectory);
 
     internal string? Find(WhisperModel model)
     {

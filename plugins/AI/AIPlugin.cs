@@ -70,7 +70,8 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber
 
     private async Task<bool> ChooseModelAsync(CancellationToken token)
     {
-        var chooser = new ModelLibraryDialog(models);
+        var hardware = await Task.Run(models.Hardware, token);
+        var chooser = new ModelLibraryDialog(models, hardware);
         var decision = await ShowAsync(chooser, token);
         if (chooser.Removing)
         {

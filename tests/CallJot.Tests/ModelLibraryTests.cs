@@ -139,6 +139,20 @@ public class ModelLibraryTests
         finally { root.Delete(true); }
     }
 
+    [TestMethod]
+    public void RecommendationsSeparateSharedMemoryAndHonorFreeSpaceAndLanguage()
+    {
+        const long gib = 1L << 30;
+        var pc = new InferenceHardware(9 * gib, 4 * gib, "Vulkan", true, [new("shared", 128 * 1024 * 1024, 12 * gib)]);
+        Assert.AreEqual("small", pc.Recommend(true, _ => false)!.Id);
+        Assert.AreEqual("base", pc.Recommend(false, _ => false)!.Id);
+        var gpu = pc with { Devices = [new("dedicated", 8 * gib, 12 * gib)] };
+        Assert.AreEqual("large-v3-turbo", gpu.Recommend(true, _ => false)!.Id);
+        Assert.AreEqual("small", (gpu with { Accelerated = false }).Recommend(true, _ => false)!.Id);
+        Assert.IsNull((pc with { Free = 0 }).Recommend(true, _ => false));
+        Assert.AreEqual("base", (pc with { Free = 0 }).Recommend(true, m => m.Id == "base")!.Id);
+    }
+
     private sealed class DownloadSource(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

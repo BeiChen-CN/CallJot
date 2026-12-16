@@ -23,7 +23,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
     internal bool Download => source.Visibility == Visibility.Visible;
     internal bool Mirror => source.SelectedIndex == 1;
 
-    internal ModelLibraryDialog(ModelLibrary library)
+    internal ModelLibraryDialog(ModelLibrary library, InferenceHardware hardware)
     {
         this.library = library;
         active = library.Selected;
@@ -31,6 +31,26 @@ internal sealed class ModelLibraryDialog : ContentDialog
         SecondaryButtonText = "导入本地文件";
         CloseButtonText = "取消";
         var panel = new StackPanel { Spacing = 10, MinWidth = 360 };
+        var chinese = new CheckBox { Content = "以中文通话为主", IsChecked = true };
+        var suggestion = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 385 };
+        void Recommend()
+        {
+            var model = hardware.Recommend(chinese.IsChecked == true, m => library.Find(m) != null && !library.IsInvalid(m));
+            suggestion.Text = model == null ? "磁盘空间不足或不可用，请检查模型目录。" :
+                $"建议 {model.Name} · {(chinese.IsChecked == true ? "中文优先" : "多语言")} · {(hardware.Accelerated ? "已加载加速库" : "按 CPU 估算")}\n可用内存 {WhisperModel.FormatSize(hardware.Memory)} · 磁盘可用 {WhisperModel.FormatSize(hardware.Free)}";
+        }
+        chinese.Click += (_, _) => Recommend();
+        Recommend();
+        panel.Children.Add(chinese);
+        panel.Children.Add(suggestion);
+        var devices = string.Join("\n", hardware.Devices.GroupBy(d => d).Select(group =>
+        {
+            var d = group.Key;
+            string count = group.Count() > 1 ? $"（{group.Count()} 个适配器条目）" : "";
+            return $"{d.Name}{count}\n专用显存 {WhisperModel.FormatSize(d.Dedicated)} · 共享上限 {WhisperModel.FormatSize(d.Shared)}";
+        }));
+        panel.Children.Add(new TextBlock { MaxWidth = 385, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 13,
+            Text = $"Whisper 后端 · {hardware.Backend}\nDXGI · {(devices.Length == 0 ? "未发现可用显卡" : devices)}" });
         foreach (var item in new FrameworkElement[] { models, hint, filename, replace, source }) panel.Children.Add(item);
         filename.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(remove);
