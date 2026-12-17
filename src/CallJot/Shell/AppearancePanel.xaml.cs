@@ -131,6 +131,7 @@ public sealed partial class AppearancePanel : UserControl
         };
         Motion.Press(PickPhotoButton);
         Motion.Press(RemovePhoto);
+        Contrast.Click += (_, _) => Select(Current with { HighContrast = Contrast.IsChecked == true });
         Reset.Click += (_, _) => Select(new());
         Motion.Press(Reset);
         Motion.Press(EditCustom);
@@ -290,7 +291,8 @@ public sealed partial class AppearancePanel : UserControl
         PhotoName.Text = customPhoto ? Path.GetFileName(Current.BackgroundPath) : "跟随界面风格";
         ToolTipService.SetToolTip(PhotoName, Current.BackgroundPath);
         PhotoOptions.Visibility = RemovePhoto.Visibility = customPhoto ? Visibility.Visible : Visibility.Collapsed;
-        if (Photo != null) { PhotoPreview.Source = Photo; PhotoPreview.Visibility = Visibility.Visible; }
+        if (HighContrast) PhotoPreview.Visibility = Visibility.Collapsed;
+        else if (Photo != null) { PhotoPreview.Source = Photo; PhotoPreview.Visibility = Visibility.Visible; }
         else ShowArtwork(PhotoPreview, CurrentScene, true);
         PhotoFit.SelectedIndex = (int)Current.BackgroundFit;
         if (!draggingOpacity) PhotoOpacity.Value = Current.BackgroundOpacity;
@@ -306,9 +308,11 @@ public sealed partial class AppearancePanel : UserControl
             caption.Children[1].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             Mark(button, selected);
         }
-        ModeHint.Visibility = Current.Mode == ThemeMode.System ? Visibility.Visible : Visibility.Collapsed;
-        ModeHint.Text = Dark ? "系统深色" : "系统浅色";
-        MaterialHint.Text = Current.Material != EffectiveMaterial
+        Contrast.IsChecked = HighContrast;
+        Contrast.IsEnabled = !SystemContrast;
+        ModeHint.Visibility = SystemContrast || Current.Mode == ThemeMode.System ? Visibility.Visible : Visibility.Collapsed;
+        ModeHint.Text = SystemContrast ? "Windows 对比度主题" : Dark ? "系统深色" : "系统浅色";
+        MaterialHint.Text = HighContrast ? "高对比度已启用，材质、强调色与背景偏好会保留。" : Current.Material != EffectiveMaterial
             ? TransparencyUnavailable && Current.Material is WindowMaterial.Transparent or WindowMaterial.SemiTransparent
                 ? "桌面合成不可用，已临时使用纯色。" : "当前环境不支持所选材质，已使用纯色。请检查 Windows 的透明效果和对比度主题。"
             : SeeThrough ? "主窗口背景可透出后方内容，文字和卡片保留衬色。需要开启 Windows 透明效果。" : "";
@@ -322,6 +326,7 @@ public sealed partial class AppearancePanel : UserControl
         {
             var button = (Button)Modes.Children[i];
             bool selected = i == (int)Current.Mode;
+            button.IsEnabled = !SystemContrast;
             button.Foreground = DesktopWindow.Brush(selected ? "AccentText" : "Subtle");
             AutomationProperties.SetItemStatus(button, selected ? "已选择" : "");
         }

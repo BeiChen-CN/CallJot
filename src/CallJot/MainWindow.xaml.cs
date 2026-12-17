@@ -56,7 +56,7 @@ public sealed partial class MainWindow : Window
     private bool? offlineApplied;
     internal Task Transcription { get; private set; } = Task.CompletedTask;
     internal event Action? HiddenToTray;
-    internal event Action<bool, bool, string>? TrayChanged;
+    internal event Action<bool, bool, string, bool>? TrayChanged;
 
     internal MainWindow(RecordingCoordinator coordinator, RecordingStore store, CallDetector detector)
     {
@@ -210,7 +210,15 @@ public sealed partial class MainWindow : Window
         if (busy) reviewFlow?.Cancel();
         if (busy) grouping?.Cancel();
         activePlayer?.SetCaptureActive(busy);
-        idle = snapshot.Phase switch
+        bool en = snapshot.Settings.English;
+        island.English = en;
+        idle = en ? snapshot.Phase switch
+        {
+            CallPhase.SourceUnavailable => sourceNames.Length == 0 ? "Monitoring off" : "Call app not running",
+            CallPhase.DetectionUnavailable => "Restore the call window",
+            CallPhase.Pending => "Waiting for connection",
+            _ => "Waiting for a call"
+        } : snapshot.Phase switch
         {
             CallPhase.SourceUnavailable => sourceNames.Length == 0 ? "监听已关闭" : $"未检测到{sourceNames}",
             CallPhase.DetectionUnavailable => "请恢复通话窗口",
@@ -220,11 +228,11 @@ public sealed partial class MainWindow : Window
         if (busy && snapshot.Result != null) ShowError(snapshot.Result);
         else if (busy) Footer.Visibility = Visibility.Collapsed;
         else if (reload && snapshot.Result != null) ShowError(snapshot.Result);
-        string summary = sessions.Length switch { 0 => idle, 1 => sessions[0].Id.Source.Label() + " · " + CallView.Label(sessions[0]), _ => $"{sessions.Length} 路通话" };
-        bool recording = sessions.Any(s => s.State == RecordingState.Recording);
-        TrayChanged?.Invoke(snapshot.Settings.AutoRecordEnabled, recording, summary);
+        string summary = sessions.Length switch { 0 => idle, 1 => sessions[0].Id.Source.DisplayName(en) + " · " + CallView.Label(sessions[0], en),
+            _ => en ? $"{sessions.Length} calls" : $"{sessions.Length} 路通话" };
+        TrayChanged?.Invoke(snapshot.Settings.AutoRecordEnabled, busy, summary, en);
         panel?.Refresh(snapshot, idle);
-        GoToCall.Content = $"{summary} · 返回录音台";
+        GoToCall.Content = summary + (en ? " · Recorder" : " · 返回录音台");
         UpdateShortcut();
         Calls.Children.Clear();
         views.Clear();
@@ -262,7 +270,7 @@ public sealed partial class MainWindow : Window
     private void AddCall(RecordingStatus? s, string idle)
     {
         var view = new CallView();
-        view.Bind(s, current.Sessions.Length > 1, this, idle);
+        view.Bind(s, current.Sessions.Length > 1, this, idle, current.Settings.English);
         Calls.Children.Add(view);
         if (s != null) views.Add(s.Id, view);
     }
@@ -289,9 +297,9 @@ public sealed partial class MainWindow : Window
         if (captionOwner != null) { StopCaptions(); return; }
         if (!captionWork.IsCompleted || islandCall is not { State: RecordingState.Recording, Stale: false } call) return;
         if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
-        if (ai is not ILocalCaptions engine) { island.Feedback("请安装 AI 插件"); return; }
+        if (ai is not ILocalCaptions engine) { island.Feedback(island.English ? "Install AI" : "缺 AI 插件"); return; }
         if (engine is ILocalSpeechEngine speech && speech.Negotiate(SpeechFeatures.Captions | SpeechFeatures.Cancellation) == null)
-        { island.Feedback("请先安装本机语音模型"); return; }
+        { island.Feedback(island.English ? "No model" : "缺少模型"); return; }
         captionWork = ShowCaptionsAsync(call, engine);
     }
 
@@ -305,7 +313,7 @@ public sealed partial class MainWindow : Window
             if (source == null || cancel.IsCancellationRequested) return;
             captionSource = source;
             var buffer = source.Captions = new Audio.CaptionBuffer();
-            island.Caption = "等待语音…";
+            island.Caption = island.English ? "Listening…" : "等待语音…";
             var display = new Progress<string>(text =>
             {
                 if (captionCancel != cancel || exiting || shielded) return;
@@ -317,7 +325,7 @@ public sealed partial class MainWindow : Window
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (!exiting && !cancel.IsCancellationRequested) { island.Feedback("字幕不可用"); ShowError("本机字幕 · " + error.Message); }
+            if (!exiting && !cancel.IsCancellationRequested) { island.Feedback(island.English ? "CC failed" : "字幕失败"); ShowError((island.English ? "Captions · " : "本机字幕 · ") + error.Message); }
         }
         finally { if (captionCancel == cancel) StopCaptions(); }
     }
@@ -356,14 +364,16 @@ public sealed partial class MainWindow : Window
         {
             bool interrupted = current.Sessions.Any(s => s.Id == captionOwner.Id && s.Request == captionOwner.Request && s.Busy);
             StopCaptions();
-            if (interrupted && !shielded) island.Feedback("字幕已中断");
+            if (interrupted && !shielded) island.Feedback(island.English ? "CC off" : "字幕中断");
         }
-        if (island.Caption != null && Environment.TickCount64 > captionUntil) island.Caption = "等待语音…";
+        if (island.Caption != null && Environment.TickCount64 > captionUntil) island.Caption = island.English ? "Listening…" : "等待语音…";
         var warning = CaptureAlert.None;
         foreach (var s in current.Sessions) if (s.Alert > warning) warning = s.Alert;
         island.SnapshotEnabled = islandCall is { Video: true, Stale: false, State: RecordingState.Recording } && Database != null;
-        island.Update(visible == null ? null : count > 1 ? $"{count} 路通话" : CallView.Label(visible), elapsed, islandCall != null,
-            islandCall?.State == RecordingState.Paused, islandCall?.CanResume == true, warning.Short());
+        string? state = visible == null ? null : count > 1 ? island.English ? $"{count} calls" : $"{count} 路通话" :
+            !island.English && visible.Video && visible.State == RecordingState.Recording ? "录制视频" : CallView.Label(visible, island.English);
+        island.Update(state, elapsed, islandCall != null, islandCall?.State == RecordingState.Paused,
+            islandCall?.CanResume == true, warning.Short(island.English));
     }
 
     private async void ReloadList()
@@ -461,7 +471,7 @@ public sealed partial class MainWindow : Window
     private void ShowLibrary(object sender, RoutedEventArgs e) => Nav.SelectedItem = LibraryItem;
     private void RefreshEmptyArtwork()
     {
-        bool compact = Appearance.Current.Style == VisualStyle.Minimal;
+        bool compact = Appearance.HighContrast || Appearance.Current.Style == VisualStyle.Minimal;
         EmptyArt.Visibility = !compact && Recent.ActualHeight >= 144 ? Visibility.Visible : Visibility.Collapsed;
         LibraryArt.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -612,7 +622,7 @@ public sealed partial class MainWindow : Window
     {
         directoryFailed = failed;
         recordings = files;
-        RecentCount.Text = failed ? "—" : $"共 {files.Length:N0} 条";
+        UpdateRecentLabels(current.Settings.English);
         panel?.UpdateFiles(files.Length, files.FirstOrDefault()?.Duration, failed);
         panel?.Recent(files);
         Recent.ItemsSource = files.Length <= 3 ? files : files[..3];
@@ -633,7 +643,6 @@ public sealed partial class MainWindow : Window
             if (!current.Sessions.Any(s => s.State == RecordingState.Stopping)) automaticTranscripts.Clear();
         }
         NoRecent.Visibility = files.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTip.Text = failed ? "无法打开录制目录" : "暂无录制";
         FilterFiles();
     }
 
@@ -765,6 +774,12 @@ public sealed partial class MainWindow : Window
         if (!updating && Devices.SelectedItem is Device device && device.Id != current.Settings.MicrophoneDeviceId)
             await Configure(current.Settings with { MicrophoneDeviceId = device.Id });
     }
+    private void UpdateRecentLabels(bool english)
+    {
+        RecentCount.Text = directoryFailed ? "—" : english ? recordings.Length.ToString("N0") : $"共 {recordings.Length:N0} 条";
+        EmptyTip.Text = directoryFailed ? english ? "Recording folder unavailable" : "无法打开录制目录" : english ? "No recordings yet" : "暂无录制";
+    }
+
     private bool settingLanguage;
     private void ApplyLanguage(bool english)
     {
@@ -772,6 +787,14 @@ public sealed partial class MainWindow : Window
         LanguageChoice.SelectedIndex = english ? 1 : 0;
         settingLanguage = false;
         Root.Language = english ? "en-US" : "zh-CN";
+        UpdateRecentLabels(english);
+        RecentLabel.Text = english ? "Recent recordings" : "最近录制";
+        ReminderLabel.Text = english ? "Ask to record" : "接通时提醒录音";
+        ViewAllLabel.Text = english ? "View all" : "查看全部";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Recent, RecentLabel.Text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AllRecordings, english ? "View all recordings" : "查看全部录音");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Automatic, ReminderLabel.Text);
+        ToolTipService.SetToolTip(Automatic, english ? "Ask for confirmation when a call connects" : "接通后弹窗询问，确认后开始录制");
         HomeItem.Content = english ? "Recorder" : "录音台";
         LibraryItem.Content = english ? "Library" : "录制库";
         AiItem.Content = english ? "Transcription" : "AI 转写";
@@ -974,9 +997,9 @@ public sealed partial class MainWindow : Window
         var elapsed = call.Elapsed;
         bool added = await coordinator.MarkAsync(call.Id, call.Started, elapsed);
         if (exiting || !current.Sessions.Contains(call)) return;
-        var message = added ? $"已标记 {RecordingFile.FormatDuration(elapsed)}" : "请稍后再试";
-        panel?.Feedback(call, message);
-        if (islandCall?.Started == call.Started) island.Feedback(added ? "已标记" : "稍后再试");
+        var message = added ? island.English ? "Marked" : "已标记" : island.English ? "Try again" : "稍后再试";
+        panel?.Feedback(call, added ? $"{message} {RecordingFile.FormatDuration(elapsed)}" : message);
+        if (islandCall?.Id == call.Id && islandCall.Started == call.Started) island.Feedback(message);
     }
 
     internal void OpenFromTray(TrayTarget target)

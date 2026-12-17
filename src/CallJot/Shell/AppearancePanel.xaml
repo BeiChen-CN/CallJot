@@ -42,7 +42,8 @@
             </StackPanel>
         </Border>
         <Border Style="{StaticResource Card}" Padding="20,16">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
+                <CheckBox x:Name="Contrast" Grid.Row="1" Grid.ColumnSpan="2" Content="高对比度" AutomationProperties.Name="高对比度" />
                 <StackPanel VerticalAlignment="Center" Spacing="4">
                     <TextBlock Text="颜色模式" Style="{StaticResource SectionHeading}" />
                     <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" TextWrapping="Wrap" />

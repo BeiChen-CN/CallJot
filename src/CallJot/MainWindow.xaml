@@ -182,7 +182,7 @@
                                 <Button.Flyout><MenuFlyout x:Name="StyleMenu" /></Button.Flyout>
                             </Button>
                             <Border Width="1" Height="18" Background="{StaticResource Line}" />
-                            <TextBlock Text="接通时提醒录音" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ReminderLabel" Text="接通时提醒录音" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="Automatic" MinWidth="0" OffContent="" OnContent="" Toggled="Toggle"
                                           AutomationProperties.Name="接通时提醒录音" ToolTipService.ToolTip="接通后弹窗询问，确认后开始录制" />
                         </StackPanel>
@@ -194,7 +194,7 @@
                         </ScrollViewer>
                         <Grid Grid.Row="1" x:Name="RecentHeader" ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="最近录制" Style="{StaticResource SectionHeading}" />
+                                <TextBlock x:Name="RecentLabel" Text="最近录制" Style="{StaticResource SectionHeading}" />
                                 <Border CornerRadius="11" VerticalAlignment="Center" Padding="9,2" Background="{StaticResource Mint}">
                                     <TextBlock x:Name="RecentCount" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" />
                                 </Border>
@@ -204,7 +204,7 @@
                                 <Grid Grid.Column="1" CornerRadius="6">
                                     <Button x:Name="AllRecordings" Click="ShowLibrary" AutomationProperties.Name="查看全部录音" Padding="12,6">
                                         <StackPanel Orientation="Horizontal" Spacing="7">
-                                            <TextBlock Text="查看全部" />
+                                            <TextBlock x:Name="ViewAllLabel" Text="查看全部" />
                                             <FontIcon Glyph="&#xE76C;" FontSize="12" />
                                         </StackPanel>
                                     </Button>

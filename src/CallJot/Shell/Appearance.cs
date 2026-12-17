@@ -46,8 +46,8 @@ internal static class Appearance
 
     internal static void ShowArtwork(Microsoft.UI.Xaml.Controls.Image image, Scene scene, bool preview = false)
     {
-        image.Visibility = scene.Art == null ? Visibility.Collapsed : Visibility.Visible;
-        image.Source = ArtworkSource(image.Source, scene, preview);
+        image.Visibility = scene.Art == null || HighContrast && !preview ? Visibility.Collapsed : Visibility.Visible;
+        if (image.Visibility == Visibility.Visible) image.Source = ArtworkSource(image.Source, scene, preview);
     }
 
     internal static BitmapImage? ArtworkSource(ImageSource? source, Scene scene, bool preview = false)
@@ -66,7 +66,12 @@ internal static class Appearance
     internal static WindowMaterial EffectiveMaterial { get; private set; }
     internal static event Action? Changed;
     internal static bool Animations => Current.MotionEnabled && SystemSettings.AnimationsEnabled && !HighContrast;
-    internal static bool HighContrast => System.Windows.Forms.SystemInformation.HighContrast;
+    internal static bool SystemContrast { get; private set; }
+    internal static bool HighContrast => SystemContrast || Current.HighContrast;
+    internal static Color ContrastBackground { get; private set; }
+    internal static Color ContrastForeground { get; private set; }
+    internal static Color ContrastSelection { get; private set; }
+    internal static Color ContrastSelectionText { get; private set; }
     internal static bool SeeThrough => EffectiveMaterial is WindowMaterial.Transparent or WindowMaterial.SemiTransparent;
     internal static bool TransparencyUnavailable { get; private set; }
     internal static ImageBrush Picture { get; } = new();
@@ -152,10 +157,10 @@ internal static class Appearance
         var root = (FrameworkElement)window.Content;
         root.RequestedTheme = Dark ? ElementTheme.Dark : ElementTheme.Light;
         var title = window.AppWindow.TitleBar;
-        title.ButtonForegroundColor = Rgb(Dark ? 0xFFFFFF : 0x171717);
-        title.ButtonInactiveForegroundColor = Rgb(Dark ? 0xAAAAAA : 0x666666);
-        title.ButtonHoverForegroundColor = title.ButtonForegroundColor;
-        title.ButtonHoverBackgroundColor = Rgb(Dark ? 0xFFFFFF : 0, 25);
+        title.ButtonForegroundColor = HighContrast ? ContrastForeground : Rgb(Dark ? 0xFFFFFF : 0x171717);
+        title.ButtonInactiveForegroundColor = HighContrast ? ContrastForeground : Rgb(Dark ? 0xAAAAAA : 0x666666);
+        title.ButtonHoverForegroundColor = HighContrast ? ContrastSelectionText : title.ButtonForegroundColor;
+        title.ButtonHoverBackgroundColor = HighContrast ? ContrastSelection : Rgb(Dark ? 0xFFFFFF : 0, 25);
         if (SeeThrough && window is MainWindow)
         {
             if (window.SystemBackdrop is not DesktopTransparency)
@@ -190,8 +195,9 @@ internal static class Appearance
     internal static void Apply(AppearanceSettings settings)
     {
         Current = settings;
-        Dark = settings.Mode == ThemeMode.Dark || (settings.Mode == ThemeMode.System &&
-            SystemSettings.GetColorValue(UIColorType.Background).R < 128);
+        SystemContrast = System.Windows.Forms.SystemInformation.HighContrast;
+        Dark = SystemContrast ? System.Drawing.SystemColors.Window.GetBrightness() < .5f : settings.Mode == ThemeMode.Dark ||
+            settings.Mode == ThemeMode.System && SystemSettings.GetColorValue(UIColorType.Background).R < 128;
         if (photoPath != settings.BackgroundPath) RestorePhoto(settings.BackgroundPath);
         EffectiveMaterial = HighContrast || !SystemSettings.AdvancedEffectsEnabled ? WindowMaterial.Solid : settings.Material switch
         {
@@ -200,6 +206,13 @@ internal static class Appearance
             WindowMaterial.Mica or WindowMaterial.MicaAlt => MicaController.IsSupported() ? settings.Material : WindowMaterial.Solid,
             _ => DesktopAcrylicController.IsSupported() ? settings.Material : WindowMaterial.Solid
         };
+        if (HighContrast)
+        {
+            ApplyContrast();
+            foreach (var window in Windows) ApplyWindow(window);
+            Changed?.Invoke();
+            return;
+        }
         var swatch = Colors[settings.Accent];
         var accent = Rgb(settings.UseCustom && settings.CustomRgb is int rgb
             ? AppearanceSettings.ReadableAccent(rgb, Dark) : Dark ? swatch.Dark : swatch.Light);
@@ -230,6 +243,23 @@ internal static class Appearance
         ApplyMaterial(page, card, ink, illustrated ? tone : accent);
         foreach (var window in Windows) ApplyWindow(window);
         Changed?.Invoke();
+    }
+
+    private static void ApplyContrast()
+    {
+        ContrastBackground = Rgb(SystemContrast ? System.Drawing.SystemColors.Window.ToArgb() : Dark ? 0 : 0xFFFFFF);
+        ContrastForeground = Rgb(SystemContrast ? System.Drawing.SystemColors.WindowText.ToArgb() : Dark ? 0xFFFFFF : 0);
+        ContrastSelection = Rgb(SystemContrast ? System.Drawing.SystemColors.Highlight.ToArgb() : Dark ? 0xFFEF69 : 0x003F91);
+        ContrastSelectionText = Rgb(SystemContrast ? System.Drawing.SystemColors.HighlightText.ToArgb() : Dark ? 0 : 0xFFFFFF);
+        foreach (var name in new[] { "Surface", "PageBrush", "StageBrush" }) Set(name, ContrastBackground);
+        Set("MeterTrack", Mix(ContrastBackground, ContrastForeground, .29));
+        Set("Mint", Mix(ContrastBackground, ContrastForeground, .16));
+        foreach (var name in new[] { "Subtle", "TimerInk", "Danger", "Line", "AccentTextFillColorPrimaryBrush" }) Set(name, ContrastForeground);
+        foreach (var name in new[] { "Accent", "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush" }) Set(name, ContrastSelection);
+        foreach (var name in new[] { "AccentText", "TextOnAccentFillColorPrimaryBrush", "TextOnAccentFillColorSecondaryBrush" }) Set(name, ContrastSelectionText);
+        Gradient("PanelFill", ContrastBackground, ContrastBackground, ContrastBackground);
+        Gradient("PanelEdge", ContrastForeground, ContrastForeground, ContrastForeground);
+        Gradient("StudioFill", ContrastBackground, ContrastBackground);
     }
 
     private static void ApplyMaterial(Color page, Color card, Color ink, Color accent)

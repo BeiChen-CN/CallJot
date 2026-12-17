@@ -6,6 +6,12 @@ internal enum CallSource { Weixin, QQ, TencentMeeting, Feishu, DingTalk, Discord
 
 internal static class SourceLabel
 {
+    internal static string DisplayName(this CallSource source, bool english) => !english ? source.Label() : source switch
+    {
+        CallSource.Weixin => "WeChat", CallSource.Feishu => "Feishu", CallSource.TencentMeeting => "Tencent Meeting",
+        CallSource.DingTalk => "DingTalk", _ => source.Label()
+    };
+
     internal static string Label(this CallSource source) => source switch
     {
         CallSource.Weixin => "微信", CallSource.QQ => "QQ", CallSource.TencentMeeting => "腾讯会议", CallSource.Feishu => "飞书",

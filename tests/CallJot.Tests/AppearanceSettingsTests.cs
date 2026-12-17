@@ -8,7 +8,7 @@ public class AppearanceSettingsTests
     [TestMethod]
     public void PortableThemeExcludesUserPathsAndRejectsUnknownOrUnsafeFields()
     {
-        var style = new AppearanceSettings { BackgroundPath = @"C:\Personal\avatar.png", MotionSpeed = 130, MotionIntensity = 50, Style = VisualStyle.Orbit };
+        var style = new AppearanceSettings { BackgroundPath = @"C:\Personal\avatar.png", HighContrast = true, MotionSpeed = 130, MotionIntensity = 50, Style = VisualStyle.Orbit };
         var layout = new WorkspaceSettings { ShowRecent = false, RecentFirst = true };
         var text = WorkspaceTheme.Export(style, layout);
         Assert.DoesNotContain("Personal", text);

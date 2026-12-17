@@ -43,7 +43,7 @@ public sealed partial class MainWindow
             if (capture)
             {
                 using var frame = await coordinator.PreviewAsync(call, true);
-                if (frame == null) { island.Feedback("暂无画面"); return; }
+                if (frame == null) { island.Feedback(island.English ? "No video" : "暂无画面"); return; }
                 using var output = new MemoryStream();
                 using var stream = output.AsRandomAccessStream();
                 var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
@@ -56,16 +56,17 @@ public sealed partial class MainWindow
                 OpenFromTray(TrayTarget.Home);
                 var input = new TextBox { Header = Storage.RecordingFile.FormatDuration(time), MaxLength = 2048, AcceptsReturn = true,
                     MinWidth = 300, MinHeight = 90, TextWrapping = TextWrapping.Wrap };
-                var dialog = new ContentDialog { Title = "添加通话备注", Content = input, PrimaryButtonText = "添加书签", CloseButtonText = "取消" };
+                var dialog = new ContentDialog { Title = island.English ? "Add call note" : "添加通话备注", Content = input,
+                    PrimaryButtonText = island.English ? "Add bookmark" : "添加书签", CloseButtonText = island.English ? "Cancel" : "取消" };
                 dialog.Opened += (_, _) => input.Focus(FocusState.Keyboard);
                 if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(input.Text)) return;
                 note = input.Text.Trim();
             }
-            if (exiting) return;
+            if (exiting || shielded) return;
             bool added = await coordinator.MarkAsync(call.Id, call.Started, time, note, png);
-            if (exiting) return;
+            if (exiting || shielded || islandCall?.Id != call.Id || islandCall.Started != call.Started) return;
             if (!added) ShowError("添加失败，请检查录制状态、资料库、书签间隔及截帧容量。");
-            island.Feedback(added ? capture ? "已截帧" : "已备注" : "未添加");
+            island.Feedback(island.English ? added ? capture ? "Captured" : "Noted" : "Not saved" : added ? capture ? "已截帧" : "已备注" : "未添加");
         }
         catch (Exception e) when (LibraryError(e) || e is InvalidOperationException)
         { if (!exiting) ShowError("添加失败 · " + e.Message); }

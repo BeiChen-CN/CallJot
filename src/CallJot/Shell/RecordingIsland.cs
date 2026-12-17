@@ -55,6 +55,17 @@ internal sealed class RecordingIsland : IDisposable
     private int previewSeconds, previewRemaining;
     private readonly Forms.Timer feedback = new() { Interval = 1400 };
     private bool canControl, paused, canResume;
+    internal bool English
+    {
+        get;
+        set
+        {
+            if (value == field) return;
+            field = value;
+            if (showingPreview) DrawPreview(paused);
+            else if (status != null) Render();
+        }
+    }
     private string? notice;
     private string? warning;
     private float voice, mic;
@@ -95,6 +106,7 @@ internal sealed class RecordingIsland : IDisposable
     internal RecordingIsland()
     {
         window = new IslandWindow(this);
+        Appearance.Changed += RefreshColors;
         timer.Tick += (_, _) => Render();
         edgeDelay.Tick += (_, _) =>
         {
@@ -111,6 +123,13 @@ internal sealed class RecordingIsland : IDisposable
             DrawPreview(false);
         };
         feedback.Tick += (_, _) => { feedback.Stop(); notice = null; Render(); };
+    }
+
+    private void RefreshColors()
+    {
+        surface?.Dispose();
+        surface = null;
+        if (status != null) Render();
     }
 
     internal void Configure(IslandSettings value)
@@ -160,7 +179,7 @@ internal sealed class RecordingIsland : IDisposable
         preview.Start();
     }
 
-    private void DrawPreview(bool paused) => SetContent(paused ? "预览暂停" : "预览",
+    private void DrawPreview(bool paused) => SetContent(English ? paused ? "Paused" : "Preview" : paused ? "预览暂停" : "预览",
         Storage.RecordingFile.FormatDuration(TimeSpan.FromSeconds(previewSeconds)), false, paused, true);
 
     internal void Levels(float remote, float local)
@@ -282,6 +301,7 @@ internal sealed class RecordingIsland : IDisposable
 
     public void Dispose()
     {
+        Appearance.Changed -= RefreshColors;
         preview.Dispose();
         feedback.Dispose();
         Hide();
@@ -348,7 +368,7 @@ internal sealed class RecordingIsland : IDisposable
                 {
                     if (action == IslandAction.Stop) { if (designing) Toggle(); else EndPreview(); }
                     else if (action == IslandAction.Pause) DrawPreview(!paused);
-                    else Feedback("标记预览");
+                    else Feedback(English ? "Marked" : "标记预览");
                 }
                 else if (action == IslandAction.Stop) StopRequested?.Invoke();
                 else if (action == IslandAction.Pause) PauseRequested?.Invoke();
@@ -594,10 +614,12 @@ internal sealed class RecordingIsland : IDisposable
         private readonly SolidBrush halo = new(Color.FromArgb(45, 255, 99, 111));
         private readonly SolidBrush secondary = new(Color.FromArgb(210, Color.White));
         private readonly Color topColor, bottomColor;
-        private Brush Ink => Style == IslandStyle.Porcelain ? Brushes.Black : Brushes.White;
+        private Brush Ink => Appearance.HighContrast ? secondary : Style == IslandStyle.Porcelain ? Brushes.Black : Brushes.White;
         private readonly Font small = new("Consolas", 15, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font large = new("Consolas", 25, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font label = new("Microsoft YaHei UI", 12, GraphicsUnit.Pixel);
+        private readonly Font actionLabel = new("Segoe UI", 10, GraphicsUnit.Pixel);
+        private readonly Pen? outline;
         private readonly StringFormat align = new(StringFormat.GenericTypographic)
         {
             Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
@@ -657,6 +679,16 @@ internal sealed class RecordingIsland : IDisposable
                 hover.Color = Color.FromArgb(88, 255, 255, 255);
                 if (style == IslandStyle.Sunset) { remote.Color = Color.PeachPuff; local.Color = Color.LightPink; }
             }
+            if (Appearance.HighContrast)
+            {
+                static Color Opaque(Windows.UI.Color c) => Color.FromArgb(c.R, c.G, c.B);
+                topColor = bottomColor = control.Color = Opaque(Appearance.ContrastBackground);
+                secondary.Color = remote.Color = local.Color = signal.Color = Opaque(Appearance.ContrastForeground);
+                hover.Color = stop.Color = hotStop.Color = Opaque(Appearance.ContrastSelection);
+                halo.Color = Opaque(Appearance.ContrastSelectionText);
+                shadow.Color = Color.Transparent;
+                outline = new Pen(secondary.Color, 1);
+            }
             size = new Size((int)Math.Ceiling(396 * scale), (int)Math.Ceiling(148 * scale));
             var header = new BitmapHeader { Size = 40, Width = size.Width, Height = -size.Height, Planes = 1, Bits = 32 };
             dc = CreateCompatibleDC(0);
@@ -711,13 +743,13 @@ internal sealed class RecordingIsland : IDisposable
                     g.TranslateTransform(0, 5);
                     g.FillPath(shadow, pill);
                 }
-                backdrop.ApplyEffect(shadowBlur);
+                if (outline == null) backdrop.ApplyEffect(shadowBlur);
                 using var background = Graphics.FromImage(backdrop);
                 Center(background);
                 using var gradient = new LinearGradientBrush(pill.GetBounds(), topColor, bottomColor,
                     Style is IslandStyle.Aurora or IslandStyle.Sunset ? 22f : 84f);
                 background.FillPath(gradient, pill);
-                using var edge = new Pen(Color.FromArgb(46, Color.White), 1);
+                using var edge = new Pen(Appearance.HighContrast ? secondary.Color : Color.FromArgb(46, Color.White), 1);
                 background.DrawPath(edge, pill);
             }
             using (var g = Graphics.FromImage(frame))
@@ -777,7 +809,7 @@ internal sealed class RecordingIsland : IDisposable
                 g.FillRectangle(Ink, x + 2, y - 5, 3, 10);
                 return;
             }
-            if (model.canControl) g.FillEllipse(halo, x - 7, y - 7, 14, 14);
+            if (model.canControl && !Appearance.HighContrast) g.FillEllipse(halo, x - 7, y - 7, 14, 14);
             g.FillEllipse(model.canControl ? signal : remote, x - 4, y - 4, 8, 8);
         }
 
@@ -805,8 +837,8 @@ internal sealed class RecordingIsland : IDisposable
             if (!open && Style == IslandStyle.Compact)
             {
                 Indicator(g, model, -50, 0);
-                if (model.warning != null) g.DrawString(model.warning, label, Ink, PointF.Empty, align);
-                else g.DrawString(model.notice ?? model.elapsed, small, Ink, PointF.Empty, align);
+                var hint = model.warning ?? model.notice;
+                g.DrawString(hint ?? model.elapsed, hint == null ? small : label, Ink, new RectangleF(-42, -12, 84, 24), align);
                 float h = 4 + 13 * MathF.Sqrt(Math.Clamp(Math.Max(model.shownVoice, model.shownMic), 0, 1));
                 g.FillRoundedRectangle(remote, new RectangleF(48, -h / 2, 4, h), new SizeF(2, 2));
                 return;
@@ -815,9 +847,10 @@ internal sealed class RecordingIsland : IDisposable
             float dot = open ? -146 : -80;
             Indicator(g, model, dot, y);
             float rise = (1 - model.feedbackProgress) * (1 - model.feedbackProgress) * 8;
-            g.DrawString(model.warning ?? model.notice ?? model.status, label,
-                model.warning != null ? Style == IslandStyle.Porcelain ? Brushes.DarkRed : Brushes.Gold : model.notice == null ? secondary : remote,
-                new PointF(open ? -105 : -45, y + rise), align);
+            string? message = model.warning ?? model.notice;
+            var textArea = open ? new RectangleF(-137, y - 15 + rise, 80, 30) : new RectangleF(-73, y - 12 + rise, 56, 24);
+            var foreground = model.warning != null && !Appearance.HighContrast ? Style == IslandStyle.Porcelain ? Brushes.DarkRed : Brushes.Gold : model.notice == null ? secondary : remote;
+            g.DrawString(message ?? model.status, model.English && !open ? actionLabel : label, foreground, textArea, align);
             g.DrawString(model.elapsed, open ? large : small, Ink, new PointF(open ? 3 : 19, y), align);
             if (!open)
             {
@@ -829,8 +862,8 @@ internal sealed class RecordingIsland : IDisposable
                 }
                 return;
             }
-            Meter(g, "对方", remote, model.shownVoice, -33);
-            Meter(g, "麦克风", local, model.shownMic, -15);
+            Meter(g, model.English ? "Call" : "对方", remote, model.shownVoice, -33);
+            Meter(g, model.English ? "Mic" : "麦克风", local, model.shownMic, -15);
             PaintButtons(g, model);
         }
 
@@ -838,13 +871,14 @@ internal sealed class RecordingIsland : IDisposable
         {
             float lift = (1 - (float)model.opacity) * 12;
             g.TranslateTransform(0, lift);
-            Button(g, PanelArea, "面板", model, IslandAction.Panel);
-            Button(g, MarkArea, "书签", model, IslandAction.Bookmark);
-            Button(g, NoteArea, "备注", model, IslandAction.Note);
-            Button(g, PictureArea, "截帧", model, IslandAction.Picture);
-            Button(g, CaptionArea, model.Caption == null ? "字幕" : "隐藏", model, IslandAction.Caption);
-            Button(g, PauseArea, model.paused ? "继续" : "暂停", model, IslandAction.Pause);
-            Button(g, StopArea, model.showingPreview ? "结束" : "保存", model, IslandAction.Stop);
+            bool en = model.English;
+            Button(g, PanelArea, en ? "Panel" : "面板", model, IslandAction.Panel);
+            Button(g, MarkArea, en ? "Mark" : "书签", model, IslandAction.Bookmark);
+            Button(g, NoteArea, en ? "Note" : "备注", model, IslandAction.Note);
+            Button(g, PictureArea, en ? "Snap" : "截帧", model, IslandAction.Picture);
+            Button(g, CaptionArea, model.Caption == null ? en ? "CC" : "字幕" : en ? "Hide" : "隐藏", model, IslandAction.Caption);
+            Button(g, PauseArea, model.paused ? en ? "Resume" : "继续" : en ? "Pause" : "暂停", model, IslandAction.Pause);
+            Button(g, StopArea, model.showingPreview ? en ? "End" : "结束" : en ? "Save" : "保存", model, IslandAction.Stop);
         }
 
         private void Button(Graphics g, RectangleF rect, string text, RecordingIsland model, IslandAction action)
@@ -852,8 +886,9 @@ internal sealed class RecordingIsland : IDisposable
             bool enabled = model.CanInvoke(action), hot = enabled && model.hovered == action;
             bool danger = enabled && action == IslandAction.Stop;
             var background = danger ? (hot ? hotStop : stop) : (hot ? hover : control);
-            var foreground = !enabled ? Brushes.Gray : danger ? Brushes.White : Ink;
+            var foreground = !enabled ? Brushes.Gray : Appearance.HighContrast ? (hot || danger ? halo : Ink) : danger ? Brushes.White : Ink;
             g.FillRoundedRectangle(background, rect, new SizeF(14, 14));
+            if (outline != null && enabled) g.DrawRoundedRectangle(outline, rect, new SizeF(14, 14));
             // Motion Prompt #1-104 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#085
             if (model.ripple == action)
             {
@@ -869,13 +904,14 @@ internal sealed class RecordingIsland : IDisposable
                 g.FillEllipse(splash, p.X - radius, p.Y - radius, radius * 2, radius * 2);
                 g.Restore(state);
             }
-            g.DrawString(text, label, foreground, rect, align);
+            g.DrawString(text, model.English ? actionLabel : label, foreground, rect, align);
         }
 
         private void Meter(Graphics g, string text, Brush color, float value, float y)
         {
             g.DrawString(text, label, secondary, new PointF(88, y), align);
             g.FillRectangle(control, 112, y - 2, 40, 4);
+            if (outline != null) g.DrawRectangle(outline, 111, y - 3, 42, 6);
             g.FillRectangle(color, 112, y - 2, 40 * MathF.Sqrt(Math.Clamp(value, 0, 1)), 4);
         }
 
@@ -883,6 +919,8 @@ internal sealed class RecordingIsland : IDisposable
         {
             align.Dispose();
             label.Dispose();
+            actionLabel.Dispose();
+            outline?.Dispose();
             large.Dispose();
             small.Dispose();
             secondary.Dispose();

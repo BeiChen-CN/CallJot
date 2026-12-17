@@ -87,9 +87,7 @@ public sealed partial class ConfirmationWindow : Window
         {
             Root.Language = "en-US";
             Title = Caption.Text = preview ? "Recording preview" : "Record a call";
-            string app = call?.Id.Source switch { CallSource.QQ => "QQ", CallSource.Feishu => "Feishu",
-                CallSource.TencentMeeting => "Tencent Meeting", CallSource.DingTalk => "DingTalk", CallSource.Teams => "Teams",
-                CallSource.Discord => "Discord", _ => "WeChat" };
+            string app = (call?.Id.Source ?? CallSource.Weixin).DisplayName(true);
             bool video = call?.Details?.IsVideo == true;
             CallState.Text = preview ? "Preview only" : !Accept.IsEnabled ? "Call unavailable" : video ? $"{app} video call connected" : $"{app} call connected";
             Question.Text = preview ? "Recording scope" : !Accept.IsEnabled ? "Restore the call window" : video ? "Choose what to record" : "Record this call?";

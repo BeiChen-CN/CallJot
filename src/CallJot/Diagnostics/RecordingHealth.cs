@@ -6,14 +6,31 @@ internal enum CaptureAlert { None, RemoteQuiet, MicQuiet, NoRemoteFrames, NoMicF
 
 internal static class AlertText
 {
-    internal static string Short(this CaptureAlert alert) => alert switch
+    internal static string Short(this CaptureAlert alert, bool english) => english ? alert switch
     {
-        CaptureAlert.Disk => "空间不足", CaptureAlert.Minimized => "窗口最小化", CaptureAlert.Sync => "音画偏差",
-        CaptureAlert.PictureStalled => "画面未更新", CaptureAlert.NoMicFrames => "麦克风断流",
-        CaptureAlert.NoRemoteFrames => "对方无采样", CaptureAlert.MicQuiet => "麦克风安静",
+        CaptureAlert.Disk => "Low disk", CaptureAlert.Minimized => "Minimized", CaptureAlert.Sync => "A/V drift",
+        CaptureAlert.PictureStalled => "No video", CaptureAlert.NoMicFrames => "Mic lost",
+        CaptureAlert.NoRemoteFrames => "No audio", CaptureAlert.MicQuiet => "Quiet mic",
+        CaptureAlert.RemoteQuiet => "Quiet call", _ => ""
+    } : alert switch
+    {
+        CaptureAlert.Disk => "空间不足", CaptureAlert.Minimized => "最小化", CaptureAlert.Sync => "音画偏差",
+        CaptureAlert.PictureStalled => "画面停滞", CaptureAlert.NoMicFrames => "麦克断流",
+        CaptureAlert.NoRemoteFrames => "对方断流", CaptureAlert.MicQuiet => "麦克安静",
         CaptureAlert.RemoteQuiet => "对方安静", _ => ""
     };
-    internal static string Detail(this CaptureAlert alert) => alert switch
+    internal static string Detail(this CaptureAlert alert, bool english = false) => english ? alert switch
+    {
+        CaptureAlert.Disk => "Low disk space. Free up space to continue.",
+        CaptureAlert.Minimized => "Restore the call window to keep recording video.",
+        CaptureAlert.Sync => "Audio and video are drifting. Check system load.",
+        CaptureAlert.PictureStalled => "No new video frames. Check the call window.",
+        CaptureAlert.NoMicFrames => "No microphone data. Check your device and permissions.",
+        CaptureAlert.NoRemoteFrames => "No call audio data. The other person may be muted.",
+        CaptureAlert.MicQuiet => "Microphone is quiet. Check the mute setting.",
+        CaptureAlert.RemoteQuiet => "The call audio stream is active but quiet.",
+        _ => ""
+    } : alert switch
     {
         CaptureAlert.Disk => "磁盘空间不足，请释放空间",
         CaptureAlert.Minimized => "通话窗口已最小化，画面可能暂停",

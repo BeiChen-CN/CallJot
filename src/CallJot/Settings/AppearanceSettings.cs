@@ -26,6 +26,7 @@ internal sealed record AppearanceSettings
     public VisualStyle Style { get; init; } = VisualStyle.Classic;
     public bool LibraryTiles { get; init; }
     public bool MotionEnabled { get; init; } = true;
+    public bool HighContrast { get; init; }
     public int MotionSpeed { get; init; } = 100;
     public int MotionIntensity { get; init; } = 100;
     public WindowMaterial Material { get; init; } = WindowMaterial.Mica;

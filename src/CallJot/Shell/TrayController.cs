@@ -36,18 +36,29 @@ internal sealed class TrayController : IDisposable
         };
     }
 
-    internal void Update(bool enabled, bool recording, string status)
+    private bool english;
+    internal void Update(bool enabled, bool busy, string status, bool en)
     {
+        if (english != en)
+        {
+            english = en;
+            menu.Items[0].Text = en ? "Quick panel" : "快捷面板";
+            menu.Items[1].Text = en ? "Recorder" : "主窗口";
+            menu.Items[2].Text = en ? "Library" : "录制库";
+            auto.Text = en ? "Ask to record" : "接通时提醒录音";
+            menu.Items[5].Text = en ? "Settings" : "设置";
+            menu.Items[7].Text = en ? "Exit" : "退出";
+        }
         auto.Checked = enabled;
-        auto.Enabled = !recording;
-        icon.Text = "声笺 · " + status;
+        auto.Enabled = !busy;
+        icon.Text = (en ? "CallJot · " : "声笺 · ") + status;
     }
 
     private Action? resultAction;
     internal void Transcribed(Action action)
     {
         resultAction = action;
-        icon.ShowBalloonTip(5000, "转写完成", "点击查看逐字稿", Forms.ToolTipIcon.Info);
+        icon.ShowBalloonTip(5000, english ? "Transcription complete" : "转写完成", english ? "Open transcript" : "点击查看逐字稿", Forms.ToolTipIcon.Info);
     }
 
     internal void Finished(bool saved, bool english)
@@ -66,7 +77,7 @@ internal sealed class TrayController : IDisposable
         hinted = true;
         resultAction = null;
         notificationTarget = TrayTarget.Home;
-        icon.ShowBalloonTip(3000, "声笺 · CallJot", "点击托盘图标打开快捷面板", Forms.ToolTipIcon.Info);
+        icon.ShowBalloonTip(3000, "声笺 · CallJot", english ? "Click the tray icon for quick controls" : "点击托盘图标打开快捷面板", Forms.ToolTipIcon.Info);
     }
 
     public void Dispose()

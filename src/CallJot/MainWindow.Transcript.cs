@@ -214,7 +214,7 @@ public sealed partial class MainWindow
             if (offset < 0) break;
             bool selected = selectedMatch >= 0 && found[selectedMatch] == new TranscriptTimeline.Match(index, offset);
             var highlight = new TextHighlighter { Background = DesktopWindow.Brush(selected ? "Accent" : "Mint"),
-                Foreground = selected ? new SolidColorBrush(Microsoft.UI.Colors.White) : DesktopWindow.Brush("TimerInk") };
+                Foreground = DesktopWindow.Brush(selected ? "AccentText" : "TimerInk") };
             highlight.Ranges.Add(new TextRange { StartIndex = offset, Length = term.Length });
             block.TextHighlighters.Add(highlight);
             start = offset + term.Length;
