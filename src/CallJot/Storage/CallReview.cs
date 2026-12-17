@@ -5,7 +5,8 @@ using CallJot.Plugins;
 
 namespace CallJot.Storage;
 
-internal sealed record ReviewScope(IReadOnlySet<Guid> Selected, DateOnly From, DateOnly To, TimeZoneInfo Zone);
+internal sealed record ReviewScope(IReadOnlySet<Guid> Selected, DateOnly From, DateOnly To, TimeZoneInfo Zone,
+    Guid? Profile = null, Guid? Partner = null);
 internal sealed record ReviewCall(RecordingFile File, TranscriptVersion? Draft, Commitment[] Tasks, string? Card, bool Hidden);
 internal sealed record ReviewCitation(ReviewCall Call, TranscriptLine Line, string Detail)
 {

@@ -184,6 +184,41 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void RemovingAConfirmedPairWithdrawsJointHistoryAndRejectsStaleSelectionsOnly()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var wx = new ContactProfile { Name = "小林" };
+        var qq = new ContactProfile { Name = "小林", Source = "QQ" };
+        var a = Sample("微信资料");
+        var b = Sample("QQ 资料", 1);
+        b = b with { File = b.File with { Source = "QQ" } };
+        var extra = Sample("未关联的同名录制", 2);
+        db.ImportMany([a.File, b.File, extra.File]);
+        db.LinkContact(a.File, wx);
+        db.LinkContact(b.File, qq);
+        db.Pair(wx, qq);
+        var scope = Scope(a, b) with { Profile = wx.Id, Partner = qq.Id };
+        var single = Scope(a) with { Profile = wx.Id };
+        Assert.HasCount(2, db.Review(Scope(a, b, extra) with { Profile = wx.Id, Partner = qq.Id }));
+        var joint = ReviewReport.Generate(db.Review(scope), scope, false, start);
+        db.SaveReport(scope, false, joint);
+        db.SaveReport(single, false, ReviewReport.Generate(db.Review(single), single, false, start));
+        db.Pair(qq, wx);
+        db.LinkContact(a.File, wx);
+        Assert.AreEqual(joint.Text, db.Reports(scope, false).Single().Text);
+        Assert.IsEmpty(db.Reports(scope with { Partner = null }, false));
+        Assert.IsEmpty(db.Reports(single with { Profile = qq.Id }, false));
+        db.Pair(qq, null);
+        Assert.IsEmpty(db.Review(scope));
+        Assert.IsEmpty(db.Reports(Scope(a, b), false));
+        Assert.ThrowsExactly<InvalidDataException>(() => db.SaveReport(scope, false, joint));
+        db.Pair(wx, qq);
+        Assert.IsEmpty(db.Reports(scope, false));
+        Assert.AreEqual(a.File.RecordingId, db.Review(single).Single().File.RecordingId);
+        Assert.HasCount(1, db.Reports(single, false));
+    }
+
+    [TestMethod]
     public void OriginalSourcesRemainSeparateAndWithdrawalExcludesEvidenceAndCards()
     {
         var db = new LibraryDatabase(folder.FullName);

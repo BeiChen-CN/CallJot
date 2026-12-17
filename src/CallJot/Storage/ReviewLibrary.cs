@@ -40,10 +40,15 @@ internal sealed partial class LibraryDatabase
             using var db = Open();
             using var tx = db.BeginTransaction();
             var id = profile.Id.ToString("N");
-            Execute(db, tx, "DELETE FROM profile_pairs WHERE wechat=@p0 OR qq=@p0", id);
-            if (partner != null)
+            var linked = partner?.Id.ToString("N");
+            if (linked != null)
             {
-                var linked = partner.Id.ToString("N");
+                using var prior = Sql(db, tx, "SELECT 1 FROM profile_pairs WHERE (wechat=@p0 AND qq=@p1) OR (qq=@p0 AND wechat=@p1)", id, linked);
+                if (prior.ExecuteScalar() != null) return;
+            }
+            Execute(db, tx, "DELETE FROM profile_pairs WHERE wechat=@p0 OR qq=@p0", id);
+            if (linked != null)
+            {
                 if (Execute(db, tx, "INSERT OR IGNORE INTO profile_pairs VALUES(@p0,@p1)", profile.Source == "微信" ? id : linked,
                     profile.Source == "QQ" ? id : linked) != 1) throw new IOException("另一联系人已有关联，请先解除原关联。");
             }
@@ -65,6 +70,15 @@ internal sealed partial class LibraryDatabase
         }
     }
 
+    private static bool Authorized(Microsoft.Data.Sqlite.SqliteConnection db, ReviewScope scope)
+    {
+        if (scope.Partner == null) return true;
+        if (scope.Profile == null) return false;
+        using var link = Sql(db, null, "SELECT 1 FROM profile_pairs WHERE (wechat=@p0 AND qq=@p1) OR (qq=@p0 AND wechat=@p1)",
+            scope.Profile.Value.ToString("N"), scope.Partner.Value.ToString("N"));
+        return link.ExecuteScalar() != null;
+    }
+
     internal ReviewCall[] Review(ReviewScope scope, bool manageHidden = false)
     {
         if (scope.Selected.Count == 0 || scope.From > scope.To) return [];
@@ -72,7 +86,9 @@ internal sealed partial class LibraryDatabase
         lock (Gate)
         {
             using var db = Open();
+            if (!Authorized(db, scope)) return [];
             var files = Rows(db, null, false).Where(f => scope.Selected.Contains(f.RecordingId) && f.OriginalPath == null && !f.Protected &&
+                (scope.Profile == null || f.ContactProfileId == scope.Profile || scope.Partner != null && f.ContactProfileId == scope.Partner) &&
                 f.Created < until && (f.Created >= from || f.Created + (f.Length ?? TimeSpan.Zero) > from)).ToArray();
             var calls = new List<ReviewCall>();
             using var card = Sql(db, null, "SELECT version_id,body,hidden FROM review_cards WHERE recording_id=@p0", "");

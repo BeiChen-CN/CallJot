@@ -243,6 +243,11 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
             using var db = Open();
             using var tx = db.BeginTransaction();
             var id = file.RecordingId.ToString("N");
+            if (profile != null)
+            {
+                using var existing = Sql(db, tx, "SELECT profile FROM contact_links WHERE recording_id=@p0", id);
+                if (existing.ExecuteScalar() as string == profile.Id.ToString("N")) return;
+            }
             Execute(db, tx, "DELETE FROM contact_links WHERE recording_id=@p0", id);
             if (profile != null && Execute(db, tx, "INSERT INTO contact_links SELECT id,@p1 FROM recordings WHERE id=@p0 AND source=@p2",
                 id, profile.Id.ToString("N"), profile.Source) != 1) throw new IOException("来源或录制已变化");

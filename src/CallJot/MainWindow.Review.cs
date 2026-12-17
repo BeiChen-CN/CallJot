@@ -76,7 +76,8 @@ public sealed partial class MainWindow
         var list = new ComboBox { Header = "选择另一平台的联系人", ItemsSource = options.Select(p => p.ToString()).ToArray(),
             SelectedIndex = Array.FindIndex(options, p => p.Id == previous), HorizontalAlignment = HorizontalAlignment.Stretch };
         var dialog = new ContentDialog { Title = "跨应用关联", Content = new StackPanel { Width = 370, Spacing = 12, Children =
-            { LibraryText(profile.ToString()), list, LibraryText("合并查看历史，不改变原来源、账号或录制偏好。请核实对方身份。") } },
+            { LibraryText(profile.ToString()), list, LibraryText(previous == null ? "合并查看历史，不改变原来源、账号或录制偏好。请核实对方身份。" :
+                "更换或解除关联将删除同时包含这两个联系人的已存报告。原录制和单平台报告保留。") } },
             PrimaryButtonText = "确认关联", IsPrimaryButtonEnabled = list.SelectedIndex >= 0, SecondaryButtonText = previous == null ? "" : "解除关联", CloseButtonText = "取消" };
         list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
         var result = await ShowDialogAsync(dialog);
@@ -93,6 +94,7 @@ public sealed partial class MainWindow
         {
             var available = db.Query().Where(f => !f.Protected && f.OriginalPath == null).DistinctBy(f => f.RecordingId).ToArray();
             var profiles = current.Settings.Contacts.Where(p => p.Enabled).ToArray();
+            if (contact != null && !profiles.Any(p => p.Id == contact.Id)) { ShowError("联系人已停用，请重新选择。"); return; }
             var person = new ComboBox { Header = "联系人范围", ItemsSource = new[] { "不限定联系人" }.Concat(profiles.Select(p => p.ToString())).ToArray(),
                 SelectedIndex = Array.FindIndex(profiles, p => p.Id == contact?.Id) + 1, HorizontalAlignment = HorizontalAlignment.Stretch };
             var linked = new CheckBox { Content = "包含已确认关联的其他平台账号" };
@@ -107,16 +109,24 @@ public sealed partial class MainWindow
             var dialog = new ContentDialog { Title = "跨通话回顾", PrimaryButtonText = "查看", CloseButtonText = "关闭", IsPrimaryButtonEnabled = false,
                 Content = new ScrollViewer { MaxHeight = 450, Content = body } };
             RecordingFile[] rows = [];
+            Guid? profileId = null, partnerId = null;
             DateOnly Date(CalendarDatePicker picker) => DateOnly.FromDateTime(picker.Date!.Value.Date);
             void Refresh()
             {
                 dialog.IsPrimaryButtonEnabled = false;
                 var profile = person.SelectedIndex > 0 ? profiles[person.SelectedIndex - 1] : null;
+                profileId = profile?.Id;
                 var partner = profile == null ? null : db.Partner(profile.Id);
                 linked.IsEnabled = partner != null && profiles.Any(p => p.Id == partner);
-                rows = from.Date == null || to.Date == null ? [] : available.Where(f =>
-                    (profile == null || f.ContactProfileId == profile.Id || linked.IsEnabled && linked.IsChecked == true && f.ContactProfileId == partner) &&
-                    CallReview.Date(f.Created, TimeZoneInfo.Local) <= Date(to) && CallReview.Date(f.Created + (f.Length ?? TimeSpan.Zero), TimeZoneInfo.Local) >= Date(from)).ToArray();
+                partnerId = linked.IsEnabled && linked.IsChecked == true ? partner : null;
+                rows = [];
+                if (from.Date != null && to.Date != null && Date(from) <= Date(to))
+                {
+                    var start = CallReview.Midnight(Date(from), TimeZoneInfo.Local);
+                    var end = CallReview.Midnight(Date(to).AddDays(1), TimeZoneInfo.Local);
+                    rows = available.Where(f => (profileId == null || f.ContactProfileId == profileId || partnerId != null && f.ContactProfileId == partnerId) &&
+                        f.Created < end && (f.Created >= start || f.Created + (f.Length ?? TimeSpan.Zero) > start)).ToArray();
+                }
                 choices.ItemsSource = rows.Select(f => $"{f.Created.ToLocalTime():MM-dd HH:mm} · {f.Source} · {f.DisplayTitle}").ToArray();
                 selectAll.Content = $"全选当前范围（{rows.Length} 次）";
             }
@@ -129,7 +139,7 @@ public sealed partial class MainWindow
             Refresh();
             if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || shielded || exiting) return;
             var selection = choices.SelectedRanges.SelectMany(r => Enumerable.Range(r.FirstIndex, (int)r.Length)).Select(i => rows[i].RecordingId).ToHashSet();
-            var scope = new ReviewScope(selection, Date(from), Date(to), TimeZoneInfo.Local);
+            var scope = new ReviewScope(selection, Date(from), Date(to), TimeZoneInfo.Local, profileId, partnerId);
             int action = operation.SelectedIndex;
             var calls = await Task.Run(() => db.Review(scope, action == 4), cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
