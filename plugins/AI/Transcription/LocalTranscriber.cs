@@ -239,11 +239,19 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 var path = await library.VerifiedPathAsync(library.Selected, token);
                 token.ThrowIfCancellationRequested();
                 await library.PrepareBackendAsync(token, status);
-                backends = new WhisperBackendFactory(path, translate);
+                backends = new WhisperBackendFactory(path, library.CudaReserveMiB, translate);
             }
-            useGpu ??= backends.SupportsGpu;
-            if (library?.Preferred is { } requested && useGpu == false)
-                status?.Invoke($"{requested.Name} 未能加载，请检查驱动和依赖。当前使用 CPU。");
+            if (useGpu == null)
+            {
+                useGpu = backends.SupportsGpu;
+                if (!useGpu.Value && library?.Preferred is { } requested)
+                    status?.Invoke($"{requested.Name} 未能加载，请检查驱动和依赖。当前使用 CPU。");
+                else if (useGpu.Value && backends.CpuReason() is { } reason)
+                {
+                    useGpu = false;
+                    status?.Invoke(reason);
+                }
+            }
             token.ThrowIfCancellationRequested();
             return processor = backends.Create(useGpu.Value, prompt);
         }

@@ -34,6 +34,7 @@ public sealed record ModelSettings
     public bool AutoReview { get; init; }
     public bool NormalizeSpeech { get; init; }
     public int LocalConcurrency { get; init; } = 1;
+    public int CudaReserveMiB { get; init; }
     public bool DenoiseSpeech { get; init; }
     public bool BilingualCaptions { get; init; }
 
@@ -60,7 +61,7 @@ public sealed record ModelSettings
             return existing.EncryptedKey != null ? existing : Service(kind);
         }
         return WithServices(Select(ModelMode.Audio), Select(ModelMode.Chat)) with
-            { Hotwords = local.Hotwords, AutoTranscribe = local.AutoTranscribe };
+            { Hotwords = local.Hotwords, AutoTranscribe = local.AutoTranscribe, CudaReserveMiB = local.CudaReserveMiB };
     }
 
     public static bool IsLocalEndpoint(Uri uri) => uri.Host is "localhost" or "127.0.0.1" or "[::1]";

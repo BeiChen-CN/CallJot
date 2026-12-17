@@ -305,7 +305,7 @@
 
 [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 权重遵循阿里巴巴 [FunASR 模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)，要求保留来源、作者与模型名称。[川话微调版 Paraformer](https://huggingface.co/ASLP-lab/WSChuan-ASR) 模型卡标注 Apache-2.0，不能将此结果外推到所有 FunASR 模型。评估使用 [k2-fsa 发布的 ONNX 转换包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)，按发布摘要校验。两套权重均不随安装包分发。
 
-Vulkan 在本机 Whisper Base 上已完成合成普通话转写和暂停恢复。CUDA 13 缺运行库时已验证回退 CPU，未验证 CUDA 实际推理和显存耗尽。
+Vulkan 和 CUDA 13 均已在本机 Whisper Base 上完成合成普通话转写和暂停恢复。RTX 5070 Ti Laptop 上，CUDA 13 使用仅对测试进程可见的运行库，已验证取消、缺依赖回退和显存预留。驱动报告可用 8.07 GiB 时，预留 12 GiB 后实际由 CPU 完成转写，重置为 0 后再次由 CUDA 完成。未强行耗尽桌面显存，原生驱动在分配过程中发生内存不足仍有风险。安装包不分发 NVIDIA 运行库。
 
 **关键前提**　B03、B07、B08
 

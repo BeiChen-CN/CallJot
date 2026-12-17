@@ -33,6 +33,11 @@ internal sealed class ModelDialog : ContentDialog
             SelectedIndex = settings.LocalConcurrency == 2 ? 1 : 0 };
         speech.Children.Add(concurrency);
         speech.Children.Add(new TextBlock { Text = "首次加载、加速后端和需要发送确认的任务依次执行。录制时暂停转写。", TextWrapping = TextWrapping.Wrap });
+        var reserve = new NumberBox { Header = "CUDA 预留显存（MiB）", Minimum = 0, Maximum = 131072,
+            SmallChange = 256, LargeChange = 1024, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = Math.Clamp(settings.CudaReserveMiB, 0, 131072) };
+        speech.Children.Add(reserve);
+        speech.Children.Add(new TextBlock { Text = "0 表示不额外预留。预留后显存不足，或设置预留但无法读取显存时，使用 CPU。", TextWrapping = TextWrapping.Wrap });
         var context = new NumberBox { Header = "摘要上下文上限（Token）", Minimum = 2048, Maximum = 131072,
             SmallChange = 1024, LargeChange = 4096, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Value = Math.Clamp(settings.ContextTokens, 2048, 131072) };
@@ -83,6 +88,7 @@ internal sealed class ModelDialog : ContentDialog
             try
             {
                 var voice = speech.Read();
+                if (!double.IsFinite(reserve.Value) || reserve.Value != Math.Truncate(reserve.Value)) throw new ArgumentException("请填写整数显存容量。");
                 page = 1;
                 var digest = summary.Read();
                 if (!double.IsFinite(context.Value)) throw new ArgumentException("请填写摘要上下文上限。");
@@ -96,7 +102,7 @@ internal sealed class ModelDialog : ContentDialog
                     SummaryPreset = active, SummaryTemplates = edits.Count == 0 ? null : edits, Hotwords = words.Value,
                     ContextTokens = (int)context.Value, AutoTranscribe = automatic.IsChecked == true,
                     NormalizeSpeech = normalize.IsChecked == true, DenoiseSpeech = denoise.IsChecked == true, LocalConcurrency = concurrency.SelectedIndex + 1,
-                    BilingualCaptions = bilingual.IsChecked == true, AutoReview = review.IsChecked == true
+                    BilingualCaptions = bilingual.IsChecked == true, AutoReview = review.IsChecked == true, CudaReserveMiB = (int)reserve.Value
                 };
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.Security.Cryptography.CryptographicException)

@@ -103,6 +103,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
             control.Set(manual: !control.Manual);
             workspace.PauseState(control);
         };
+        models.CudaReserveMiB = Math.Clamp(settings.CudaReserveMiB, 0, 131072);
         workspace.SetMode(settings);
         RefreshModel();
         InitializeQueue();
@@ -121,6 +122,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         if (await ShowAsync(editor, token) != ContentDialogResult.Primary) return;
         await save(editor.Value);
         settings = editor.Value;
+        models.CudaReserveMiB = Math.Clamp(settings.CudaReserveMiB, 0, 131072);
         workspace.SetMode(settings);
         notify("AI 设置已保存");
     }, showProgress: false);

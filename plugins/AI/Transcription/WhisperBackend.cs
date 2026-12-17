@@ -6,6 +6,7 @@ namespace CallJot.Transcription;
 internal interface IInferenceBackendFactory
 {
     bool SupportsGpu { get; }
+    string? CpuReason() => null;
     IInferenceBackend Create(bool useGpu, string? prompt);
 }
 
@@ -14,7 +15,7 @@ internal interface IInferenceBackend : IAsyncDisposable
     IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token);
 }
 
-internal sealed class WhisperBackendFactory(string path, bool translate = false) : IInferenceBackendFactory
+internal sealed class WhisperBackendFactory(string path, int reserveMiB, bool translate = false) : IInferenceBackendFactory
 {
     public bool SupportsGpu
     {
@@ -29,6 +30,9 @@ internal sealed class WhisperBackendFactory(string path, bool translate = false)
             return RuntimeOptions.LoadedLibrary is RuntimeLibrary.Cuda or RuntimeLibrary.Cuda12 or RuntimeLibrary.Vulkan;
         }
     }
+
+    public string? CpuReason() => RuntimeOptions.LoadedLibrary is RuntimeLibrary.Cuda or RuntimeLibrary.Cuda12
+        ? CudaMemory.Check(CudaMemory.Available(), new FileInfo(path).Length, reserveMiB) : null;
 
     public IInferenceBackend Create(bool useGpu, string? prompt)
     {

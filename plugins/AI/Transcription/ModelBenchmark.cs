@@ -41,7 +41,7 @@ internal static class ModelBenchmark
         await control.WaitAsync(token);
         string? notice = null;
         await models.PrepareBackendAsync(token, message => notice = message);
-        var backend = new MeasuredBackend(new WhisperBackendFactory(path));
+        var backend = new MeasuredBackend(new WhisperBackendFactory(path, models.CudaReserveMiB));
         int chunks = 0;
         var session = new ChunkSession(control, new Dictionary<int, TranscriptLine[]>(),
             (index, _) => chunks = index + 1, backend, false, false);
@@ -90,6 +90,7 @@ internal static class ModelBenchmark
         internal string? Name { get; private set; }
         internal long PeakBytes { get; private set; }
         public bool SupportsGpu => factory.SupportsGpu;
+        public string? CpuReason() => factory.CpuReason();
         public IInferenceBackend Create(bool useGpu, string? prompt)
         {
             var processor = factory.Create(useGpu, prompt);

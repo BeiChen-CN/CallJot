@@ -44,6 +44,7 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
     private string Cached(WhisperModel model) => Path.Combine(dataDirectory, "Models", model.FileName);
     internal InferenceHardware Hardware() => InferenceHardware.Read(dataDirectory);
     internal string DataDirectory => dataDirectory;
+    internal int CudaReserveMiB { get; set; }
     private string Preference => Path.Combine(dataDirectory, "inference-backend.txt");
     internal RuntimePackage? Preferred => File.Exists(Preference) ? RuntimePackage.All.FirstOrDefault(p => p.Id == File.ReadAllText(Preference)) : null;
     internal void SelectBackend(RuntimePackage? package)

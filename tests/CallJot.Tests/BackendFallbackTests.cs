@@ -24,6 +24,22 @@ public class BackendFallbackTests
     }
 
     [TestMethod]
+    public async Task InsufficientCudaBudgetStartsOnlyCpuAndUsesSamePrompt()
+    {
+        const long mib = 1L << 20;
+        Assert.IsNull(CudaMemory.Check(640 * mib, 128 * mib, 512));
+        Assert.IsNull(CudaMemory.Check(null, 128 * mib, 0));
+        Assert.IsNotNull(CudaMemory.Check(null, 128 * mib, 512));
+        var factory = new Factory(gpu => new Backend(_ => new[] { Segment(gpu ? "不应启动 GPU" : "本机转写", 1) }))
+            { Reason = CudaMemory.Check(640 * mib - 1, 128 * mib, 512) };
+        var messages = new List<string>();
+        var text = await new LocalTranscriber(backends: factory).TranscribeAsync(Audio(), new ProgressLog(), default, "声笺", messages.Add);
+        Assert.AreEqual("[00:00:01] 本机转写", text);
+        Assert.AreEqual((false, "声笺"), factory.Attempts.Single());
+        Assert.Contains("预留 512 MiB", messages.Single());
+    }
+
+    [TestMethod]
     public async Task GpuInitializationFailurePreservesPromptAndNotifiesOnce()
     {
         var factory = new Factory(gpu => gpu ? throw new WhisperModelLoadException("GPU") :
@@ -148,6 +164,8 @@ public class BackendFallbackTests
     {
         internal List<(bool, string?)> Attempts { get; } = [];
         public bool SupportsGpu => supportsGpu;
+        public string? Reason { get; init; }
+        public string? CpuReason() => Reason;
         public IInferenceBackend Create(bool useGpu, string? prompt)
         {
             Attempts.Add((useGpu, prompt));
