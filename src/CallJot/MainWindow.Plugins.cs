@@ -314,8 +314,9 @@ public sealed partial class MainWindow
                             var picker = new FileOpenPicker();
                             picker.FileTypeFilter.Add(".zip");
                             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+                            int generation = privacyGeneration;
                             var file = await picker.PickSingleFileAsync().AsTask(cancellation.Token);
-                            if (file == null || exiting) return;
+                            if (file == null || !CanPresent(generation)) return;
                             path = file.Path;
                         }
                         await Task.Run(() => plugins.Install(id, path), cancellation.Token);
@@ -489,8 +490,10 @@ public sealed partial class MainWindow
             candidateWork = GenerateCandidatesAsync(candidateWork, library, file, version);
         if (current.Settings.Vault.Enabled && Database is { } db)
             vaultWork = ArchiveAfterAsync(vaultWork, db, current.Settings.Vault, file, version);
+        int generation = privacyGeneration;
         if (!shielded && activePage != AiPage) TranscriptReady?.Invoke(() =>
         {
+            if (!CanPresent(generation)) { OpenFromTray(TrayTarget.Home); return; }
             OpenFromTray(TrayTarget.Library);
             _ = OpenTranscriptAsync(file, version);
         });

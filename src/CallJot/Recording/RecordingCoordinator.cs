@@ -290,11 +290,23 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
         return Task.CompletedTask;
     });
 
-    internal Task ConfigureAsync(AppSettings value) => Serialize(async () =>
+    internal Task SetHelloAsync(bool enabled, string path) => Serialize(() =>
+    {
+        var next = settings with { RequireHello = enabled };
+        next.Save(path);
+        settings = next;
+        Publish();
+        return Task.CompletedTask;
+    });
+
+    internal Task ConfigureAsync(AppSettings value, string? path = null) => Serialize(async () =>
     {
         if (entries.Values.Any(e => e.Session != null) &&
             (settings.MicrophoneDeviceId != value.MicrophoneDeviceId || settings.OutputDirectory != value.OutputDirectory || settings.Sources != value.Sources))
             throw new InvalidOperationException("录制期间无法更改通话来源、麦克风或目录");
+        // A delayed settings edit must not undo a verified Windows Hello choice.
+        if (value.RequireHello != settings.RequireHello) value = value with { RequireHello = settings.RequireHello };
+        if (path != null) value.Save(path);
         bool toggle = value.AutoRecordEnabled != settings.AutoRecordEnabled;
         bool sourceChanged = settings.Sources != value.Sources;
         bool scopeChanged = value.MicrophoneDeviceId != settings.MicrophoneDeviceId || value.OutputDirectory != settings.OutputDirectory ||

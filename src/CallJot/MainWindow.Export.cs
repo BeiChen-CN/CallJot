@@ -184,7 +184,8 @@ public sealed partial class MainWindow
                 var picker = new FileSavePicker { SuggestedFileName = $"通话记录-{file.Created:yyyyMMdd-HHmmss}" };
                 picker.FileTypeChoices.Add(format[1..].ToUpperInvariant(), new List<string> { format });
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-                if (await picker.PickSaveFileAsync() is not { } picked || exiting || shielded) return false;
+                int generation = privacyGeneration;
+                if (await picker.PickSaveFileAsync() is not { } picked || !CanPresent(generation)) return false;
                 saved = picked.Path;
                 if (!Path.GetExtension(saved).Equals(format, StringComparison.OrdinalIgnoreCase)) throw new IOException("请使用所选格式的扩展名。");
                 await WriteLibrary(() => Task.Run(() => ReportWriter.Write(saved, edited)));

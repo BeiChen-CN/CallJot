@@ -11,6 +11,7 @@ namespace CallJot;
 public sealed partial class MainWindow
 {
     private bool paletteOpen;
+    private CancellationTokenSource? paletteSearch;
     private sealed record PaletteEntry(string Label, Action Run)
     {
         public override string ToString() => Label;
@@ -50,7 +51,7 @@ public sealed partial class MainWindow
         commands.Add(new(en ? "Keyboard shortcuts" : "配置快捷键", () => EditShortcuts(sender, args)));
         commands.Add(new(en ? "Recording settings" : "录制设置与文件格式", () => ConfigureRecording(sender, args)));
         commands.Add(new(en ? "Call sources" : "通话来源与提醒", () => EditSources(sender, args)));
-        CancellationTokenSource? pending = null;
+        int generation = privacyGeneration;
         PaletteEntry? chosen = null;
         void Show(List<PaletteEntry> entries)
         {
@@ -61,19 +62,20 @@ public sealed partial class MainWindow
         Show(commands);
         query.TextChanged += async (_, _) =>
         {
-            pending?.Cancel();
+            if (!CanPresent(generation) || !paletteOpen) return;
+            paletteSearch?.Cancel();
             string value = query.Text.Trim();
             if (value.Length == 0) { Show(commands); return; }
             var results = commands.Where(c => c.Label.Contains(value, StringComparison.OrdinalIgnoreCase)).ToList();
             if (Database is not { } db) { Show(results); return; }
             list.ItemsSource = null;
             hint.Text = en ? "Searching…" : "搜索中…";
-            using var search = pending = new();
+            using var search = paletteSearch = new();
             try
             {
                 await Task.Delay(130, search.Token);
                 var hits = await Task.Run(() => db.Search(value, search.Token), search.Token);
-                if (exiting || search.IsCancellationRequested) return;
+                if (!CanPresent(generation) || search.IsCancellationRequested) return;
                 var files = recordings.ToDictionary(f => f.MediaId);
                 foreach (var hit in hits)
                 {
@@ -88,7 +90,7 @@ public sealed partial class MainWindow
             {
                 if (!search.IsCancellationRequested) { Show(results); hint.Text = e.Message; }
             }
-            finally { if (pending == search) pending = null; }
+            finally { if (paletteSearch == search) paletteSearch = null; }
         };
         dialog.Opened += (_, _) => query.Focus(FocusState.Keyboard);
         list.ItemClick += (_, e) => { chosen = (PaletteEntry)e.ClickedItem; dialog.Hide(); };
@@ -108,7 +110,7 @@ public sealed partial class MainWindow
             }
         };
         try { await ShowDialogAsync(dialog); }
-        finally { pending?.Cancel(); paletteOpen = false; }
-        if (!exiting) chosen?.Run();
+        finally { paletteSearch?.Cancel(); paletteOpen = false; }
+        if (CanPresent(generation)) chosen?.Run();
     }
 }

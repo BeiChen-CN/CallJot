@@ -19,6 +19,47 @@ public class PrivacyTests
     }
 
     [TestMethod]
+    public void HelloSurvivesCorruptionDeletionAndRestoringOldPreferencesUntilExplicitlyDisabled()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "settings.json");
+            var locked = new AppSettings { RequireHello = true };
+            locked.Save(path);
+            File.WriteAllText(path, "{");
+            Assert.IsTrue(AppSettings.Load(path, out var warning).RequireHello);
+            Assert.IsNotNull(warning);
+            File.Delete(path);
+            Assert.IsTrue(AppSettings.Load(path, out _).RequireHello);
+            File.WriteAllText(path, "{}");
+            Assert.IsTrue(AppSettings.Load(path, out _).RequireHello);
+            (locked with { RequireHello = false }).Save(path);
+            Assert.IsFalse(AppSettings.Load(path, out _).RequireHello);
+            File.WriteAllText(path, "{");
+            Assert.IsFalse(AppSettings.Load(path, out _).RequireHello);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
+    public void FailedSettingsReplacementCannotDropAnExistingHelloRequirement()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "settings.json");
+            var locked = new AppSettings { RequireHello = true };
+            locked.Save(path);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.Throws<UnauthorizedAccessException>(() => new AppSettings().Save(path));
+            File.Delete(path);
+            Assert.IsTrue(AppSettings.Load(path, out _).RequireHello);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task SwitchingOfflineCancelsTransfersAndForbidsNewCallsButAllowsLocalProcessing()
     {
         var dir = Directory.CreateTempSubdirectory();

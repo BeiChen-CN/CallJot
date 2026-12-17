@@ -257,8 +257,9 @@ public sealed partial class MainWindow
         var picker = new FileOpenPicker();
         foreach (string extension in new[] { ".wav", ".mp3", ".m4a", ".flac", ".opus", ".mp4", ".wmv" }) picker.FileTypeFilter.Add(extension);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        int generation = privacyGeneration;
         var files = await picker.PickMultipleFilesAsync();
-        if (files.Count == 0 || exiting) return;
+        if (files.Count == 0 || !CanPresent(generation)) return;
         var choice = await ShowDialogAsync(new ContentDialog { Title = $"导入 {files.Count} 个文件", Content = "复制到录制目录会额外占用空间。仅引用时不移动或删除原件。",
             PrimaryButtonText = "复制到录制目录", SecondaryButtonText = "仅引用", CloseButtonText = "取消" });
         if (choice == ContentDialogResult.None || exiting) return;
@@ -269,7 +270,7 @@ public sealed partial class MainWindow
         {
             foreach (var file in files)
             {
-                if (exiting) break;
+                if (!CanPresent(generation)) break;
                 var progress = new ContentDialog { Title = "正在校验媒体", Content = file.Name, CloseButtonText = "取消导入" };
                 progress.CloseButtonClick += (_, _) => cancel.Cancel();
                 var shown = ShowDialogAsync(progress);
@@ -283,7 +284,7 @@ public sealed partial class MainWindow
                         {
                             progress.Hide();
                             await shown;
-                            answer.TrySetResult(!exiting && !cancel.IsCancellationRequested && await ConfirmLibrary("发现相同内容",
+                            answer.TrySetResult(CanPresent(generation) && !cancel.IsCancellationRequested && await ConfirmLibrary("发现相同内容",
                                 $"{match.Name}\n保留独立记录？原件不会被删除。", "仍然导入") && !exiting);
                         }
                         catch (Exception e) { answer.TrySetException(e); }
@@ -378,18 +379,24 @@ public sealed partial class MainWindow
 
     private async Task<string?> PickFolder(string action)
     {
+        if (shielded || exiting) return null;
+        int generation = privacyGeneration;
         var picker = new FolderPicker { CommitButtonText = action };
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        return (await picker.PickSingleFolderAsync())?.Path;
+        var folder = await picker.PickSingleFolderAsync();
+        return CanPresent(generation) ? folder?.Path : null;
     }
 
     private async Task<string?> PickFile(string extension)
     {
+        if (shielded || exiting) return null;
+        int generation = privacyGeneration;
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add(extension);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        return (await picker.PickSingleFileAsync())?.Path;
+        var file = await picker.PickSingleFileAsync();
+        return CanPresent(generation) ? file?.Path : null;
     }
 
     private static TextBlock LibraryText(string text) => new()
@@ -563,6 +570,7 @@ public sealed partial class MainWindow
                 ai = null;
             }
             Appearance.Apply(settings.Appearance);
+            ApplyLanguage(settings.English);
             island.Configure(settings.Island);
             updating = true;
             Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == settings.MicrophoneDeviceId);

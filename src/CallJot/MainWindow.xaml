@@ -669,9 +669,12 @@
         <Grid Grid.Row="1" Grid.RowSpan="2" x:Name="PrivacyCover" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Visibility="Collapsed">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16">
                 <FontIcon Glyph="&#xE72E;" FontSize="36" />
-                <TextBlock Text="隐私模式" Style="{StaticResource SectionHeading}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="PrivacyHeading" Text="隐私模式" Style="{StaticResource SectionHeading}" HorizontalAlignment="Center" />
                 <TextBlock x:Name="PrivacyMessage" TextWrapping="Wrap" HorizontalAlignment="Center" />
                 <Button x:Name="UnlockButton" Content="返回应用" Click="Unlock" HorizontalAlignment="Center" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="210">
+                    <StackPanel x:Name="LockedRecordings" Spacing="8" HorizontalAlignment="Center" />
+                </ScrollViewer>
             </StackPanel>
         </Grid>
     </Grid>

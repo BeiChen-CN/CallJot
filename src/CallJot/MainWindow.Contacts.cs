@@ -129,7 +129,8 @@ public sealed partial class MainWindow
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             foreach (var extension in new[] { ".png", ".jpg", ".jpeg" }) picker.FileTypeFilter.Add(extension);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            if (await picker.PickSingleFileAsync() is { } image) avatar.Text = image.Path;
+            int generation = privacyGeneration;
+            if (await picker.PickSingleFileAsync() is { } image && CanPresent(generation)) avatar.Text = image.Path;
         };
         var vocabulary = Field("个人热词 · 每行一个", profile.Vocabulary, 512);
         var template = Field("摘要模板 · 留空继承全局", profile.Template, 4096);

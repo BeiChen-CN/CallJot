@@ -478,6 +478,30 @@ public class RecordingCoordinatorTests
     }
 
     [TestMethod]
+    public async Task UnrelatedEditsCannotOverrideWindowsHelloAndFailedSavesKeepLiveState()
+    {
+        string path = Path.Combine(folder.FullName, "settings.json");
+        var stale = Settings;
+        var recorder = Create(stale);
+        await recorder.SetHelloAsync(true, path);
+        await recorder.ConfigureAsync(stale with { English = true }, path);
+        Assert.IsTrue(recorder.Snapshot.Settings.RequireHello);
+        Assert.IsTrue(AppSettings.Load(path, out _).RequireHello);
+        using (File.OpenRead(path))
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => recorder.SetHelloAsync(false, path));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => recorder.ConfigureAsync(stale, path));
+        }
+        Assert.IsTrue(recorder.Snapshot.Settings.RequireHello);
+        Assert.IsTrue(recorder.Snapshot.Settings.English);
+        var previouslyLocked = recorder.Snapshot.Settings;
+        await recorder.SetHelloAsync(false, path);
+        await recorder.ConfigureAsync(previouslyLocked, path);
+        Assert.IsFalse(recorder.Snapshot.Settings.RequireHello);
+        Assert.IsFalse(AppSettings.Load(path, out _).RequireHello);
+    }
+
+    [TestMethod]
     public void SettingsAreReplacedOnlyAfterEditing()
     {
         var path = Path.Combine(folder.FullName, "settings.json");

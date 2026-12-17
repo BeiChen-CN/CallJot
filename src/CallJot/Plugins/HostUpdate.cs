@@ -219,7 +219,7 @@ internal sealed class HostUpdate(ReleaseIndex release, HostInstallation installa
                 $probe = [IO.Path]::Combine($stage, 'probe')
                 [void][IO.Directory]::CreateDirectory($probe)
                 $data = [IO.Directory]::GetParent([IO.Path]::GetDirectoryName($receipt)).FullName
-                foreach ($name in 'library.db','library.db-wal','library.db-journal','settings.json') {
+                foreach ($name in 'library.db','library.db-wal','library.db-journal','settings.json','settings.json.hello') {
                     $source = [IO.Path]::Combine($data, $name)
                     if ([IO.File]::Exists($source)) { [IO.File]::Copy($source, [IO.Path]::Combine($probe, $name)) }
                 }

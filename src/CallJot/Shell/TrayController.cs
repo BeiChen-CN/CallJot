@@ -37,7 +37,7 @@ internal sealed class TrayController : IDisposable
     }
 
     private bool english;
-    internal void Update(bool enabled, bool busy, string status, bool en)
+    internal void Update(bool enabled, bool reminderDisabled, string status, bool en)
     {
         if (english != en)
         {
@@ -50,7 +50,7 @@ internal sealed class TrayController : IDisposable
             menu.Items[7].Text = en ? "Exit" : "退出";
         }
         auto.Checked = enabled;
-        auto.Enabled = !busy;
+        auto.Enabled = !reminderDisabled;
         icon.Text = (en ? "CallJot · " : "声笺 · ") + status;
     }
 

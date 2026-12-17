@@ -51,6 +51,11 @@ public partial class App : Application
         }
         var migration = UserPaths.Migrate();
         var settings = AppSettings.Load(AppSettings.DefaultPath, out var warning);
+        if (settings.RequireHello)
+        {
+            try { AppSettings.EnsureHelloMarker(AppSettings.DefaultPath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { warning = "无法保存 Windows Hello 锁定标记 · " + e.Message; }
+        }
         NetworkPolicy.Apply(settings.Offline);
         detector.Sources = settings.Sources;
         Appearance.Apply(settings.Appearance);
@@ -70,8 +75,8 @@ public partial class App : Application
         });
         showListener = ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) =>
             queue.TryEnqueue(() => window.OpenFromTray(TrayTarget.Home)), null, Timeout.Infinite, false);
-        if (!trayOnly) window.Activate();
         window.Initialize(warning ?? migration);
+        if (!trayOnly) window.Activate();
         detection = DetectAsync();
     }
 

@@ -291,7 +291,7 @@ public sealed partial class MainWindow
         polish.Click += (_, _) => { operation = true; dialog.Hide(); };
         recognize.Click += (_, _) => { operation = false; dialog.Hide(); };
         var decision = await ShowDialogAsync(dialog);
-        if (exiting || version != original || decision != ContentDialogResult.Primary && operation == null) return;
+        if (exiting || shielded || version != original || decision != ContentDialogResult.Primary && operation == null) return;
         if (operation is bool useChat)
         {
             if (captureBusy) { ShowError("请在录制结束后重试。"); return; }

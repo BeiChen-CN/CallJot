@@ -31,11 +31,14 @@ internal sealed record AppSettings
     internal static AppSettings Load(string path, out string? warning)
     {
         warning = null;
+        bool locked = File.Exists(path + ".hello");
         try
         {
             var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
+            locked |= settings?.RequireHello == true;
             if (settings == null || string.IsNullOrWhiteSpace(settings.OutputDirectory) || !Path.IsPathFullyQualified(settings.OutputDirectory))
                 throw new JsonException("录音目录无效");
+            if (locked && !settings.RequireHello) settings = settings with { RequireHello = true };
             static bool Invalid(ModelSettings? ai) => ai is not { Url: not null, Model: not null, Hotwords: not null } || !Enum.IsDefined(ai.Mode) ||
                 ai.SpeechService is { Url: null } or { Model: null } || ai.SummaryService is { Url: null } or { Model: null };
             if (Invalid(settings.PreviewAi)) settings = settings with { PreviewPlugins = false, PreviewAi = new() };
@@ -87,12 +90,18 @@ internal sealed record AppSettings
             }
             return settings;
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new() { RequireHello = locked }; }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             warning = $"无法读取设置，已使用默认值。{e.Message}";
-            return new();
+            return new() { RequireHello = locked };
         }
+    }
+
+    // Keep a separate local marker so a truncated or missing settings file cannot silently disable the screen lock.
+    internal static void EnsureHelloMarker(string path)
+    {
+        if (!File.Exists(path + ".hello")) File.Open(path + ".hello", FileMode.CreateNew, FileAccess.Write).Dispose();
     }
 
     internal void Save(string path)
@@ -102,7 +111,9 @@ internal sealed record AppSettings
         try
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(this));
+            if (RequireHello) EnsureHelloMarker(path);
             File.Move(temp, path, true);
+            if (!RequireHello && File.Exists(path + ".hello")) File.Delete(path + ".hello");
         }
         finally { File.Delete(temp); }
     }

@@ -91,6 +91,23 @@ internal sealed class RecordingIsland : IDisposable
     internal event Action? NoteRequested;
     internal event Action? SnapshotRequested;
     internal bool SnapshotEnabled { get; set; }
+    internal bool Locked
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (value)
+            {
+                Caption = null;
+                notice = null;
+                feedback.Stop();
+                if (showingPreview) { designing = false; EndPreview(); }
+            }
+            Render();
+        }
+    }
     internal string? Caption
     {
         get;
@@ -387,6 +404,7 @@ internal sealed class RecordingIsland : IDisposable
     private bool CanInvoke(IslandAction action) => action switch
     {
         IslandAction.Panel => true,
+        _ when Locked && action != IslandAction.Stop => false,
         IslandAction.Bookmark => (canControl || showingPreview) && !paused,
         IslandAction.Note => canControl && !paused,
         IslandAction.Caption => canControl && !paused,

@@ -11,7 +11,6 @@ using CallJot.Settings;
 using CallJot.Shell;
 using CallJot.Storage;
 using CallJot.Plugins;
-using Windows.Storage.Pickers;
 
 namespace CallJot;
 
@@ -129,7 +128,7 @@ public sealed partial class MainWindow : Window
         };
         island.ShowPanel += () => ShowPanel(true);
         island.StopRequested += () => { if (islandCall != null) ControlCall(islandCall); };
-        island.MarkRequested += () => { if (islandCall != null) MarkCall(islandCall); };
+        island.MarkRequested += () => { if (!shielded && islandCall != null) MarkCall(islandCall); };
         island.NoteRequested += () => AddIslandBookmark(false);
         island.SnapshotRequested += () => AddIslandBookmark(true);
         island.CaptionRequested += ToggleCaptions;
@@ -181,7 +180,9 @@ public sealed partial class MainWindow : Window
             snapshot.Sessions.Any(s => s.State == RecordingState.Failed) && current.Sessions.Any(s => s.Busy);
         bool watchChanged = current.Settings.OutputDirectory != snapshot.Settings.OutputDirectory || current.Settings.WatchFolder != snapshot.Settings.WatchFolder ||
             current.Settings.Vault.Folder != snapshot.Settings.Vault.Folder || !current.Settings.Contacts.Equals(snapshot.Settings.Contacts);
+        bool helloChanged = current.Settings.RequireHello != snapshot.Settings.RequireHello;
         current = snapshot;
+        if (helloChanged) UpdatePrivacyLabel(current.Settings.English);
         if (watchChanged) StartWatching();
         IslandDescription.Text = IslandEditor.Describe(snapshot.Settings.Island);
         if (checkRecovery) CheckRecovery();
@@ -230,7 +231,8 @@ public sealed partial class MainWindow : Window
         else if (reload && snapshot.Result != null) ShowError(snapshot.Result);
         string summary = sessions.Length switch { 0 => idle, 1 => sessions[0].Id.Source.DisplayName(en) + " · " + CallView.Label(sessions[0], en),
             _ => en ? $"{sessions.Length} calls" : $"{sessions.Length} 路通话" };
-        TrayChanged?.Invoke(snapshot.Settings.AutoRecordEnabled, busy, summary, en);
+        trayStatus = summary;
+        RefreshTray();
         panel?.Refresh(snapshot, idle);
         GoToCall.Content = summary + (en ? " · Recorder" : " · 返回录音台");
         UpdateShortcut();
@@ -245,7 +247,7 @@ public sealed partial class MainWindow : Window
         var pending = Array.Find(sessions, s => s.State == RecordingState.AwaitingConfirmation);
         PreviewConfirmation.IsEnabled = !busy && pending == null;
         if (!PreviewConfirmation.IsEnabled) previewPrompt?.Dismiss();
-        if (shielded) return;
+        if (shielded) { ShowLockedRecordings(); return; }
         if (prompt?.Request == pending?.Request) return;
         prompt?.Dismiss(immediately: pending != null);
         prompt = null;
@@ -266,6 +268,10 @@ public sealed partial class MainWindow : Window
             profile.Name == pending.Details?.Contact)
             _ = RecallAsync(db, profile, prompt, snapshot.Settings.English);
     }
+
+    private string trayStatus = "";
+    private void RefreshTray() => TrayChanged?.Invoke(current.Settings.AutoRecordEnabled, shielded || captureBusy,
+        shielded ? current.Settings.English ? "Privacy mode" : "隐私模式" : trayStatus, current.Settings.English);
 
     private void AddCall(RecordingStatus? s, string idle)
     {
@@ -702,8 +708,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await Task.Run(() => coordinator.ConfigureAsync(settings));
-            settings.Save(AppSettings.DefaultPath);
+            await Task.Run(() => coordinator.ConfigureAsync(settings, AppSettings.DefaultPath));
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -787,6 +792,7 @@ public sealed partial class MainWindow : Window
         LanguageChoice.SelectedIndex = english ? 1 : 0;
         settingLanguage = false;
         Root.Language = english ? "en-US" : "zh-CN";
+        UpdatePrivacyLabel(english);
         UpdateRecentLabels(english);
         RecentLabel.Text = english ? "Recent recordings" : "最近录制";
         ReminderLabel.Text = english ? "Ask to record" : "接通时提醒录音";
@@ -823,6 +829,7 @@ public sealed partial class MainWindow : Window
 
     private async Task RecordingGuideAsync()
     {
+        if (exiting || shielded) return;
         if (captureBusy) { ShowError("请在录制结束后调整音源和目录。"); return; }
         var panel = new StackPanel { Spacing = 12, Width = 380 };
         bool en = current.Settings.English;
@@ -872,16 +879,10 @@ public sealed partial class MainWindow : Window
         if (mic.SelectedItem is not Device device || !await Configure(current.Settings with { OutputDirectory = folder.Text,
             MicrophoneDeviceId = device.Id, AutoRecordEnabled = consent.IsChecked == true })) return;
         Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == device.Id);
-        if (result == ContentDialogResult.Primary && !exiting) InspectDevices(GuideButton, new RoutedEventArgs());
+        if (result == ContentDialogResult.Primary && !exiting && !shielded) InspectDevices(GuideButton, new RoutedEventArgs());
     }
 
-    private async Task<string?> PickRecordingFolderAsync()
-    {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        return (await picker.PickSingleFolderAsync())?.Path;
-    }
+    private Task<string?> PickRecordingFolderAsync() => PickFolder(current.Settings.English ? "Select folder" : "选择录制目录");
 
     private async void ChooseDirectory(object sender, RoutedEventArgs e)
     {
@@ -891,13 +892,18 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { ShowError("无法选择目录 · " + ex.Message); }
     }
-    internal async void SetAutomatic(bool enabled) => await Configure(current.Settings with { AutoRecordEnabled = enabled });
+    internal async void SetAutomatic(bool enabled)
+    {
+        if (shielded || exiting) return;
+        await Configure(current.Settings with { AutoRecordEnabled = enabled });
+    }
     private void Toggle(object sender, RoutedEventArgs e)
     {
         if (!updating) SetAutomatic(((ToggleSwitch)sender).IsOn);
     }
     private void Launch(ProcessStartInfo info)
     {
+        if (shielded || exiting) return;
         try { Process.Start(info)?.Dispose(); }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException) { ShowError(e.Message); }
     }
@@ -911,7 +917,7 @@ public sealed partial class MainWindow : Window
     }
     internal void PlayRecent(RecordingFile file)
     {
-        if (exiting || captureBusy) return;
+        if (shielded || exiting || captureBusy) return;
         OpenFromTray(TrayTarget.Library);
         OpenMedia(file);
     }
@@ -938,17 +944,23 @@ public sealed partial class MainWindow : Window
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
         if (shielded || exiting) return ContentDialogResult.None;
+        int generation = privacyGeneration;
         dialog.XamlRoot = Root.XamlRoot;
         void UpdateTheme() => dialog.RequestedTheme = Root.RequestedTheme;
         UpdateTheme();
         Appearance.Changed += UpdateTheme;
-        try { return await dialog.ShowAsync(); }
+        try
+        {
+            var result = await dialog.ShowAsync();
+            return CanPresent(generation) ? result : ContentDialogResult.None;
+        }
         finally { Appearance.Changed -= UpdateTheme; }
     }
 
     private void Diagnose(object sender, RoutedEventArgs e) => OpenDiagnostics();
     private void OpenDiagnostics()
     {
+        if (shielded || exiting) return;
         if (diagnostics == null)
         {
             diagnostics = new(detector, plugins);
@@ -986,6 +998,7 @@ public sealed partial class MainWindow : Window
     internal async void ControlCall(RecordingStatus call)
     {
         if (exiting || !current.Sessions.Contains(call)) return;
+        if (shielded && call.State is not (RecordingState.Recording or RecordingState.Paused)) return;
         if (call.State == RecordingState.AwaitingConfirmation) prompt?.Activate();
         else if (call.State is RecordingState.Recording or RecordingState.Paused) await Task.Run(() => coordinator.StopAsync(call.Id, call.Started));
         else if (call.State is RecordingState.Suppressed or RecordingState.Failed) await Task.Run(() => coordinator.RetryAsync(call.Id));
@@ -993,7 +1006,7 @@ public sealed partial class MainWindow : Window
 
     internal async void MarkCall(RecordingStatus call)
     {
-        if (exiting || call.State != RecordingState.Recording) return;
+        if (shielded || exiting || call.State != RecordingState.Recording) return;
         var elapsed = call.Elapsed;
         bool added = await coordinator.MarkAsync(call.Id, call.Started, elapsed);
         if (exiting || !current.Sessions.Contains(call)) return;
@@ -1009,7 +1022,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
         Activate();
-        ReloadList();
+        if (!shielded) ReloadList();
     }
     internal void PrepareExit()
     {

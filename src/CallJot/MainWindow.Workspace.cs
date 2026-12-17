@@ -154,7 +154,8 @@ public sealed partial class MainWindow
                 var picker = new FileSavePicker { SuggestedFileName = "CallJot-theme" };
                 picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-                if (await picker.PickSaveFileAsync() is not { } file || shielded || exiting) return;
+                int generation = privacyGeneration;
+                if (await picker.PickSaveFileAsync() is not { } file || !CanPresent(generation)) return;
                 NetworkPolicy.RequireLocal(file.Path);
                 await File.WriteAllTextAsync(file.Path, WorkspaceTheme.Export(current.Settings.Appearance, current.Settings.Workspace));
                 ShowError("已导出主题与布局");
