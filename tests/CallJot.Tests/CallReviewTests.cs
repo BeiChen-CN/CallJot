@@ -98,7 +98,13 @@ public class CallReviewTests
         Assert.IsNull(db.Versions(sample.File.MediaId).First().Summary);
         var task = Commitment.From(version, version.Lines[0], sample.File.Created) with { Done = true };
         db.ConfirmTask(task);
+        db.SetProtection(sample.File, true);
+        Assert.ThrowsExactly<InvalidDataException>(() => db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, proposed.Tasks));
+        db.SetProtection(sample.File, false);
+        Assert.ThrowsExactly<InvalidDataException>(() => db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, [version.Lines[1].Id]));
+        Assert.IsEmpty(db.Summaries(version.Id));
         db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, proposed.Tasks);
+        Assert.ThrowsExactly<InvalidDataException>(() => db.ApplyCandidates(sample.File, version.Id, "重复", proposed.Summary, proposed.Tasks));
         Assert.AreEqual(proposed.Title, db.Query().Single().Title);
         Assert.IsTrue(db.Tasks().Single().Done);
         Assert.AreEqual(proposed.Summary, db.Summaries(version.Id).Single().Text);

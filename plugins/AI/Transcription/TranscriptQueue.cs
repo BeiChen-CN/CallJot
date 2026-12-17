@@ -67,6 +67,15 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings)));
     }
 
+    internal static InferencePlan RetryPlan(RecordingFile file, InferencePlan plan, TranscriptJob retry)
+    {
+        var personalized = plan.Personalize(file);
+        if (retry.Automatic || personalized.Speech == null || Fingerprint(file, personalized, retry.Model) == retry.Fingerprint)
+            return personalized;
+        var local = personalized with { Speech = null, Summary = null };
+        return Fingerprint(file, local, retry.Model) == retry.Fingerprint ? local : personalized;
+    }
+
     internal bool Enqueue(RecordingFile file, InferencePlan plan, string model, bool automatic, TranscriptJob? retry = null)
     {
         if (!file.Playable || automatic && (file.Status != "已保存" || plan.Speech != null || plan.Summary != null || NetworkPolicy.IsNetworkPath(file.Path)))
@@ -74,8 +83,9 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
         if (jobs.Values.Any(j => j.MediaId == file.MediaId && (j.State is JobState.Queued or JobState.Running || automatic && j.Automatic && retry == null)))
             return false;
         string fingerprint = Fingerprint(file, plan, model);
-        if (retry is { State: JobState.Waiting } && plan.Speech == null &&
-            retry.Fingerprint == Fingerprint(file, plan, retry.Model)) retry = retry with { Model = model, Fingerprint = fingerprint };
+        if (retry is { State: JobState.Waiting, Percent: 0 } && retry.Model != model && plan.Speech == null &&
+            retry.Fingerprint == Fingerprint(file, plan, retry.Model) && store?.Chunks(retry.Id).Count is null or 0)
+            retry = retry with { Model = model, Fingerprint = fingerprint };
         if (retry != null && (retry.MediaId != file.MediaId || retry.RecordingId != file.RecordingId ||
             retry.State is not (JobState.Failed or JobState.Waiting or JobState.Cancelled) || retry.Fingerprint != fingerprint))
             throw new InvalidOperationException("文件、模型或转写提示词已变化，请核对后新建任务。");
@@ -112,6 +122,7 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
     internal void Update(Guid id, JobState state, int percent, string? error = null)
     {
         var current = jobs[id];
+        if (current.State == JobState.Complete) return;
         if (current.State != JobState.Running && state == JobState.Running && current.State != JobState.Queued) return;
         if (percent < 0 || state == JobState.Running && current.Percent > percent) percent = current.Percent;
         if (current.State == state && current.Percent == percent && current.Error == error) return;

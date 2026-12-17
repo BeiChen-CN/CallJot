@@ -53,10 +53,10 @@ internal sealed class TranscriptionWindow
         pause.Content = control?.Manual == true ? "继续" : "暂停";
         if (control != null) Status(control.Recording ? "录制优先 · 等待录制结束" : control.Manual ? "暂停中 · 保留当前进度" : "正在转写…");
     }
-    internal void Draft(string text)
+    internal void Draft(string file, string text)
     {
         preview.Visibility = Visibility.Visible;
-        summary.Text = "临时转写 · " + text;
+        summary.Text = $"临时转写 · {file}\n{text}";
     }
     private readonly Button versions = new() { Content = "历史版本", IsEnabled = false };
     private readonly Button review = new() { Content = "逐字稿", IsEnabled = false };

@@ -99,6 +99,20 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
         if (id == Guid.Empty || cmd.ExecuteScalar() == null) throw new IOException("录音已移除或转写记录与录音不匹配。");
     }
 
+    // The job ID is the version ID. A committed draft must never become resumable again.
+    private static void FinishSavedJobs(SqliteConnection db, SqliteTransaction tx, string? id = null)
+    {
+        string scope = id == null ? "" : " AND id=@p1";
+        int changed = Execute(db, tx, """
+            UPDATE transcript_jobs SET state=@p0,percent=100,error=NULL
+            WHERE state<>@p0 AND EXISTS(SELECT 1 FROM transcript_versions v
+                WHERE v.id=transcript_jobs.id AND v.media_id=transcript_jobs.media_id)
+            """ + scope, (int)JobState.Complete, id);
+        if (changed != 0)
+            Execute(db, tx, "DELETE FROM transcript_chunks WHERE job_id IN (SELECT id FROM transcript_jobs WHERE state=@p0" + scope + ")",
+                (int)JobState.Complete, id);
+    }
+
     public void SaveJob(TranscriptJob job) => WriteTranscript((db, tx) =>
     {
         RequireTranscriptOwner(db, tx, job.Id, job.RecordingId, job.MediaId);
@@ -112,8 +126,9 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
             VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)
             ON CONFLICT(id) DO UPDATE SET model=excluded.model,automatic=excluded.automatic,state=excluded.state,
                 percent=excluded.percent,error=excluded.error,fingerprint=excluded.fingerprint
+            WHERE transcript_jobs.state<>@p10
             """, id, job.RecordingId.ToString("N"), job.MediaId.ToString("N"), job.Created.ToString("O"), job.Model,
-            job.Automatic, (int)job.State, job.Percent, job.Error, job.Fingerprint);
+            job.Automatic, (int)job.State, job.Percent, job.Error, job.Fingerprint, (int)JobState.Complete);
     });
 
     public void SaveChunk(Guid jobId, int index, TranscriptLine[] lines) => WriteTranscript((db, tx) =>
@@ -187,6 +202,7 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
             Execute(db, tx, SeedSummaries + " AND v.seq=last_insert_rowid()");
         InsertVersion(db, tx, version);
         Execute(db, tx, "UPDATE recordings SET transcript=@p1,summary=@p2 WHERE id=@p0", recording, version.Text, version.Summary);
+        FinishSavedJobs(db, tx, id);
     });
 
     private static void InsertVersion(SqliteConnection db, SqliteTransaction tx, TranscriptVersion version, bool seedSummary = true)

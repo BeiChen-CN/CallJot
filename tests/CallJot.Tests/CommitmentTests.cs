@@ -35,6 +35,9 @@ public class CommitmentTests
             var task = Commitment.Suggest(version, new DateTimeOffset(2026, 12, 31, 23, 55, 0, TimeSpan.FromHours(8))).Single();
             Assert.AreEqual("2027-01-01", task.Due);
             Assert.AreEqual("对方", task.Owner);
+            var corrected = TranscriptRevision.Edit(version, line.Id, line.Text, "小林", false, false, "", null);
+            Assert.AreEqual("小林", Commitment.Suggest(corrected, file.Created).Single().Owner);
+            Assert.AreEqual("", Commitment.From(corrected, corrected.Lines[0] with { Text = "请确认预算。" }, file.Created).Owner);
             Assert.Contains("25000 元", task.Numbers);
             Assert.IsEmpty(db.Tasks());
             Assert.ThrowsExactly<InvalidDataException>(() => db.ConfirmTask(task with { Quote = "错误引用" }));

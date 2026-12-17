@@ -69,6 +69,33 @@ public class TranscriptQueueTests
     }
 
     [TestMethod]
+    public void LocalRetryPreservesPersonalHotwordsAndNeverDiscardsCheckpointsForAnotherModel()
+    {
+        var db = new LibraryDatabase(root.FullName);
+        var file = FileAt("local") with { PersonalVocabulary = "声笺" };
+        db.Import(file);
+        var queue = new TranscriptQueue(db);
+        var local = Local with { SpeechPrompt = "项目" };
+        Assert.IsTrue(queue.Enqueue(file, local.Personalize(file), "Base", false));
+        var active = queue.Next()!;
+        db.SaveChunk(active.Job.Id, 0, []);
+        var restart = new TranscriptQueue(db);
+        restart.Restore();
+        var waiting = restart.Jobs.Single();
+        var plan = TranscriptQueue.RetryPlan(file, local with { Speech = Speech, Summary = Speech }, waiting);
+        Assert.IsNull(plan.Speech);
+        Assert.IsNull(plan.Summary);
+        Assert.AreEqual("声笺\n项目", plan.SpeechPrompt);
+        Assert.ThrowsExactly<InvalidOperationException>(() => restart.Enqueue(file, plan, "Tiny", false, waiting));
+        Assert.IsTrue(db.Chunks(waiting.Id).ContainsKey(0));
+        Assert.IsTrue(restart.Enqueue(file, plan, "Base", false, waiting));
+        Assert.AreEqual(waiting.Id, restart.Next()!.Job.Id);
+        restart.Update(waiting.Id, JobState.Complete, 100);
+        restart.Update(waiting.Id, JobState.Failed, 60, "延迟回调");
+        Assert.AreEqual(JobState.Complete, restart.Jobs.Single().State);
+    }
+
+    [TestMethod]
     public void BatchDeduplicatesMediaContinuesPastFailureAndCancelsPendingItems()
     {
         var queue = new TranscriptQueue(null);

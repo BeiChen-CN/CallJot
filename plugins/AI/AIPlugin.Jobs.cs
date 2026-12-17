@@ -110,11 +110,7 @@ internal sealed partial class AIPlugin
     {
         bool automatic = retry?.Automatic == true;
         var plan = automatic ? LocalOnly() : InferencePlan.Create(settings, workspace.Prompt, NetworkPolicy.Offline);
-        if (retry != null && retry.Fingerprint != TranscriptQueue.Fingerprint(files[0], plan, retry.Model) && !automatic && plan.Speech != null)
-        {
-            var local = plan with { Speech = null, Summary = null };
-            if (retry.Fingerprint == TranscriptQueue.Fingerprint(files[0], local, retry.Model)) plan = local;
-        }
+        if (retry != null) plan = TranscriptQueue.RetryPlan(files[0], plan, retry);
         if (plan.Speech == null && !automatic && (models.Find(models.Selected) == null || models.IsInvalid(models.Selected)))
             if (!await ChooseModelAsync(token)) return;
         int skipped = 0;
@@ -127,7 +123,7 @@ internal sealed partial class AIPlugin
                     PrimaryButtonText = "新建版本", CloseButtonText = "跳过", DefaultButton = ContentDialogButton.Close };
                 if (await ShowAsync(choice, token) != ContentDialogResult.Primary) { skipped++; continue; }
             }
-            if (!queue.Enqueue(file, plan.Personalize(file), ModelName(plan), automatic, retry)) skipped++;
+            if (!queue.Enqueue(file, retry == null ? plan.Personalize(file) : plan, ModelName(plan), automatic, retry)) skipped++;
         }
         if (skipped != 0) notify($"已跳过 {skipped} 个重复或不可用的文件");
         if (files.Length > 1 && queue.Pending.Length > 1) await OrderAsync();
@@ -234,7 +230,10 @@ internal sealed partial class AIPlugin
         TranscriptLine[] lines;
         workspace.PauseState(control);
         var checkpoints = new ChunkSession(control, store?.Chunks(job.Id) ?? [], (i, chunk) => store?.SaveChunk(job.Id, i, chunk),
-            ProgressFor<string>(token, workspace.Draft), plan.Normalize, plan.Denoise);
+            ProgressFor<string>(token, text =>
+            {
+                if (!queue.Finished(job.Id)) workspace.Draft(file.Name, text);
+            }), plan.Normalize, plan.Denoise);
         using (var input = File.OpenHandle(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             TranscriptQueue.VerifyFile(file);
@@ -260,14 +259,10 @@ internal sealed partial class AIPlugin
         token.ThrowIfCancellationRequested();
         string text = TranscriptQueue.Format(lines, split && file.Source is "微信" or "QQ" ? file.Contact : null);
         var version = new TranscriptVersion(job.Id, file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, job.Model, text, lines);
-        workspace.ShowResult(file, text);
-        if (store != null)
-        {
-            await Task.Run(() => store.SaveVersion(version), token);
-            workspace.ShowResult(file, text, version.Id);
-        }
+        if (store != null) await Task.Run(() => store.SaveVersion(version), token);
         else if (text.Length > 0) await services.SaveTextAsync(file, text, null);
         queue.Update(job.Id, JobState.Complete, 100);
+        workspace.ShowResult(file, text, store == null ? null : version.Id);
         Host?.RefreshLibrary();
         workspace.Status(text.Length == 0 ? "未识别到语音" : NetworkPolicy.Offline && settings.Service(ModelMode.Chat).Enabled && plan.Summary == null && !job.Automatic
             ? "已完成转写，完全离线模式下跳过远程摘要" : "转写完成，请核对原音");

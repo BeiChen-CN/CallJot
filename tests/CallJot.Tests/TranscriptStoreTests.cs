@@ -114,6 +114,52 @@ public sealed class TranscriptStoreTests
     }
 
     [TestMethod]
+    public void SavingDraftCommitsProgressAndRepairsInterruptedOlderWritesOnRestart()
+    {
+        var db = Open();
+        var file = Take();
+        db.Import(file);
+        var job = Job(file);
+        var other = Job(file);
+        db.SaveJob(job);
+        db.SaveJob(other);
+        db.SaveChunk(job.Id, 0, []);
+        db.SaveChunk(other.Id, 0, []);
+        db.SaveVersion(Version(job, "已写入"));
+        db.SaveJob(job with { Percent = 93 });
+        var complete = job with { State = JobState.Complete, Percent = 100 };
+        Assert.AreEqual(complete, db.Jobs().Single(j => j.Id == job.Id));
+        Assert.IsEmpty(db.Chunks(job.Id));
+        Execute(db, $"""
+            UPDATE transcript_jobs SET state={(int)JobState.Running},percent=90 WHERE id='{job.Id:N}';
+            INSERT INTO transcript_chunks VALUES('{job.Id:N}',0,CAST('[]' AS BLOB));
+            """);
+        var restart = Open();
+        Assert.AreEqual(complete, restart.Jobs().Single(j => j.Id == job.Id));
+        Assert.IsEmpty(restart.Chunks(job.Id));
+        Assert.AreEqual(other, restart.Jobs().Single(j => j.Id == other.Id));
+        Assert.IsTrue(restart.Chunks(other.Id).ContainsKey(0));
+        Assert.AreEqual("已写入", restart.Versions(file.MediaId).Single().Text);
+    }
+
+    [TestMethod]
+    public void CompletionWriteFailurePreservesCheckpointAndDoesNotPublishDraft()
+    {
+        var db = Open();
+        var file = Take();
+        db.Import(file);
+        var job = Job(file);
+        db.SaveJob(job);
+        db.SaveChunk(job.Id, 0, []);
+        Execute(db, "CREATE TRIGGER reject_completion BEFORE UPDATE OF state ON transcript_jobs BEGIN SELECT RAISE(ABORT,'failed'); END;");
+        Assert.Throws<IOException>(() => db.SaveVersion(Version(job, "新稿")));
+        Assert.IsEmpty(db.Versions(file.MediaId));
+        Assert.IsNull(db.Query().Single().Text);
+        Assert.AreEqual(job, db.Jobs().Single());
+        Assert.IsTrue(db.Chunks(job.Id).ContainsKey(0));
+    }
+
+    [TestMethod]
     public void MismatchedOwnersAndReusedJobIdsCannotMoveResultsOrChunks()
     {
         var db = Open();
@@ -346,7 +392,7 @@ public sealed class TranscriptStoreTests
         db.Import(file);
         db.SaveJob(job);
         db.SaveChunk(job.Id, 0, []);
-        db.SaveVersion(Version(job, "原文"));
+        db.SaveVersion(Version(Job(file), "原文"));
         Execute(db, """
             UPDATE transcript_jobs SET created='invalid';
             UPDATE transcript_chunks SET lines=CAST('{' AS BLOB);

@@ -10,10 +10,8 @@ internal sealed record Commitment(Guid MediaId, Guid VersionId, Guid LineId, str
     public override string ToString() => $"{(Saved ? Done ? "已完成" : "待办" : "候选")} · {(Owner.Length == 0 ? "待确认" : Owner)} · {Title} {Due}";
     internal static Commitment From(TranscriptVersion version, TranscriptLine line, DateTimeOffset created)
     {
-        string owner = Regex.IsMatch(line.Text, "我(会|来|负责|明天|今天|后天|保证)", RegexOptions.NonBacktracking) ? line.Channel switch
-        {
-            SpeechChannel.Microphone => "我方", SpeechChannel.Remote => "对方", _ => ""
-        } : "";
+        bool firstPerson = Regex.IsMatch(line.Text, "我(会|来|负责|明天|今天|后天|保证)", RegexOptions.NonBacktracking);
+        string owner = firstPerson ? line.Speaker(null) : "";
         var dates = Regex.Matches(line.Text, @"今天|明天|后天|\d{4}[-年/]\d{1,2}[-月/]\d{1,2}日?", RegexOptions.NonBacktracking);
         string due = "";
         if (dates.Count == 1 && Regex.IsMatch(line.Text, @"(?:我会|我来|我负责|我保证|请|截止|务必|需要|记得)[^。！？；]{0,20}(?:今天|明天|后天|\d{4}[-年/])|(?:今天|明天|后天|\d{1,2}日)(?:之前|前|截止|务必|必须|请)", RegexOptions.NonBacktracking))

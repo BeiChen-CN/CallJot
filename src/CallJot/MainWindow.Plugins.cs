@@ -473,6 +473,7 @@ public sealed partial class MainWindow
     }
 
     internal event Action<Action>? TranscriptReady;
+    private readonly HashSet<Guid> completedTranscripts = [];
     private Task candidateWork = Task.CompletedTask;
     private async Task GenerateCandidatesAsync(Task previous, LibraryDatabase db, RecordingFile file, Guid version)
     {
@@ -482,11 +483,12 @@ public sealed partial class MainWindow
     }
     private void TranscriptionFinished(RecordingFile file, Guid version)
     {
-        if (!exiting && current.Settings.ActiveAi.AutoReview && Database is { } library)
+        if (exiting || !completedTranscripts.Add(version)) return;
+        if (current.Settings.ActiveAi.AutoReview && Database is { } library)
             candidateWork = GenerateCandidatesAsync(candidateWork, library, file, version);
-        if (!exiting && current.Settings.Vault.Enabled && Database is { } db)
+        if (current.Settings.Vault.Enabled && Database is { } db)
             vaultWork = ArchiveAfterAsync(vaultWork, db, current.Settings.Vault, file, version);
-        if (!exiting && activePage != AiPage) TranscriptReady?.Invoke(() =>
+        if (!shielded && activePage != AiPage) TranscriptReady?.Invoke(() =>
         {
             OpenFromTray(TrayTarget.Library);
             _ = OpenTranscriptAsync(file, version);

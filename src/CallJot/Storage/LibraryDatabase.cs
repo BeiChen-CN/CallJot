@@ -68,6 +68,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 long previous = (long)version.ExecuteScalar()!;
                 if (previous > 3) throw new InvalidDataException("资料库版本较新，请升级声笺。");
                 Execute(db, transaction, Schema);
+                FinishSavedJobs(db, transaction);
                 if (previous < 3)
                 {
                     using var note = Sql(db, transaction, "SELECT 1 FROM pragma_table_info('bookmarks') WHERE name='note'");
