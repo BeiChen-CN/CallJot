@@ -79,7 +79,8 @@ public sealed partial class MainWindow
         if (id is ExtensionId.Notion or ExtensionId.FeishuNotes) cloudWrite?.Cancel();
         if (id == ExtensionId.AI && ai != null)
         {
-            await ai.ShutdownAsync();
+            StopCaptions();
+            await Task.WhenAll(captionWork, ai.ShutdownAsync());
             AiHost.Children.Clear();
             ai = null;
         }

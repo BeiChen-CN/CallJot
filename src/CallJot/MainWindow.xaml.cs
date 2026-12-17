@@ -256,7 +256,7 @@ public sealed partial class MainWindow : Window
         prompt.Activate();
         if (Database is { } db && ContactProfile.Resolve(snapshot.Settings, pending.Id, pending.Details) is { AllowRecall: true } profile &&
             profile.Name == pending.Details?.Contact)
-            _ = RecallAsync(db, profile.Id, prompt);
+            _ = RecallAsync(db, profile, prompt, snapshot.Settings.English);
     }
 
     private void AddCall(RecordingStatus? s, string idle)
@@ -306,16 +306,13 @@ public sealed partial class MainWindow : Window
             captionSource = source;
             var buffer = source.Captions = new Audio.CaptionBuffer();
             island.Caption = "等待语音…";
-            int dropped = 0;
             var display = new Progress<string>(text =>
             {
-                if (captionCancel != cancel || exiting) return;
-                int gaps = buffer.Dropped;
-                island.Caption = (gaps > dropped ? $"[跳过 {(gaps - dropped) * 3} 秒] " : "") + text;
-                dropped = gaps;
+                if (captionCancel != cancel || exiting || shielded) return;
+                island.Caption = text;
                 captionUntil = Environment.TickCount64 + 5400;
             });
-            await Task.Run(() => engine.RecognizeAsync(buffer.Read(cancel.Token), display, cancel.Token), cancel.Token);
+            await Task.Run(() => engine.RecognizeAsync(buffer.Read(cancel.Token), buffer.WithGaps(display), cancel.Token), cancel.Token);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error)
@@ -325,17 +322,13 @@ public sealed partial class MainWindow : Window
         finally { if (captionCancel == cancel) StopCaptions(); }
     }
 
-    private async Task RecallAsync(LibraryDatabase db, Guid profile, ConfirmationWindow target)
+    private async Task RecallAsync(LibraryDatabase db, ContactProfile profile, ConfirmationWindow target, bool english)
     {
         try
         {
-            var notes = await Task.Run(() =>
-            {
-                var scope = new ReviewScope(db.Query().Where(f => f.ContactProfileId == profile).Select(f => f.RecordingId).ToHashSet(),
-                    new DateOnly(1970, 1, 1), DateOnly.FromDateTime(DateTime.Today), TimeZoneInfo.Local);
-                return db.Review(scope).SelectMany(c => c.Tasks.Where(t => !t.Done).Select(t => $"{c.File.Created:MM-dd} {t.Title}")).Take(2).ToArray();
-            });
-            if (!shielded && !exiting && target == prompt && notes.Length > 0) target.ShowRecall(notes);
+            var notes = await Task.Run(() => db.Recall(profile, english));
+            if (!shielded && !exiting && target == prompt && notes.Length > 0 && current.Settings.Contacts.Contains(profile))
+                target.ShowRecall(profile.Name, notes);
         }
         catch (Exception e) when (LibraryError(e)) { if (!exiting && target == prompt) ShowError("未能读取历史承诺"); }
     }
@@ -359,7 +352,12 @@ public sealed partial class MainWindow : Window
         }
         islandCall = count == 1 && visible?.State is RecordingState.Recording or RecordingState.Paused ? visible : null;
         if (captionOwner != null && (islandCall is not { State: RecordingState.Recording, Stale: false } ||
-            islandCall.Id != captionOwner.Id || islandCall.Request != captionOwner.Request)) StopCaptions();
+            islandCall.Id != captionOwner.Id || islandCall.Request != captionOwner.Request || islandCall.Started != captionOwner.Started))
+        {
+            bool interrupted = current.Sessions.Any(s => s.Id == captionOwner.Id && s.Request == captionOwner.Request && s.Busy);
+            StopCaptions();
+            if (interrupted && !shielded) island.Feedback("字幕已中断");
+        }
         if (island.Caption != null && Environment.TickCount64 > captionUntil) island.Caption = "等待语音…";
         var warning = CaptureAlert.None;
         foreach (var s in current.Sessions) if (s.Alert > warning) warning = s.Alert;

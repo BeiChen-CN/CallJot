@@ -4,15 +4,30 @@ namespace CallJot.Audio;
 
 internal sealed class CaptionBuffer
 {
-    private readonly Channel<float[]> queue;
-    private int dropped;
-    internal int Dropped => Volatile.Read(ref dropped);
-    internal CaptionBuffer() => queue = Channel.CreateBounded<float[]>(new BoundedChannelOptions(1)
-        { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest }, _ => Interlocked.Increment(ref dropped));
-    private float[] samples = new float[48000];
-    private int count, frames;
+    private const int Seconds = 3;
+    private readonly Channel<(int Number, float[] Samples)> queue = Channel.CreateBounded<(int, float[])>(new BoundedChannelOptions(1)
+        { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+    private float[] samples = new float[16000 * Seconds];
+    private int count, frames, written, delivered, skipped;
     private float sum;
-    internal IAsyncEnumerable<float[]> Read(CancellationToken token) => queue.Reader.ReadAllAsync(token);
+
+    internal async IAsyncEnumerable<float[]> Read([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var item in queue.Reader.ReadAllAsync(token))
+        {
+            token.ThrowIfCancellationRequested();
+            skipped = item.Number - delivered - 1;
+            delivered = item.Number;
+            yield return item.Samples;
+        }
+    }
+
+    // Format at the decoder, before UI dispatch. Both language updates describe the same input block.
+    internal IProgress<string> WithGaps(IProgress<string> target) => new CaptionProgress(this, target);
+    private sealed class CaptionProgress(CaptionBuffer owner, IProgress<string> target) : IProgress<string>
+    {
+        public void Report(string text) => target.Report(owner.skipped == 0 ? text : $"[跳过 {owner.skipped * Seconds} 秒] {text}");
+    }
 
     // The recorder provides stereo 48 kHz. Carry the partial decimation group across callbacks.
     internal void Push(ReadOnlySpan<float> stereo)
@@ -27,8 +42,8 @@ internal sealed class CaptionBuffer
             if (count != samples.Length) continue;
             if (samples.AsSpan().ContainsAnyExcept(0f))
             {
-                queue.Writer.TryWrite(samples);
-                samples = new float[48000];
+                queue.Writer.TryWrite((++written, samples));
+                samples = new float[16000 * Seconds];
             }
             count = 0;
         }

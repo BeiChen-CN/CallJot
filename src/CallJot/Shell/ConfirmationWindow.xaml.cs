@@ -76,6 +76,11 @@ public sealed partial class ConfirmationWindow : Window
                 Accept.IsEnabled = false;
             }
         }
+        Contact.TextChanging += (_, _) =>
+        {
+            Recall.Visibility = Visibility.Collapsed;
+            Recall.Text = "";
+        };
         UpdateScope();
 
         if (english)
@@ -170,11 +175,11 @@ public sealed partial class ConfirmationWindow : Window
 
     private void VideoChanged(object sender, RoutedEventArgs args) => UpdateScope();
 
-    internal void ShowRecall(string[] tasks)
+    internal void ShowRecall(string expectedName, string[] tasks)
     {
-        string text = string.Join(" · ", tasks);
-        string prefix = english ? "Open tasks · " : "待办 · ";
-        Processing.Text += "\n" + prefix + (text.Length > 50 ? text[..50] + "…" : text);
+        if (closed || answered || Contact.Text != expectedName) return;
+        Recall.Text = (english ? "Open tasks\n" : "未决事项\n") + string.Join("\n", tasks);
+        Recall.Visibility = Visibility.Visible;
     }
 
     private void UpdateScope()

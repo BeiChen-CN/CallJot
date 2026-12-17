@@ -39,6 +39,7 @@
                         <TextBlock x:Name="ContactLabel" Text="联系人" VerticalAlignment="Center" />
                         <TextBox Grid.Column="1" x:Name="Contact" PlaceholderText="未知联系人" MaxLength="64" AutomationProperties.Name="联系人" />
                     </Grid>
+                    <TextBlock x:Name="Recall" Visibility="Collapsed" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TimerInk}" />
                     <StackPanel x:Name="Choices" Orientation="Horizontal" Spacing="16">
                         <RadioButton x:Name="AudioOnly" Content="仅录音" IsChecked="True" />
                         <RadioButton x:Name="WithVideo" Content="录视频和声音" Checked="VideoChanged" Unchecked="VideoChanged" />

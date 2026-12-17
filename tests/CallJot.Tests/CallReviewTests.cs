@@ -162,6 +162,41 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void RecallRequiresConsentAndShowsOnlyLinkedVisibleOpenTasksWithVerifiedChanges()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var profile = new ContactProfile { Name = "小林", Account = "wxid_example", AllowRecall = true };
+        var older = Sample("提交报价", 1);
+        var recent = Sample("更新报价", 2);
+        foreach (var call in new[] { older, recent })
+        {
+            db.Import(call.File);
+            db.LinkContact(call.File, profile);
+            db.SaveVersion(call.Draft!);
+            var task = Commitment.From(call.Draft!, call.Draft!.Lines[0], call.File.Created) with { Due = call == older ? "周一" : "周三" };
+            db.ConfirmTask(task);
+            db.TrackPromise(task, "报价");
+        }
+        Assert.IsEmpty(db.Recall(profile with { AllowRecall = false }, false));
+        Assert.IsEmpty(db.Recall(profile with { Account = "" }, false));
+        Assert.IsEmpty(db.Recall(profile with { Enabled = false }, false));
+        Assert.IsEmpty(db.Recall(profile with { Id = Guid.NewGuid() }, false));
+        Assert.IsEmpty(db.Recall(profile with { Source = "QQ" }, false));
+        var notes = db.Recall(profile, false);
+        Assert.Contains("变更待核对 · 更新报价 · 周三", notes[0]);
+        Assert.Contains("提交报价 · 周一", notes[1]);
+        db.ConfirmTask(db.Tasks(older.File.MediaId).Single() with { Done = true });
+        Assert.Contains("Check changes", db.Recall(profile, true).Single());
+        db.SetProtection(older.File, true);
+        Assert.DoesNotContain("变更", db.Recall(profile, false).Single());
+        db.SaveCard(recent, "不公开", true);
+        Assert.IsEmpty(db.Recall(profile, false));
+        db.SaveCard(recent, null, false);
+        db.Recycle(db.Query().Single(f => f.MediaId == recent.File.MediaId));
+        Assert.IsEmpty(db.Recall(profile, false));
+    }
+
+    [TestMethod]
     public void ProjectChangesAreReversibleAndReportHasOnlyApprovedLinks()
     {
         var db = new LibraryDatabase(folder.FullName);
