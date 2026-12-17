@@ -41,7 +41,7 @@ internal static partial class CallReview
         foreach (var call in calls.DistinctBy(c => c.File.RecordingId))
         {
             var file = call.File;
-            if (file.Protected || file.OriginalPath != null || !scope.Selected.Contains(file.RecordingId)) continue;
+            if (call.Hidden || file.Protected || file.OriginalPath != null || !scope.Selected.Contains(file.RecordingId)) continue;
             var start = file.Created;
             var end = start + (file.Length ?? TimeSpan.Zero);
             var first = Date(start, scope.Zone);
@@ -99,7 +99,11 @@ internal static partial class CallReview
 
     internal static string Report(IEnumerable<ReviewCall> calls, ReviewScope scope, DateTimeOffset generated)
     {
-        var entries = calls.Where(c => scope.Selected.Contains(c.File.RecordingId) && !c.File.Protected && !c.Hidden && c.File.OriginalPath == null).ToArray();
+        var from = Midnight(scope.From, scope.Zone);
+        var until = Midnight(scope.To.AddDays(1), scope.Zone);
+        var entries = calls.Where(c => scope.Selected.Contains(c.File.RecordingId) && !c.File.Protected && !c.Hidden && c.File.OriginalPath == null &&
+            c.File.Created < until && (c.File.Created >= from || c.File.Created + (c.File.Length ?? TimeSpan.Zero) > from))
+            .DistinctBy(c => c.File.RecordingId).ToArray();
         var output = new StringBuilder($"{scope.From:yyyy-MM-dd} 至 {scope.To:yyyy-MM-dd} · {scope.Zone.Id}\n生成时间 {generated:O}\n");
         foreach (var day in Daily(entries, scope)) output.AppendLine($"{day.Date:MM-dd} · {day.Source} · {day.Calls} 次开始 · {RecordingFile.FormatDuration(day.Duration)}");
         foreach (var call in entries)

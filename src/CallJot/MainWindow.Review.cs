@@ -142,16 +142,8 @@ public sealed partial class MainWindow
             }
             if (action is 2 or 3)
             {
-                var now = DateTimeOffset.Now;
-                var periods = CallReview.Daily(calls, scope).Select(d => action == 2 ? d.Date : d.Date.AddDays(-(((int)d.Date.DayOfWeek + 6) % 7))).Distinct();
-                var report = string.Join("\n\n", periods.Select(day =>
-                {
-                    var end = day.AddDays(action == 2 ? 0 : 6);
-                    var period = scope with { From = day < scope.From ? scope.From : day, To = end > scope.To ? scope.To : end };
-                    return CallReview.Report(calls.Where(c => c.File.Created < CallReview.Midnight(period.To.AddDays(1), scope.Zone) &&
-                        c.File.Created + (c.File.Length ?? TimeSpan.Zero) >= CallReview.Midnight(period.From, scope.Zone)), period, now);
-                }));
-                await ReadReviewAsync(action == 2 ? "每日报告" : "每周报告", report);
+                scope = scope with { Selected = calls.Select(c => c.File.RecordingId).ToHashSet() };
+                await ReviewReportsAsync(db, calls, scope, action == 3, cancel.Token);
                 return;
             }
             if (action == 4) { await CardAsync(db, calls); return; }
@@ -202,6 +194,39 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         finally { reviewQuery = null; }
+    }
+
+    private async Task ReviewReportsAsync(LibraryDatabase db, ReviewCall[] calls, ReviewScope scope, bool weekly, CancellationToken token)
+    {
+        var preview = await Task.Run(() => ReviewReport.Generate(calls, scope, weekly, DateTimeOffset.Now), token);
+        while (!shielded && !exiting)
+        {
+            var history = await Task.Run(() => db.Reports(scope, weekly), token);
+            token.ThrowIfCancellationRequested();
+            ReviewReport[] reports = [preview, .. history];
+            var picker = new ComboBox { Header = $"同日期与范围 · {calls.Length} 次通话", ItemsSource = reports, SelectedIndex = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch };
+            var text = LibraryText(preview.Text);
+            text.IsTextSelectionEnabled = true;
+            var dialog = new ContentDialog { Title = weekly ? "每周报告" : "每日报告", PrimaryButtonText = "保存本次报告", CloseButtonText = "关闭",
+                Content = new StackPanel { Width = 395, Spacing = 10, Children = { picker, new ScrollViewer { MaxHeight = 265, Content = text },
+                    LibraryText("仅保存在本机。来源被隐藏、保护、回收或解除联系人关联后，相关报告会删除。") } } };
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedItem is not ReviewReport selected) return;
+                text.Text = selected.Text;
+                dialog.PrimaryButtonText = selected.Id == 0 ? "保存本次报告" : "删除此版本";
+            };
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || exiting || shielded || picker.SelectedItem is not ReviewReport chosen) return;
+            if (chosen.Id == 0)
+            {
+                await WriteLibrary(() => Task.Run(() => db.SaveReport(scope, weekly, preview), token));
+                if (!exiting && !shielded) ShowError("报告已保存");
+                return;
+            }
+            if (await ConfirmLibrary("删除此版本？", chosen.ToString(), "删除"))
+                await WriteLibrary(() => Task.Run(() => db.DeleteReport(chosen.Id), token));
+        }
     }
 
     private async Task ReadReviewAsync(string title, string text)

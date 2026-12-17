@@ -128,6 +128,62 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    [DataRow("protect")]
+    [DataRow("hide")]
+    [DataRow("recycle")]
+    [DataRow("unlink")]
+    public void VersionsAreScopedAndWithdrawnWhenOneSourceIsRevoked(string operation)
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var a = Sample("项目资料");
+        var b = Sample("交付确认", 3);
+        db.Import(a.File);
+        db.Import(b.File);
+        db.SaveVersion(a.Draft!);
+        db.LinkContact(a.File, new() { Name = "本人" });
+        var scope = Scope(a, b);
+        var first = ReviewReport.Generate(db.Review(scope), scope, true, start);
+        db.SaveReport(scope, true, first);
+        db.SaveCard(a, "更改内容", false);
+        Assert.ThrowsExactly<InvalidDataException>(() => db.SaveReport(scope, true, first));
+        var second = ReviewReport.Generate(db.Review(scope), scope, true, start);
+        db.SaveReport(scope, true, second);
+        Assert.IsEmpty(db.Reports(scope, false));
+        Assert.IsEmpty(db.Reports(Scope(a), true));
+        Assert.IsEmpty(db.Reports(scope with { From = scope.From.AddDays(1) }, true));
+        var reopened = new LibraryDatabase(folder.FullName);
+        var history = reopened.Reports(scope, true);
+        Assert.Contains("更改内容", history[0].Text);
+        Assert.DoesNotContain("更改内容", history[1].Text);
+        Assert.AreNotEqual(history[0].Id, history[1].Id);
+        reopened.DeleteReport(history[0].Id);
+        Assert.AreEqual(history[1], reopened.Reports(scope, true).Single());
+        switch (operation)
+        {
+            case "protect": reopened.SetProtection(a.File, true); reopened.SetProtection(a.File, false); break;
+            case "hide": reopened.SaveCard(a, null, true); reopened.SaveCard(a, null, false); break;
+            case "recycle": reopened.Recycle(a.File); break;
+            case "unlink": reopened.LinkContact(a.File, null); break;
+        }
+        Assert.IsEmpty(reopened.Reports(scope, true));
+    }
+
+    [TestMethod]
+    public void MidnightBoundaryAndHiddenCallsCannotLeakIntoAdjacentDailyReport()
+    {
+        var a = Sample("预算");
+        a = a with { File = a.File with { Length = TimeSpan.FromSeconds(30) }, Card = "前日资料" };
+        var b = Sample("交付", 1) with { Card = "当日资料" };
+        var hidden = Sample("隐藏", 2) with { Card = "不应出现", Hidden = true };
+        var scope = Scope(a, b, hidden) with { From = new(2027, 1, 1) };
+        var report = ReviewReport.Generate([a, b, hidden], scope, false, start);
+        Assert.DoesNotContain("前日资料", report.Text);
+        Assert.DoesNotContain("不应出现", report.Text);
+        Assert.Contains("当日资料", report.Text);
+        Assert.Contains("1 次开始", report.Text);
+    }
+
+    [TestMethod]
     public void OriginalSourcesRemainSeparateAndWithdrawalExcludesEvidenceAndCards()
     {
         var db = new LibraryDatabase(folder.FullName);
