@@ -203,7 +203,8 @@ internal sealed partial class AIPlugin
                 return;
             }
         }
-        if (plan.Speech == null && (models.Find(models.Selected) == null || models.IsInvalid(models.Selected) || ModelName(plan) != job.Model))
+        var required = SpeechFeatures.Cancellation | (file.SplitChannels == true ? SpeechFeatures.SplitChannels : SpeechFeatures.None);
+        if (plan.Speech == null && Negotiate(required)?.Model != job.Model)
         {
             queue.Update(job.Id, JobState.Waiting, 0, "请安装本地模型后重试");
             workspace.Status("等待本地模型，未发起下载");

@@ -42,6 +42,7 @@ public sealed partial class MainWindow
         if (choice != ContentDialogResult.Primary || exiting || shielded || version != draft || evidence.SelectedIndex < 0) return;
         var source = matches[evidence.SelectedIndex];
         FindSentence.Text = source.Text;
+        UpdateMatches(source.Id);
         if (file.Playable && source.Precision != TimingPrecision.Unknown) PlayAt(source.StartMs);
     }
 
@@ -58,7 +59,8 @@ public sealed partial class MainWindow
             var digest = new CheckBox { Content = "另存为新摘要" };
             var summary = new TextBox { Text = candidate.Summary, AcceptsReturn = true, MaxHeight = 145, TextWrapping = TextWrapping.Wrap };
             var lines = draft.Lines.Where(l => candidate.Tasks.Contains(l.Id)).ToArray();
-            var tasks = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 130, ItemsSource = lines.Select(l => l.Text).ToArray() };
+            var tasks = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 130 };
+            foreach (var line in lines) tasks.Items.Add(LibraryText(new Playback.SentenceRow(line, file.Contact).ToString()));
             var panel = new StackPanel { Width = 390, Spacing = 8, Children = { title, name, digest, summary, LibraryText("勾选待办原句，已确认的任务不会被覆盖。未勾选项将放弃。"), tasks } };
             var confirm = new ContentDialog { Title = "本机候选 · 逐项确认", PrimaryButtonText = "应用所选", CloseButtonText = "取消", Content = new ScrollViewer { Content = panel, MaxHeight = 425 } };
             if (await ShowDialogAsync(confirm) != ContentDialogResult.Primary || version != draft || exiting || shielded) return;
@@ -117,7 +119,7 @@ public sealed partial class MainWindow
             {
                 mode = filter.SelectedIndex;
                 rows = options.Where(x => mode switch { 1 => x.Saved && !x.Done, 2 => x.Done, 3 => !x.Saved, _ => true }).ToArray();
-                list.ItemsSource = rows.Select(x => x.ToString()).ToArray();
+                list.ItemsSource = rows;
                 list.SelectedIndex = rows.Length == 0 ? -1 : 0;
                 Select();
             }
@@ -132,7 +134,7 @@ public sealed partial class MainWindow
             {
                 var recording = Array.Find(recordings, f => f.MediaId == selected.MediaId);
                 if (recording == null) { ShowError("来源录制暂不可用"); return; }
-                await OpenTranscriptAsync(recording, selected.VersionId, selected.Milliseconds, selected.Quote);
+                await OpenTranscriptAsync(recording, selected.VersionId, lineId: selected.LineId);
                 return;
             }
             var item = selected with { Title = title.Text, Owner = owner.Text, Due = due.Text, Done = done.IsChecked == true };

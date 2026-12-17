@@ -1,11 +1,38 @@
 using System.Security.Cryptography;
 using CallJot.Transcription;
+using CallJot.Plugins;
 
 namespace CallJot.Tests;
 
 [TestClass]
 public class ModelLibraryTests
 {
+    [TestMethod]
+    public async Task NegotiationDistinguishesUnavailableModelsFromTranscriptionOnlyTurboVariants()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var library = new ModelLibrary(root.FullName, root.FullName);
+            var needed = SpeechFeatures.Cancellation | SpeechFeatures.Captions | SpeechFeatures.SplitChannels;
+            Assert.IsNull(library.Negotiate(needed));
+            var path = Path.Combine(root.FullName, "source");
+            byte[] bytes = [5, 6, 7];
+            File.WriteAllBytes(path, bytes);
+            foreach (var id in new[] { "base", "large-v3-turbo", "large-v3-turbo-q5_0", "large-v3" })
+            {
+                var model = WithContent(id, bytes);
+                await library.UseAsync(model, false, false, path, new Progress<long>(), default);
+                var result = library.Negotiate(needed)!;
+                Assert.AreEqual(TimingPrecision.Segment, result.Timing);
+                Assert.IsTrue(result.Languages.Contains("zh"));
+                Assert.AreEqual(id != "base", result.Languages.Contains("yue"));
+                Assert.AreEqual(id is "base" or "large-v3", library.Negotiate(needed | SpeechFeatures.EnglishTranslation) != null);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
     [TestMethod]
     public void CatalogueUsesMultilingualFilesAndMatchingOfficialAndMirrorUrls()
     {

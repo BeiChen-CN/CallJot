@@ -42,6 +42,17 @@ internal sealed class TranscriptTimeline
             if (Rows[i].Line is { Precision: not TimingPrecision.Unknown } line && line.EndMs > ms) active.Add(i);
     }
 
+    internal int Locate(List<Match> matches, Guid? lineId, long? startMs)
+    {
+        if (lineId.HasValue) return matches.FindIndex(hit => Rows[hit.Index].Line.Id == lineId);
+        if (startMs.HasValue)
+        {
+            int index = matches.FindIndex(hit => Rows[hit.Index].Line.StartMs == startMs);
+            if (index >= 0) return index;
+        }
+        return matches.Count == 0 ? -1 : 0;
+    }
+
     internal List<Match> Find(string query)
     {
         var matches = new List<Match>();

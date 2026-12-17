@@ -70,19 +70,26 @@ public sealed partial class MainWindow
         await OpenTranscriptAsync(row.File, row.Hit.VersionId, row.Hit.StartMs, Search.Text.Trim());
     }
 
-    private async Task OpenTranscriptAsync(RecordingFile file, Guid? versionId = null, long? start = null, string query = "")
+    private async Task OpenTranscriptAsync(RecordingFile file, Guid? versionId = null, long? start = null, string query = "", Guid? lineId = null)
     {
         if (Database is not { } db || exiting || shielded) return;
         int request = ++openRequest;
         try
         {
             var drafts = await Task.Run(() => db.Versions(file.MediaId));
-            if (exiting || request != openRequest) return;
+            if (exiting || shielded || request != openRequest) return;
             if (recordings.FirstOrDefault(f => f.MediaId == file.MediaId && f.RecordingId == file.RecordingId) is not { } latest)
                 throw new IOException("录制已移除，请刷新录制库。");
             if (drafts.Length == 0 && !string.IsNullOrWhiteSpace(latest.Text) && recordings.Count(f => f.RecordingId == latest.RecordingId) == 1)
                 drafts = [new(Guid.Empty, latest.RecordingId, latest.MediaId, latest.Created, "旧版转写", latest.Text, [], latest.Summary)];
-            if (versionId != null && !drafts.Any(v => v.Id == versionId)) throw new IOException("转写版本已变化，请重新搜索。");
+            int selected = versionId == null ? 0 : Array.FindIndex(drafts, v => v.Id == versionId);
+            if (selected < 0) throw new IOException("转写版本已变化，请重新搜索。");
+            if (lineId.HasValue)
+            {
+                var line = drafts[selected].Lines.FirstOrDefault(l => l.Id == lineId) ?? throw new IOException("引用原句已变化，请重新选择。");
+                query = line.Text;
+                start = line.Precision == TimingPrecision.Unknown ? null : line.StartMs;
+            }
             transcriptFile = latest;
             if (Nav.SelectedItem as NavigationViewItem != LibraryItem) Nav.SelectedItem = LibraryItem;
             if (activePage != null && activePage != TranscriptPage) pageMotion.Navigate(activePage, TranscriptPage);
@@ -94,9 +101,9 @@ public sealed partial class MainWindow
             versions = drafts;
             VersionPicker.ItemsSource = versions.Select((v, index) => $"v{versions.Length - index} · {v.Created.ToLocalTime():MM-dd HH:mm:ss}").ToArray();
             VersionPicker.Visibility = drafts.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-            VersionPicker.SelectedIndex = drafts.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(drafts, v => v.Id == versionId));
-            FindSentence.Text = start != null && versionId != null ? query : "";
-            DisplayVersion();
+            VersionPicker.SelectedIndex = drafts.Length == 0 ? -1 : selected;
+            FindSentence.Text = versionId != null && (start.HasValue || lineId.HasValue) ? query : "";
+            DisplayVersion(lineId, start);
             if (start.HasValue && latest.Playable) PlayAt(start.Value);
             else if (latest.Missing) ShowError("原文件缺失，请在录制库的更多操作中重新指定文件。");
         }
@@ -108,7 +115,7 @@ public sealed partial class MainWindow
         if (VersionPicker.SelectedIndex >= 0 && VersionPicker.SelectedIndex < versions.Length) DisplayVersion();
     }
 
-    private void DisplayVersion()
+    private void DisplayVersion(Guid? lineId = null, long? startMs = null)
     {
         if (transcriptFile is not { } file) return;
         int i = VersionPicker.SelectedIndex;
@@ -125,7 +132,7 @@ public sealed partial class MainWindow
         playingLines.Clear();
         Sentences.ItemsSource = timeline?.Rows;
         FollowPlayback.IsChecked = true;
-        UpdateMatches();
+        UpdateMatches(lineId, startMs);
     }
 
     private void ReturnToLibrary()
@@ -214,15 +221,20 @@ public sealed partial class MainWindow
         }
     }
 
-    private void FindSentenceChanged(object sender, TextChangedEventArgs args) => UpdateMatches();
-    private void UpdateMatches()
+    private void FindSentenceChanged(object sender, TextChangedEventArgs args)
+    {
+        // WinUI can deliver TextChanged after navigation has already selected a specific citation.
+        if (term != FindSentence.Text.Trim()) UpdateMatches();
+    }
+
+    private void UpdateMatches(Guid? lineId = null, long? startMs = null)
     {
         term = FindSentence.Text.Trim();
         found = timeline?.Find(term) ?? [];
         selectedMatch = -1;
         NextMatch.IsEnabled = PreviousMatch.IsEnabled = found.Count > 0;
         MatchCount.Text = term.Length == 0 ? "" : "无结果";
-        if (found.Count != 0) SelectMatch(1);
+        if (timeline?.Locate(found, lineId, startMs) is >= 0 and int match) SelectMatch(match + 1);
         foreach (int index in realized.Keys) PaintRow(index);
     }
 

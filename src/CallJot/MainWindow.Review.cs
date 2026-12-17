@@ -161,7 +161,7 @@ public sealed partial class MainWindow
             else
             {
                 var question = new TextBox { Header = "问题或关键词", MaxLength = 220 };
-                var semantic = new CheckBox { Content = "使用本机 Ollama 嵌入模型", IsEnabled = !NetworkPolicy.Offline };
+                var semantic = new CheckBox { Content = "使用本机 Ollama 嵌入模型" };
                 var model = new TextBox { Header = "本机已安装的模型", Text = "bge-m3", IsEnabled = false };
                 semantic.Click += (_, _) => model.IsEnabled = semantic.IsChecked == true;
                 if (await ShowDialogAsync(new ContentDialog { Title = "询问所选通话", Content = new StackPanel { Width = 380, Spacing = 10,
@@ -182,11 +182,23 @@ public sealed partial class MainWindow
             }
             cancel.Token.ThrowIfCancellationRequested();
             if (citations.Length == 0) { ShowError("当前范围内没有足够依据。"); return; }
-            var list = new ListView { ItemsSource = citations.Select(c => c.ToString()).ToArray(), SelectedIndex = 0, MaxHeight = 405 };
+            // Separate automation peers even when two channels return identical text and scores.
+            var list = new ListView { Width = 400, MaxHeight = 405 };
+            foreach (var citation in citations)
+            {
+                var line = citation.Line;
+                string origin = citation.Origin;
+                var row = new StackPanel { MaxWidth = 358, Spacing = 3, Margin = new(0, 6, 0, 6) };
+                row.Children.Add(LibraryText(origin));
+                row.Children.Add(new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap, MaxLines = 4, TextTrimming = TextTrimming.CharacterEllipsis });
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, origin + " " + line.Text);
+                list.Items.Add(row);
+            }
+            list.SelectedIndex = 0;
             if (await ShowDialogAsync(new ContentDialog { Title = action == 6 ? "同指标、同单位对比" : "相关原句 · 请选择来源复核", Content = list,
                 PrimaryButtonText = "定位原句", CloseButtonText = "关闭" }) != ContentDialogResult.Primary || list.SelectedIndex < 0) return;
             var chosen = citations[list.SelectedIndex];
-            await OpenTranscriptAsync(chosen.Call.File, chosen.Call.Draft!.Id, chosen.Line.Precision == TimingPrecision.Unknown ? null : chosen.Line.StartMs, chosen.Line.Text);
+            await OpenTranscriptAsync(chosen.Call.File, chosen.Call.Draft!.Id, lineId: chosen.Line.Id);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         finally { reviewQuery = null; }
@@ -243,6 +255,6 @@ public sealed partial class MainWindow
         var chosen = rows[list.SelectedIndex].Task;
         if (result == ContentDialogResult.Primary) db.TrackPromise(chosen, topic.Text);
         if (result == ContentDialogResult.Secondary && recordings.FirstOrDefault(f => f.MediaId == chosen.MediaId) is { } source)
-            await OpenTranscriptAsync(source, chosen.VersionId, chosen.Milliseconds, chosen.Quote);
+            await OpenTranscriptAsync(source, chosen.VersionId, lineId: chosen.LineId);
     }
 }

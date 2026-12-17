@@ -50,7 +50,7 @@ public sealed partial class MainWindow
         evidence.SelectedIndex = 0;
         if (await ShowDialogAsync(new ContentDialog { Title = "变化与原句", Content = evidence, PrimaryButtonText = "回听原句", CloseButtonText = "关闭" }) != ContentDialogResult.Primary || evidence.SelectedIndex < 0) return;
         var source = changes[evidence.SelectedIndex];
-        await OpenTranscriptAsync(source.Call.File, source.Call.Draft!.Id, source.Line.Precision == Plugins.TimingPrecision.Unknown ? null : source.Line.StartMs, source.Line.Text);
+        await OpenTranscriptAsync(source.Call.File, source.Call.Draft!.Id, lineId: source.Line.Id);
     }
 
     private async Task ExportBundleAsync(LibraryDatabase db, ReviewCall[] calls)

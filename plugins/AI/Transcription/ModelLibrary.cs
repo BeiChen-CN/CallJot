@@ -82,6 +82,13 @@ internal sealed class ModelLibrary(string dataDirectory, string appDirectory)
 
     internal bool IsInvalid(WhisperModel model) => invalid.Contains(model);
 
+    internal Plugins.SpeechCapabilities? Negotiate(Plugins.SpeechFeatures required)
+    {
+        var model = Selected;
+        var capabilities = model.Capabilities;
+        return capabilities.Supports(required) && !IsInvalid(model) && Find(model) != null ? capabilities : null;
+    }
+
     internal bool CanRemove(WhisperModel model) => File.Exists(Cached(model));
     internal long PartialSize(WhisperModel model) => new FileInfo(Cached(model) + ".partial") is { Exists: true } file ? file.Length : 0;
     internal void Remove(WhisperModel model)

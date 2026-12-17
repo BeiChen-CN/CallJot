@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using CallJot.Plugins;
 
 namespace CallJot.Transcription;
 
@@ -23,6 +24,16 @@ internal sealed record WhisperModel(string Id, string Name, long Bytes, string S
         new("large-v3", "Large v3", 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2", "优先考虑识别效果，内存占用高，CPU 转写较慢。"),
         new("large-v3-q5_0", "Large v3 Q5", 1081140203, "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1", "Large v3 量化版，内存占用较低，CPU 转写较慢。")
     };
+
+    // Whisper tokenizer order. Only v3 multilingual models include the Cantonese token.
+    private static readonly IReadOnlyList<string> Languages = Array.AsReadOnly((
+        "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt " +
+        "la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc " +
+        "ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su").Split(' '));
+    private static readonly IReadOnlyList<string> V3Languages = Array.AsReadOnly<string>([.. Languages, "yue"]);
+    internal SpeechCapabilities Capabilities => new($"Whisper {Name}", Id.StartsWith("large-v3", StringComparison.Ordinal) ? V3Languages : Languages,
+        TimingPrecision.Segment, SpeechFeatures.SplitChannels | SpeechFeatures.Cancellation | SpeechFeatures.Captions |
+        (Id.StartsWith("large-v3-turbo", StringComparison.Ordinal) ? SpeechFeatures.None : SpeechFeatures.EnglishTranslation));
 
     internal string FileName => $"ggml-{Id}.bin";
     internal string Url(bool mirror) => $"https://{(mirror ? "hf-mirror.com" : "huggingface.co")}/ggerganov/whisper.cpp/resolve/main/{FileName}";

@@ -99,6 +99,7 @@ public class CallReviewTests
         var task = Commitment.From(version, version.Lines[0], sample.File.Created) with { Done = true };
         db.ConfirmTask(task);
         db.SetProtection(sample.File, true);
+        Assert.IsNull(db.Candidates(version.Id));
         Assert.ThrowsExactly<InvalidDataException>(() => db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, proposed.Tasks));
         db.SetProtection(sample.File, false);
         Assert.ThrowsExactly<InvalidDataException>(() => db.ApplyCandidates(sample.File, version.Id, proposed.Title, proposed.Summary, [version.Lines[1].Id]));
@@ -202,6 +203,17 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void IdenticalEvidenceOnOverlappingChannelsHasDistinctOrigins()
+    {
+        var call = Sample("会议地点在北京");
+        var line = call.Draft!.Lines[0] with { StartMs = 1000, EndMs = 1400 };
+        var remote = new ReviewCitation(call, line, "报价");
+        var microphone = remote with { Line = line with { Channel = SpeechChannel.Microphone } };
+        Assert.Contains("00:00:01 · 对方 · 报价", remote.Origin);
+        Assert.Contains("00:00:01 · 我方 · 报价", microphone.Origin);
+        Assert.Contains(line.Text, microphone.ToString());
+    }
+    [TestMethod]
     public void MetricsNeverMixCurrenciesTopicsOrUnits()
     {
         var hits = CallReview.Metrics(new[] { Sample("预算2万元"), Sample("预算100美元", 2), Sample("报价300元", 4), Sample("预算21000元", 6) }).ToArray();
@@ -235,15 +247,58 @@ public class CallReviewTests
         Assert.Contains("自动建议", marks[TimeSpan.FromSeconds(25)]);
     }
 
-    private sealed class Embeddings : HttpMessageHandler
+    private sealed class Embeddings(bool remote = false, bool ranked = false) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.AreEqual("http://127.0.0.1:11434/api/embed", request.RequestUri!.AbsoluteUri);
             string text = await request.Content!.ReadAsStringAsync(token);
+            if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:11434/api/show")
+            {
+                Assert.DoesNotContain("input", text);
+                return new(HttpStatusCode.OK) { Content = remote
+                    ? JsonContent.Create(new { capabilities = new[] { "embedding" }, remote_model = "elsewhere" })
+                    : JsonContent.Create(new { capabilities = new[] { "embedding" } }) };
+            }
+            Assert.IsFalse(remote, "Queries and transcript text may not be sent to a remote alias.");
+            Assert.AreEqual("http://127.0.0.1:11434/api/embed", request.RequestUri.AbsoluteUri);
             Assert.DoesNotContain("BLOCKED", text);
+            if (ranked)
+            {
+                using var payload = System.Text.Json.JsonDocument.Parse(text);
+                var embeddings = payload.RootElement.GetProperty("input").EnumerateArray()
+                    .Select(s => s.GetString() is "query" or "last" ? new float[] { 1, 0 } : [1, 1]).ToArray();
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { embeddings }) };
+            }
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { embeddings = new float[][] { [1, 0], [1, 0], [0, 1] } }) };
         }
+    }
+
+    [TestMethod, DoNotParallelize]
+    public async Task OfflineSemanticSearchRequiresLocallyHostedEmbeddingCapability()
+    {
+        bool offline = NetworkPolicy.Offline;
+        try
+        {
+            NetworkPolicy.Apply(true);
+            var calls = new[] { Sample("会议时间") };
+            using var remote = new HttpClient(new Embeddings(true));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => LocalReviewIndex.AskAsync(calls, "会议", "alias", default, remote));
+            using var local = new HttpClient(new Embeddings());
+            Assert.AreEqual("会议时间", (await LocalReviewIndex.AskAsync(calls, "会议", "embed", default, local)).Single().Line.Text);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => LocalReviewIndex.AskAsync(calls, "会议", "embed", new CancellationToken(true), local));
+        }
+        finally { NetworkPolicy.Apply(offline); }
+    }
+
+    [TestMethod]
+    public async Task LaterSemanticBatchesCanDisplaceWeakMatchesWithoutReorderingEqualScores()
+    {
+        var call = Sample("query");
+        var draft = call.Draft!;
+        var lines = Enumerable.Range(0, 33).Select(i => draft.Lines[0] with { Text = i == 32 ? "last" : $"item-{i}", Id = Guid.NewGuid() }).ToArray();
+        using var local = new HttpClient(new Embeddings(ranked: true));
+        var hits = await LocalReviewIndex.AskAsync(new[] { call with { Draft = draft with { Lines = lines } } }, "query", "embed", default, local);
+        CollectionAssert.AreEqual(new[] { lines[^1] }.Concat(lines.Take(29)).ToArray(), hits.Select(h => h.Line).ToArray());
     }
 
     [TestMethod]

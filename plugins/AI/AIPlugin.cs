@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace CallJot.Plugins;
 
-internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalCaptions, ILineAssistant, ISummaryGenerator, ISpeakerGrouping
+internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBackgroundTranscriber, ILocalSpeechEngine, ILineAssistant, ISummaryGenerator, ISpeakerGrouping
 {
     private Window owner = null!;
     private TranscriptionWindow workspace = null!;
@@ -24,17 +24,26 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     public event Action<RecordingFile, Guid>? Completed;
     public Task<Dictionary<Guid, string>> GroupAsync(RecordingFile file, TranscriptVersion version, CancellationToken token) =>
         Task.Run(() => SpeakerGroups.Analyze(file, version, token), token);
-    public Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token) =>
-        new LocalTranscriber(models).CaptionAsync(mono16Khz, display, token, settings.BilingualCaptions);
+    public SpeechCapabilities? Negotiate(SpeechFeatures required) => models.Negotiate(required);
+
+    public Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token)
+    {
+        bool bilingual = settings.BilingualCaptions && Negotiate(SpeechFeatures.EnglishTranslation) != null;
+        return new LocalTranscriber(models).CaptionAsync(mono16Khz, display, token, bilingual);
+    }
+
+    public Task<string> RecognizeIntervalAsync(RecordingFile file, TranscriptLine line, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (current != null || control.Recording || shuttingDown) throw new InvalidOperationException("请先等待当前录制或转写任务结束。");
+        TranscriptQueue.VerifyFile(file);
+        return Task.Run(() => new LocalTranscriber(models).RecognizeIntervalAsync(file.Path, line, token), token);
+    }
 
     public async Task<string> SuggestAsync(RecordingFile file, TranscriptLine line, bool polish, CancellationToken token)
     {
+        if (!polish) return await RecognizeIntervalAsync(file, line, token);
         if (current != null || control.Recording || shuttingDown) throw new InvalidOperationException("请先等待当前录制或转写任务结束。");
-        if (!polish)
-        {
-            TranscriptQueue.VerifyFile(file);
-            return await Task.Run(() => new LocalTranscriber(models).RecognizeIntervalAsync(file.Path, line, token), token);
-        }
         var service = settings.Service(ModelMode.Chat);
         if (!service.Enabled) throw new InvalidOperationException("请先启用 AI 摘要服务。");
         var request = service.Request(ModelMode.Chat) with { SummaryPreset = "自定义", SummaryTemplates = new()

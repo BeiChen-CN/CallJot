@@ -26,6 +26,21 @@ public class TranscriptTimelineTests
     }
 
     [TestMethod]
+    public void CitationsDisambiguateRepeatedQuotesEvenWhenChannelsStartTogetherOrLackTiming()
+    {
+        var remote = Draft.Lines[0];
+        var local = remote with { Id = Guid.NewGuid(), Channel = SpeechChannel.Microphone };
+        var legacy = remote with { Id = Guid.NewGuid(), Precision = TimingPrecision.Unknown, StartMs = 0, EndMs = 0 };
+        var view = new TranscriptTimeline(Draft with { Lines = [remote, local, legacy] }, null);
+        var matches = view.Find("确认");
+        Assert.AreEqual(4, view.Locate(matches, local.Id, remote.StartMs));
+        Assert.AreEqual(2, view.Locate(matches, null, remote.StartMs));
+        Assert.AreEqual(0, view.Locate(matches, legacy.Id, null));
+        Assert.AreEqual(-1, view.Locate(matches, Guid.NewGuid(), remote.StartMs));
+        Assert.AreEqual(-1, view.Locate(view.Find("不存在"), null, null));
+    }
+
+    [TestMethod]
     public void AllOccurrencesHaveStableOffsetsAndLegacyLinesDoNotInventTimes()
     {
         var view = new TranscriptTimeline(Draft, "小林");

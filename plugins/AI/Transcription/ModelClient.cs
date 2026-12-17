@@ -62,7 +62,7 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
             ModelMode.Audio => AudioBody(SilentWave(), null),
             _ => throw new ArgumentException("请选择要测试的接口。")
         };
-        await SendAsync(body, token, timeout: TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        await SendAsync(body, token, probe: true).ConfigureAwait(false);
     }
 
     private static HttpContent SilentWave()
@@ -257,10 +257,12 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
     }
 
     private async Task<string> SendAsync(HttpContent body, CancellationToken token, IProgress<string>? progress = null,
-        TimeSpan? timeout = null)
+        bool probe = false)
     {
         using var request = new HttpRequestMessage { Method = HttpMethod.Post, Content = body };
         request.RequestUri = settings.Endpoint();
+        // Local inference may load the selected model from disk on its first request.
+        TimeSpan? timeout = probe ? TimeSpan.FromSeconds(ModelSettings.IsLocalEndpoint(request.RequestUri) ? 120 : 30) : null;
         return await SendRequestAsync(request, token, timeout, async (content, cancellation) =>
         {
             if (settings.Mode == ModelMode.Chat && string.Equals(content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))

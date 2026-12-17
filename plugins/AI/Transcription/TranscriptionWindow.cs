@@ -217,7 +217,11 @@ internal sealed class TranscriptionWindow
         tasks = values.Where(t => available.ContainsKey(t.MediaId)).ToArray();
         jobs.ItemsSource = tasks.Select(t => $"{StateName(t.State)} · {t.Percent}%　{available[t.MediaId].Name}").ToArray();
         int index = Array.FindIndex(tasks, t => t.Id == previous);
-        if (busy || index < 0 || tasks[index].State == JobState.Complete) index = Array.FindIndex(tasks, t => t.State == JobState.Running);
+        if (busy || index < 0)
+        {
+            int running = Array.FindIndex(tasks, t => t.State == JobState.Running);
+            if (running >= 0) index = running;
+        }
         jobs.SelectedIndex = tasks.Length == 0 ? -1 : Math.Max(index, 0);
         UpdateTask();
     }

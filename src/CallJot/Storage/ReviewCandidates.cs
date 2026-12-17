@@ -35,20 +35,24 @@ internal sealed partial class LibraryDatabase
 
     internal ReviewCandidates? Candidates(Guid version) => ReadTranscript(db =>
     {
-        using var sql = Sql(db, null, "SELECT data FROM generated_review WHERE version_id=@p0", version.ToString("N"));
-        return sql.ExecuteScalar() is byte[] bytes ? JsonSerializer.Deserialize<ReviewCandidates>(bytes) : null;
+        return ReadCandidates(db, null, version);
     });
+
+    private static ReviewCandidates? ReadCandidates(Microsoft.Data.Sqlite.SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction? tx, Guid version)
+    {
+        using var pending = Sql(db, tx, """
+            SELECT data FROM generated_review g JOIN transcript_versions v ON v.id=g.version_id
+            JOIN media m ON m.id=v.media_id WHERE v.id=@p0 AND m.original_path IS NULL
+            AND NOT EXISTS(SELECT 1 FROM protected_calls WHERE id=m.recording_id)
+            """, version.ToString("N"));
+        return pending.ExecuteScalar() is byte[] bytes ? JsonSerializer.Deserialize<ReviewCandidates>(bytes) : null;
+    }
 
     internal void ApplyCandidates(RecordingFile file, Guid version, string? title, string? summary, Guid[] lines) => WriteTranscript((db, tx) =>
     {
         RequireCurrent(db, tx, file);
-        using var pending = Sql(db, tx, """
-            SELECT data FROM generated_review g JOIN transcript_versions v ON v.id=g.version_id
-            JOIN media m ON m.id=v.media_id WHERE v.id=@p0 AND m.id=@p1 AND m.original_path IS NULL
-            AND NOT EXISTS(SELECT 1 FROM protected_calls WHERE id=m.recording_id)
-            """, version.ToString("N"), file.MediaId.ToString("N"));
-        if (pending.ExecuteScalar() is not byte[] bytes || JsonSerializer.Deserialize<ReviewCandidates>(bytes) is not { } candidate ||
-            candidate.Version != version || lines.Except(candidate.Tasks).Any())
+        RequireTranscriptOwner(db, tx, version, file.RecordingId, file.MediaId);
+        if (ReadCandidates(db, tx, version) is not { } candidate || candidate.Version != version || lines.Except(candidate.Tasks).Any())
             throw new InvalidDataException("候选已失效或录制已受保护，请重新核对。");
         var draft = ReadVersions(db, file.MediaId, tx).Single(v => v.Id == version);
         if (title != null)

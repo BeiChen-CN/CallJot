@@ -75,7 +75,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
 
     private void Refresh()
     {
-        hint.Text = Model.Hint;
+        hint.Text = Model.Hint + (Model.Capabilities.Supports(SpeechFeatures.EnglishTranslation) ? "" : "不支持英文翻译，实时字幕仅显示原文。");
         var path = library.Find(Model);
         filename.Text = path == null ? $"{Model.FileName}  ·  SHA-256 校验" :
             $"{path}\n实际占用 {WhisperModel.FormatSize(new FileInfo(path).Length)} · {(Model == active ? "当前模型" : "已安装")}";

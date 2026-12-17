@@ -9,7 +9,19 @@ internal sealed record ReviewScope(IReadOnlySet<Guid> Selected, DateOnly From, D
 internal sealed record ReviewCall(RecordingFile File, TranscriptVersion? Draft, Commitment[] Tasks, string? Card, bool Hidden);
 internal sealed record ReviewCitation(ReviewCall Call, TranscriptLine Line, string Detail)
 {
-    public override string ToString() => $"{Call.File.Created.ToLocalTime():yyyy-MM-dd} · {Call.File.Source} · {Detail}\n{Line.Text}";
+    internal string Origin
+    {
+        get
+        {
+            var file = Call.File;
+            string time = Line.Precision == TimingPrecision.Unknown ? "无时码" : RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(Line.StartMs));
+            string speaker = Line.Speaker(file.Contact);
+            string origin = $"{file.Created.ToLocalTime():yyyy-MM-dd HH:mm} · {file.Source} · {time}";
+            if (speaker.Length > 0) origin += " · " + speaker;
+            return Detail.Length == 0 ? origin : origin + " · " + Detail;
+        }
+    }
+    public override string ToString() => $"{Origin}\n{Line.Text}";
 }
 internal sealed record DayUsage(DateOnly Date, string Source, int Calls, TimeSpan Duration);
 
@@ -51,8 +63,7 @@ internal static partial class CallReview
 
     internal static ReviewCitation[] Ask(IEnumerable<ReviewCall> calls, string question) => calls
         .Where(call => !call.Hidden && call.Draft != null && !call.File.Protected && call.File.OriginalPath == null)
-        .SelectMany(call => CallEvidence.Find(call.Draft!, question).Take(3).Select(line => new ReviewCitation(call, line,
-            line.Precision == TimingPrecision.Unknown ? "无时码" : RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(line.StartMs)))))
+        .SelectMany(call => CallEvidence.Find(call.Draft!, question).Take(3).Select(line => new ReviewCitation(call, line, "")))
         .OrderByDescending(hit => hit.Call.File.Created).Take(50).ToArray();
 
     [GeneratedRegex(@"(?<topic>预算|报价|费用|成本|金额|数量|单价|收入|工期|周期|时长|折扣|价格|总价|需求量|交付量)[为是约共计：: \t]*(?<currency>[$¥￥])?(?<value>\d{1,14}(?:\.\d{1,6})?)(?<unit>万美元|万元|美元|欧元|人民币|元|小时|分钟|天|件|份|个|台|%)?(?![\d.])", RegexOptions.CultureInvariant)]

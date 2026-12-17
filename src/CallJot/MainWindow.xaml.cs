@@ -290,6 +290,8 @@ public sealed partial class MainWindow : Window
         if (!captionWork.IsCompleted || islandCall is not { State: RecordingState.Recording, Stale: false } call) return;
         if (ai == null && plugins.Enabled(ExtensionId.AI)) LoadAi();
         if (ai is not ILocalCaptions engine) { island.Feedback("请安装 AI 插件"); return; }
+        if (engine is ILocalSpeechEngine speech && speech.Negotiate(SpeechFeatures.Captions | SpeechFeatures.Cancellation) == null)
+        { island.Feedback("请先安装本机语音模型"); return; }
         captionWork = ShowCaptionsAsync(call, engine);
     }
 
