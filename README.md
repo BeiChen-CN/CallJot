@@ -191,8 +191,7 @@ dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-bu
 桌面测试只录制其自建窗口和合成音轨，需要交互式桌面。普通构建输出没有插件校验清单，需要体验插件时请运行打包后的主程序。
 
 ```powershell
-.\packaging\Build-Installer.ps1 -SharedRuntime
-.\packaging\Build-Installer.ps1
+.\packaging\Build-Installer.ps1 -Both
 .\packaging\Test-Packages.ps1
 ```
 

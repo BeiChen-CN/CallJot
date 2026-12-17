@@ -1,12 +1,43 @@
-param([string]$Compiler, [string]$PortableFolder, [switch]$SharedRuntime)
+param([string]$Compiler, [string]$PortableFolder, [switch]$SharedRuntime, [switch]$Both)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$edition = if ($SharedRuntime) { 'CallJot-Slim' } else { 'CallJot' }
-if (!$PortableFolder) { $PortableFolder = if ($SharedRuntime) { 'CallJot-Slim-win-x64' } else { 'CallJot-Core-win-x64' } }
-$stage = Join-Path (Join-Path $root 'artifacts') $PortableFolder
-if (Test-Path (Join-Path $stage 'Models\ggml-base.bin')) {
-    throw 'Use a fresh -PortableFolder. The old directory contains a local model.'
+if ($Both -and ($SharedRuntime -or $PortableFolder)) { throw 'Use -Both without -SharedRuntime or -PortableFolder.' }
+
+function Build-Edition([bool]$SharedRuntime, [string]$PortableFolder) {
+    $edition = if ($SharedRuntime) { 'CallJot-Slim' } else { 'CallJot' }
+    if (!$PortableFolder) { $PortableFolder = if ($SharedRuntime) { 'CallJot-Slim-win-x64' } else { 'CallJot-Core-win-x64' } }
+    $stage = Join-Path (Join-Path $root 'artifacts') $PortableFolder
+    if (Test-Path (Join-Path $stage 'Models\ggml-base.bin')) {
+        throw 'Use a fresh -PortableFolder. The old directory contains a local model.'
+    }
+    $payload = Join-Path $temp $edition
+    $standalone = (!$SharedRuntime).ToString().ToLowerInvariant()
+    dotnet publish $project -c Release -r win-x64 --self-contained $standalone -p:PublishSingleFile=false -p:PublishTrimmed=false -p:CopyOutputSymbolsToPublishDirectory=false -o $payload
+    if ($LASTEXITCODE) { throw 'Publish failed' }
+    # Windows ML is included by the umbrella SDK. Neither window capture nor any plugin uses it.
+    foreach ($name in 'onnxruntime.dll','DirectML.dll','Microsoft.Windows.AI.MachineLearning.dll') {
+        $unneeded = Join-Path $payload $name
+        if (Test-Path $unneeded) { Remove-Item -LiteralPath $unneeded }
+    }
+    [IO.File]::WriteAllLines((Join-Path $payload 'plugins.sha256'), $hashes, [Text.Encoding]::ASCII)
+    $removal = Join-Path $temp 'remove.nsh'
+    # Only uninstall shipped files, even if the user saved recordings in the program folder.
+    $lines = foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {
+        'Delete "$INSTDIR\' + $file.FullName.Substring($payload.Length + 1).Replace('$', '$$') + '"'
+    }
+    $lines += foreach ($directory in Get-ChildItem -LiteralPath $payload -Directory -Recurse | Sort-Object FullName -Descending) {
+        'RMDir "$INSTDIR\' + $directory.FullName.Substring($payload.Length + 1).Replace('$', '$$') + '"'
+    }
+    [IO.File]::WriteAllLines($removal, $lines, [Text.UTF8Encoding]::new($true))
+    & $Compiler '/V2' '/INPUTCHARSET' 'UTF8' "/DEDITION=$edition" "/DPUBLISH=$payload" "/DREMOVAL=$removal" (Join-Path $PSScriptRoot 'Recorder.nsi')
+    if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    Copy-Item -Path (Join-Path $payload '*') -Destination $stage -Recurse -Force
+    $zip = Join-Path $root "artifacts\$edition-win-x64.zip"
+    tar.exe -a -cf $zip -C $payload .
+    if ($LASTEXITCODE) { throw 'Portable ZIP creation failed' }
 }
+
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('recorder-build-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force | Out-Null
 New-Item -ItemType Directory -Path $temp | Out-Null
@@ -14,7 +45,8 @@ try {
     if (!$Compiler) {
         $archive = Join-Path $temp 'nsis.7z'
         $url = 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z'
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+        curl.exe --fail --silent --show-error --location --proto '=https' --retry 2 --connect-timeout 15 --max-time 150 --output $archive $url
+        if ($LASTEXITCODE) { throw 'Unable to download NSIS' }
         $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($archive)))
         if ($hash -ne 'VKMiizYdmNdJOWpRGz4trl4lD++BvYP2irAXpMilheUP0pc93iKlWAoP843Vlraj8YG19CVn0j+dCo/hURz9+Q==') {
             throw 'NSIS checksum mismatch'
@@ -25,15 +57,6 @@ try {
     }
     $Compiler = (Resolve-Path $Compiler).Path
     $project = Join-Path $root 'src\CallJot\CallJot.csproj'
-    $payload = Join-Path $temp 'publish'
-    $standalone = (!$SharedRuntime).ToString().ToLowerInvariant()
-    dotnet publish $project -c Release -r win-x64 --self-contained $standalone -p:PublishSingleFile=false -p:PublishTrimmed=false -p:CopyOutputSymbolsToPublishDirectory=false -o $payload
-    if ($LASTEXITCODE) { throw 'Publish failed' }
-    # Windows ML is included by the umbrella SDK. Neither window capture nor any plugin uses it.
-    foreach ($name in 'onnxruntime.dll','DirectML.dll','Microsoft.Windows.AI.MachineLearning.dll') {
-        $unneeded = Join-Path $payload $name
-        if (Test-Path $unneeded) { Remove-Item -LiteralPath $unneeded }
-    }
     $hashes = @()
     $plugins = @()
     $capabilities = @{ AudioPlayer='audio.playback'; VideoPlayer='video.playback'; AI='ai.transcription'; StatusAdapter='call.signal'; TextCleanup='transcript.process'; Notion='notes.notion'; FeishuNotes='notes.feishu' }
@@ -80,24 +103,13 @@ try {
         $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))).Replace('-','')
         $hashes += "$digest  $name.zip"
     }
-    [IO.File]::WriteAllLines((Join-Path $payload 'plugins.sha256'), $hashes, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'artifacts\plugin-metadata.json'), ($plugins | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-    $removal = Join-Path $temp 'remove.nsh'
-    # Only uninstall shipped files, even if the user saved recordings in the program folder.
-    $lines = foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {
-        'Delete "$INSTDIR\' + $file.FullName.Substring($payload.Length + 1).Replace('$', '$$') + '"'
+    if ($Both) {
+        Build-Edition $true ''
+        Build-Edition $false ''
+    } else {
+        Build-Edition $SharedRuntime.IsPresent $PortableFolder
     }
-    $lines += foreach ($directory in Get-ChildItem -LiteralPath $payload -Directory -Recurse | Sort-Object FullName -Descending) {
-        'RMDir "$INSTDIR\' + $directory.FullName.Substring($payload.Length + 1).Replace('$', '$$') + '"'
-    }
-    [IO.File]::WriteAllLines($removal, $lines, [Text.UTF8Encoding]::new($true))
-    & $Compiler '/V2' '/INPUTCHARSET' 'UTF8' "/DEDITION=$edition" "/DPUBLISH=$payload" "/DREMOVAL=$removal" (Join-Path $PSScriptRoot 'Recorder.nsi')
-    if ($LASTEXITCODE) { throw 'Installer compilation failed' }
-    New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    Copy-Item -Path (Join-Path $payload '*') -Destination $stage -Recurse -Force
-    $zip = Join-Path $root "artifacts\$edition-win-x64.zip"
-    tar.exe -a -cf $zip -C $payload .
-    if ($LASTEXITCODE) { throw 'Portable ZIP creation failed' }
 } finally {
     Remove-Item -LiteralPath $temp -Force -Recurse
 }
