@@ -118,7 +118,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
 
     public Task ConfigureAsync() => RunAsync("AI 设置未保存", async token =>
     {
-        var editor = new ModelDialog(settings, owner);
+        var editor = new ModelDialog(settings, owner, services);
         if (await ShowAsync(editor, token) != ContentDialogResult.Primary) return;
         await save(editor.Value);
         settings = editor.Value;
@@ -165,11 +165,12 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
             string? path = null;
             if (decision == ContentDialogResult.Secondary)
             {
+                var access = PluginAccess.Capture(services);
                 var picker = new Windows.Storage.Pickers.FileOpenPicker();
                 picker.FileTypeFilter.Add(".nupkg");
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
                 path = (await picker.PickSingleFileAsync().AsTask(token))?.Path;
-                if (path == null) return;
+                if (path == null || !access.Active) return;
             }
             workspace.SetBusy(true);
             var progress = ProgressFor<long>(token, value => workspace.Status($"校验加速包 · {WhisperModel.FormatSize(value)}", (int)(value * 100 / selected.Size)));
@@ -210,11 +211,12 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         string? local = null;
         if (decision == ContentDialogResult.Secondary)
         {
+            var access = PluginAccess.Capture(services);
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             picker.FileTypeFilter.Add(".bin");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
             local = (await picker.PickSingleFileAsync().AsTask(token))?.Path;
-            if (local == null) return false;
+            if (local == null || !access.Active) return false;
         }
         string action = local != null ? "正在导入" : download ? "正在下载" : "正在校验";
         string label = $"Whisper {model.Name}";
@@ -237,7 +239,8 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     {
         token.ThrowIfCancellationRequested();
         var root = (FrameworkElement)owner.Content;
-        if (root.FindName("PrivacyCover") is FrameworkElement { Visibility: Visibility.Visible }) return ContentDialogResult.None;
+        var access = PluginAccess.Capture(services);
+        if (!access.Active) return ContentDialogResult.None;
         popup.XamlRoot = root.XamlRoot;
         void UpdateTheme() => popup.RequestedTheme = root.RequestedTheme;
         UpdateTheme();
@@ -247,7 +250,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         {
             var result = await popup.ShowAsync();
             token.ThrowIfCancellationRequested();
-            return result;
+            return access.Active ? result : ContentDialogResult.None;
         }
         finally
         {
@@ -304,6 +307,9 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         {
             stage++;
             current = null;
+            control.Set(manual: false);
+            workspace.PauseState(null);
+            workspace.ClearSummaryPreview();
             workspace.SetBusy(false);
             RefreshModel();
             if (queue.HasWork && !shuttingDown) _ = RunAsync("转写失败", DrainAsync);
@@ -314,7 +320,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     {
         current?.Cancel();
         dialog?.Hide();
-        try { queue.CancelQueued(); }
+        try { queue.StopQueued(shuttingDown); }
         catch (IOException e) { if (!shuttingDown) notify(e.Message); }
     }
 

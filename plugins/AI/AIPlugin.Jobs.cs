@@ -20,6 +20,7 @@ internal sealed partial class AIPlugin
         workspace.OrderRequested += OrderAsync;
         workspace.VersionsRequested += VersionsAsync;
         workspace.RetryRequested += RetryAsync;
+        workspace.ResumeRequested += ResumeAsync;
     }
 
     private async Task OrderAsync()
@@ -62,6 +63,47 @@ internal sealed partial class AIPlugin
         if (!available.TryGetValue(job.MediaId, out var file)) throw new IOException("文件不在录制库中。");
         return ScheduleAsync([file], job, token);
     });
+
+    private Task ResumeAsync() => RunAsync("恢复失败", async token =>
+    {
+        var waiting = queue.Jobs.Where(j => j.State == JobState.Waiting && available.ContainsKey(j.MediaId)).ToArray();
+        if (waiting.Length == 0) { workspace.Status("暂无可恢复的任务"); return; }
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 275,
+            ItemsSource = waiting.Select(j => $"{j.Percent}% · {j.Model} · {available[j.MediaId].Name}").ToArray() };
+        var all = new Button { Content = "全选" };
+        all.Click += (_, _) => list.SelectAll();
+        var dialog = new ContentDialog { Title = "恢复等待中的任务", IsPrimaryButtonEnabled = false,
+            Content = new StackPanel { Width = 380, Spacing = 10, Children = { new TextBlock { TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap,
+                Text = "按原顺序恢复，文件和转写设置须与原任务一致。将使用当前摘要设置，发送音频或文字前仍需分别确认。" }, all, list } },
+            PrimaryButtonText = "恢复所选", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+        list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
+        if (await ShowAsync(dialog, token) != ContentDialogResult.Primary) return;
+        int skipped = 0;
+        foreach (int index in list.SelectedRanges.OrderBy(r => r.FirstIndex).SelectMany(r => Enumerable.Range(r.FirstIndex, (int)r.Length)))
+        {
+            token.ThrowIfCancellationRequested();
+            var job = waiting[index];
+            if (!available.TryGetValue(job.MediaId, out var file)) { skipped++; continue; }
+            try
+            {
+                var plan = PlanFor(job.Automatic);
+                plan = TranscriptQueue.RetryPlan(file, plan, job);
+                if (plan.Speech == null && Negotiate(SpeechFeatures.Cancellation) == null)
+                {
+                    queue.Update(job.Id, JobState.Waiting, -1, "请先安装本地模型");
+                    skipped++;
+                    continue;
+                }
+                if (!queue.Enqueue(file, plan, ModelName(plan), job.Automatic, job)) skipped++;
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
+            {
+                queue.Update(job.Id, JobState.Waiting, -1, e.Message);
+                skipped++;
+            }
+        }
+        if (skipped > 0) notify($"{skipped} 项未恢复，请在任务中心核对文件和模型。");
+    }, showProgress: false);
 
     private Task BatchAsync() => RunAsync("批量转写失败", async token =>
     {
@@ -106,10 +148,12 @@ internal sealed partial class AIPlugin
         catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException) { notify("自动转写未加入队列 · " + e.Message); }
     }
 
+    private InferencePlan PlanFor(bool automatic) => automatic ? LocalOnly() : InferencePlan.Create(settings, workspace.Prompt, NetworkPolicy.Offline);
+
     private async Task ScheduleAsync(RecordingFile[] files, TranscriptJob? retry, CancellationToken token)
     {
         bool automatic = retry?.Automatic == true;
-        var plan = automatic ? LocalOnly() : InferencePlan.Create(settings, workspace.Prompt, NetworkPolicy.Offline);
+        var plan = PlanFor(automatic);
         if (retry != null) plan = TranscriptQueue.RetryPlan(files[0], plan, retry);
         if (plan.Speech == null && !automatic && (models.Find(models.Selected) == null || models.IsInvalid(models.Selected)))
             if (!await ChooseModelAsync(token)) return;
@@ -134,7 +178,7 @@ internal sealed partial class AIPlugin
         workspace.SetBusy(true);
         while (!token.IsCancellationRequested && queue.HasWork)
         {
-            if (control.Recording) workspace.Status("录制优先 · 等待录制结束");
+            workspace.PauseState(control);
             await control.WaitAsync(token);
             bool parallel = settings.LocalConcurrency == 2 && queue.LocalReady && models.Preferred == null &&
                 Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary is Whisper.net.LibraryLoader.RuntimeLibrary.Cpu or Whisper.net.LibraryLoader.RuntimeLibrary.CpuNoAvx;
@@ -145,14 +189,14 @@ internal sealed partial class AIPlugin
                 if (second == null) await ProcessOneAsync(work);
                 else await Task.WhenAll(ProcessOneAsync(work), ProcessOneAsync(second));
             }
-            finally { stage++; control.Set(manual: false); workspace.PauseState(null); workspace.ClearSummaryPreview(); }
+            finally { stage++; workspace.ClearSummaryPreview(); }
         }
         async Task ProcessOneAsync(TranscriptQueue.Work work)
         {
             try { await ProcessAsync(work, token); }
             catch (OperationCanceledException)
             {
-                queue.Update(work.Job.Id, JobState.Cancelled, -1, "已取消，重试需重新确认");
+                queue.Interrupt(work.Job.Id, shuttingDown);
                 if (token.IsCancellationRequested) throw;
                 workspace.Status("请求已取消");
             }
@@ -206,7 +250,7 @@ internal sealed partial class AIPlugin
         var required = SpeechFeatures.Cancellation | (file.SplitChannels == true ? SpeechFeatures.SplitChannels : SpeechFeatures.None);
         if (plan.Speech == null && Negotiate(required)?.Model != job.Model)
         {
-            queue.Update(job.Id, JobState.Waiting, 0, "请安装本地模型后重试");
+            queue.Update(job.Id, JobState.Waiting, -1, "请安装本地模型后重试");
             workspace.Status("等待本地模型，未发起下载");
             return;
         }

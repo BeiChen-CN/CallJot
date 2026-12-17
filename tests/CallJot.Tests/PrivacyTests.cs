@@ -19,6 +19,22 @@ public class PrivacyTests
     }
 
     [TestMethod]
+    public void PendingAiFileChoicesStayRevokedAfterUnlock()
+    {
+        int? generation = 1;
+        var services = new PluginServices(currentSession: () => generation);
+        var export = PluginAccess.Capture(services);
+        Assert.IsTrue(export.Active);
+        generation = null;
+        Assert.IsFalse(export.Active);
+        var locked = PluginAccess.Capture(services);
+        generation = 2;
+        Assert.IsFalse(locked.Active);
+        Assert.IsFalse(export.Active);
+        Assert.IsTrue(PluginAccess.Capture(services).Active);
+    }
+
+    [TestMethod]
     public void HelloSurvivesCorruptionDeletionAndRestoringOldPreferencesUntilExplicitlyDisabled()
     {
         var dir = Directory.CreateTempSubdirectory();

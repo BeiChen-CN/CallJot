@@ -19,7 +19,7 @@ internal sealed class HotwordEditor : StackPanel
 
     internal string Value => Hotwords.Normalize(terms.Text);
 
-    internal HotwordEditor(Window owner, string initial)
+    internal HotwordEditor(Window owner, string initial, IPluginServices services)
     {
         Spacing = 8;
         terms.Text = initial;
@@ -36,11 +36,11 @@ internal sealed class HotwordEditor : StackPanel
         actions.Children.Add(export);
         Children.Add(actions);
         Children.Add(feedback);
-        import.Click += async (_, _) => await TransferAsync(owner, true);
-        export.Click += async (_, _) => await TransferAsync(owner, false);
+        import.Click += async (_, _) => await TransferAsync(owner, true, PluginAccess.Capture(services));
+        export.Click += async (_, _) => await TransferAsync(owner, false, PluginAccess.Capture(services));
     }
 
-    private async Task TransferAsync(Window owner, bool importing)
+    private async Task TransferAsync(Window owner, bool importing, PluginAccess access)
     {
         import.IsEnabled = export.IsEnabled = terms.IsEnabled = false;
         feedback.Visibility = Visibility.Collapsed;
@@ -53,7 +53,7 @@ internal sealed class HotwordEditor : StackPanel
                 var picker = new FileOpenPicker();
                 picker.FileTypeFilter.Add(".txt");
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
-                if (await picker.PickSingleFileAsync() is not { } source) return;
+                if (await picker.PickSingleFileAsync() is not { } source || !access.Active) return;
                 NetworkPolicy.RequireLocal(source.Path);
                 var incoming = await Hotwords.ImportAsync(source.Path);
                 var merged = Hotwords.Normalize(words + "\n" + incoming);
@@ -66,7 +66,7 @@ internal sealed class HotwordEditor : StackPanel
                 var picker = new FileSavePicker { SuggestedFileName = "CallJot-热词" };
                 picker.FileTypeChoices.Add("文本文档", new List<string> { ".txt" });
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
-                if (await picker.PickSaveFileAsync() is not { } target) return;
+                if (await picker.PickSaveFileAsync() is not { } target || !access.Active) return;
                 NetworkPolicy.RequireLocal(target.Path);
                 await File.WriteAllTextAsync(target.Path, words);
                 feedback.Text = "已导出到 " + target.Path;

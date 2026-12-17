@@ -20,7 +20,8 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
     private readonly Dictionary<Guid, TranscriptJob> jobs = [];
     private readonly Dictionary<Guid, int> rank = [];
     internal IEnumerable<TranscriptJob> Jobs => jobs.Values.OrderBy(j => j.State is JobState.Queued or JobState.Waiting or JobState.Running ? rank.GetValueOrDefault(j.Id, int.MaxValue - 1) : int.MaxValue)
-        .ThenByDescending(j => j.Created);
+        .ThenBy(j => j.State is JobState.Queued or JobState.Waiting or JobState.Running ? j.Created.UtcTicks : -j.Created.UtcTicks);
+    private const string Interrupted = "上次任务中断，请重新确认";
     internal Work[] Pending => waiting.ToArray();
     internal bool LocalReady => waiting.TryPeek(out var item) && item.Plan.Speech == null && item.Plan.Summary == null;
     internal void Reorder(IReadOnlyList<Guid> order)
@@ -48,7 +49,7 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
         {
             if (saved.State is JobState.Queued or JobState.Running)
             {
-                var interrupted = saved with { State = JobState.Waiting, Error = "上次任务中断，请重新确认" };
+                var interrupted = saved with { State = JobState.Waiting, Error = Interrupted };
                 store.SaveJob(interrupted);
                 jobs.Add(saved.Id, interrupted);
             }
@@ -80,6 +81,8 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
     {
         if (!file.Playable || automatic && (file.Status != "已保存" || plan.Speech != null || plan.Summary != null || NetworkPolicy.IsNetworkPath(file.Path)))
             return false;
+        if (retry != null && (!jobs.TryGetValue(retry.Id, out var existing) || existing != retry || existing.Automatic != automatic))
+            throw new InvalidOperationException("任务状态已改变，请重新选择。");
         if (jobs.Values.Any(j => j.MediaId == file.MediaId && (j.State is JobState.Queued or JobState.Running || automatic && j.Automatic && retry == null)))
             return false;
         string fingerprint = Fingerprint(file, plan, model);
@@ -108,12 +111,15 @@ internal sealed class TranscriptQueue(ITranscriptStore? store)
         return null;
     }
 
-    internal void CancelQueued()
+    internal void Interrupt(Guid id, bool shutdown) => Update(id, shutdown ? JobState.Waiting : JobState.Cancelled, -1,
+        shutdown ? Interrupted : "已取消，重试需重新确认");
+
+    internal void StopQueued(bool shutdown)
     {
         IOException? failure = null;
         while (waiting.TryDequeue(out var work))
         {
-            try { Update(work.Job.Id, JobState.Cancelled, -1); }
+            try { Interrupt(work.Job.Id, shutdown); }
             catch (IOException e) { failure = e; }
         }
         if (failure != null) throw failure;

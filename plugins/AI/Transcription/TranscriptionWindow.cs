@@ -64,6 +64,8 @@ internal sealed class TranscriptionWindow
     private Guid? displayedVersion;
     private readonly ComboBox jobs = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "暂无任务" };
     private readonly Button retry = new() { Content = "重试", IsEnabled = false };
+    private readonly Button resume = new() { Content = "恢复任务", Visibility = Visibility.Collapsed };
+    internal event Func<Task>? ResumeRequested;
     private readonly TextBlock jobNote = Hint();
     private TranscriptJob[] tasks = [];
     private IReadOnlyDictionary<Guid, RecordingFile> taskFiles = new Dictionary<Guid, RecordingFile>();
@@ -136,7 +138,8 @@ internal sealed class TranscriptionWindow
         queue.Children.Add(Heading("任务中心"));
         var order = new Button { Content = "调整顺序" };
         order.Click += async (_, _) => { if (OrderRequested != null) await OrderRequested(); };
-        queue.Children.Add(Row(jobs, order, retry));
+        resume.Click += async (_, _) => { if (ResumeRequested != null) await ResumeRequested(); };
+        queue.Children.Add(Row(jobs, resume, order, retry));
         queue.Children.Add(jobNote);
         page.Children.Add(Card(queue));
         AutomationProperties.SetName(jobs, "转写任务");
@@ -185,13 +188,16 @@ internal sealed class TranscriptionWindow
         };
         export.Click += async (_, _) =>
         {
+            var access = PluginAccess.Capture(services);
             var text = result.Text;
+            var file = displayedFile;
             try
             {
                 var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(outputFile) };
                 picker.FileTypeChoices.Add("文本文档", new List<string> { ".txt" });
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
-                if (await picker.PickSaveFileAsync() is not { } target) return;
+                if (await picker.PickSaveFileAsync() is not { } target || !access.Active || file == null || displayedFile != file) return;
+                NetworkPolicy.RequireLocal(target.Path);
                 await File.WriteAllTextAsync(target.Path, text);
                 notify("已保存到 " + target.Path);
             }
@@ -214,7 +220,18 @@ internal sealed class TranscriptionWindow
     {
         taskFiles = available;
         var previous = jobs.SelectedIndex >= 0 && jobs.SelectedIndex < tasks.Length ? tasks[jobs.SelectedIndex].Id : Guid.Empty;
+        if (displayedFile != null && !available.ContainsKey(displayedFile.MediaId))
+        {
+            displayedFile = null;
+            displayedVersion = null;
+            outputFile = null;
+            review.IsEnabled = copy.IsEnabled = export.IsEnabled = false;
+            source.Text = result.Text = "";
+            source.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(source, null);
+        }
         tasks = values.Where(t => available.ContainsKey(t.MediaId)).ToArray();
+        resume.Visibility = tasks.Any(t => t.State == JobState.Waiting) ? Visibility.Visible : Visibility.Collapsed;
         jobs.ItemsSource = tasks.Select(t => $"{StateName(t.State)} · {t.Percent}%　{available[t.MediaId].Name}").ToArray();
         int index = Array.FindIndex(tasks, t => t.Id == previous);
         if (busy || index < 0)
@@ -284,6 +301,7 @@ internal sealed class TranscriptionWindow
     internal void SetBusy(bool value)
     {
         busy = value;
+        resume.IsEnabled = !busy;
         files.IsEnabled = prompt.IsEnabled = configure.IsEnabled = manage.IsEnabled = batch.IsEnabled = !value;
         benchmark.IsEnabled = start.IsEnabled = versions.IsEnabled = !value && Selected != null;
         UpdateTask();

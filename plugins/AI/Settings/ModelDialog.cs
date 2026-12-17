@@ -10,7 +10,7 @@ internal sealed class ModelDialog : ContentDialog
 {
     internal ModelSettings Value { get; private set; }
 
-    internal ModelDialog(ModelSettings settings, Window owner)
+    internal ModelDialog(ModelSettings settings, Window owner, IPluginServices services)
     {
         Value = settings;
         Title = "AI 设置";
@@ -42,7 +42,7 @@ internal sealed class ModelDialog : ContentDialog
             SmallChange = 1024, LargeChange = 4096, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Value = Math.Clamp(settings.ContextTokens, 2048, 131072) };
         summary.Fields.Children.Add(context);
-        var words = new HotwordEditor(owner, settings.Hotwords);
+        var words = new HotwordEditor(owner, settings.Hotwords, services);
         var templates = ModelSettings.Presets.Keys.ToDictionary(name => name, settings.TemplateFor);
         string active = settings.ActivePreset;
         var preset = new ComboBox { Header = "摘要模板", ItemsSource = templates.Keys.ToArray(), SelectedItem = active,

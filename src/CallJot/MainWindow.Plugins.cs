@@ -505,7 +505,8 @@ public sealed partial class MainWindow
         try
         {
             var plugin = plugins.Load<IAiPlugin>(ExtensionId.AI, new PluginServices(() => Database,
-                () => { if (!exiting) ReloadList(); }, (file, version) => _ = OpenTranscriptAsync(file, version), preview: plugins.Preview));
+                () => { if (!exiting) ReloadList(); }, (file, version) => _ = OpenTranscriptAsync(file, version), preview: plugins.Preview,
+                currentSession: () => shielded || exiting ? null : privacyGeneration));
             bool preview = plugins.Preview;
             plugin.Initialize(this, preview ? current.Settings.PreviewAi : current.Settings.Ai, async settings =>
             {

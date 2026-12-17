@@ -41,6 +41,35 @@ public class TranscriptQueueTests
     }
 
     [TestMethod]
+    public void CleanShutdownKeepsQueueOrderAndProgressWhileUserCancellationStaysCancelled()
+    {
+        var db = new LibraryDatabase(root.FullName);
+        var files = new[] { FileAt("a"), FileAt("b"), FileAt("c"), FileAt("d") };
+        db.ImportMany(files);
+        var queue = new TranscriptQueue(db);
+        foreach (var file in files) Assert.IsTrue(queue.Enqueue(file, Local, "Base", false));
+        var cancelled = queue.Next()!;
+        queue.Interrupt(cancelled.Job.Id, false);
+        var active = queue.Next()!;
+        queue.Update(active.Job.Id, JobState.Running, 65);
+        db.SaveChunk(active.Job.Id, 0, [new(0, 100, "已确认", SpeechChannel.Remote, TimingPrecision.Segment)]);
+        queue.StopQueued(shutdown: true);
+        queue.Interrupt(active.Job.Id, true);
+        var restored = new TranscriptQueue(new LibraryDatabase(root.FullName));
+        restored.Restore();
+        Assert.IsNull(restored.Next());
+        var pending = restored.Jobs.Where(j => j.State == JobState.Waiting).ToArray();
+        CollectionAssert.AreEqual(files.Skip(1).Select(f => f.MediaId).ToArray(), pending.Select(j => j.MediaId).ToArray());
+        Assert.AreEqual(JobState.Cancelled, restored.Jobs.Single(j => j.MediaId == files[0].MediaId).State);
+        Assert.AreEqual(65, pending[0].Percent);
+        Assert.AreEqual("已确认", db.Chunks(pending[0].Id)[0].Single().Text);
+        Assert.IsTrue(restored.Enqueue(files[1], Local, "Base", false, pending[0]));
+        restored.Next();
+        restored.Update(pending[0].Id, JobState.Complete, 100);
+        Assert.ThrowsExactly<InvalidOperationException>(() => restored.Enqueue(files[1], Local, "Base", false, pending[0]));
+    }
+
+    [TestMethod]
     public void RestartRetainsSuccessfulChunksAndRequiresMatchingSourceAndNewApproval()
     {
         var db = new LibraryDatabase(root.FullName);
@@ -107,7 +136,7 @@ public class TranscriptQueueTests
         var first = queue.Next()!;
         queue.Update(first.Job.Id, JobState.Failed, 10, "failure");
         Assert.AreEqual(b.MediaId, queue.Next()!.File.MediaId);
-        queue.CancelQueued();
+        queue.StopQueued(shutdown: false);
         Assert.IsNull(queue.Next());
         Assert.AreEqual(JobState.Cancelled, queue.Jobs.Single(j => j.MediaId == c.MediaId).State);
         Assert.AreEqual(JobState.Failed, queue.Jobs.Single(j => j.MediaId == a.MediaId).State);
