@@ -62,7 +62,7 @@ public class CallReviewTests
         var nodes = db.Outline(draft);
         nodes[0] = nodes[0] with { Text = "复盘" };
         db.SaveOutline(draft, nodes);
-        var task = Commitment.From(draft, draft.Lines[0], original.File.Created);
+        var task = Commitment.From(draft, draft.Lines[0], original.File.Created) with { ReviewedNumbers = "合同号 C-0007" };
         db.ConfirmTask(task);
         db.TrackPromise(task, "交付目标");
         db.SaveCard(original, "进展", false);
@@ -79,6 +79,7 @@ public class CallReviewTests
             Assert.AreEqual("复盘", db.Outline(v)[0].Text);
             Assert.AreEqual(v.Lines[0].Id, db.Outline(v)[0].Line);
             Assert.AreEqual(v.Lines[0].Id, copy.Tasks.Single().LineId);
+            Assert.AreEqual("合同号 C-0007", copy.Tasks.Single().Numbers);
             Assert.AreEqual("交付目标", db.PromiseTopic(copy.Tasks.Single()));
         }
     }

@@ -37,6 +37,7 @@ public class PrivateRecordingTests
         var draft = new TranscriptVersion(Guid.NewGuid(), first.RecordingId, first.MediaId, DateTimeOffset.Now, "local", "季度敏感原句",
             [new(0, 900, "季度敏感原句", SpeechChannel.Microphone, TimingPrecision.Segment)], "不公开的摘要");
         db.SaveVersion(draft);
+        db.ConfirmTask(Commitment.From(draft, draft.Lines[0], first.Created) with { ReviewedNumbers = "金额复核 12.50 元" });
         db.SaveBookmarkNote(second.MediaId, TimeSpan.Zero, "会议手写备注");
         var bytes = File.ReadAllBytes(first.Path);
         Assert.HasCount(1, db.Search("季度敏感原句"));
@@ -65,6 +66,7 @@ public class PrivateRecordingTests
         fresh.RestorePrivate(backup, Target, recovery);
         Assert.HasCount(2, fresh.Query());
         Assert.AreEqual(draft.Id, fresh.Search("不公开的摘要").Single().VersionId);
+        Assert.AreEqual("金额复核 12.50 元", fresh.Tasks().Single().Numbers);
         Assert.AreEqual(second.MediaId, fresh.Search("会议手写备注").Single().MediaId);
         CollectionAssert.AreEqual(bytes, File.ReadAllBytes(fresh.Query().Single(f => f.MediaId == first.MediaId).Path));
         db.RestorePrivate(path, Target, Password);

@@ -5,10 +5,10 @@ namespace CallJot.Storage;
 
 internal sealed partial class LibraryDatabase
 {
-    private sealed record ArchivedReview(Guid Recording, bool Protected, string[] Projects, string? Body, bool Hidden,
-        Guid? CardVersion, ArchivedDraft[] Drafts);
-    private sealed record ArchivedDraft(Guid Id, MapNode[]? Map, Dictionary<Guid, string> Chapters, ArchivedTask[] Tasks);
-    private sealed record ArchivedTask(Guid Line, string Title, string Owner, string Due, bool Done, string? Topic);
+    private sealed record ArchivedReview(Guid Recording, bool Protected, string[] Projects, bool Hidden,
+        ArchivedDraft[] Drafts, string? Body = null, Guid? CardVersion = null);
+    private sealed record ArchivedDraft(Guid Id, Dictionary<Guid, string> Chapters, ArchivedTask[] Tasks, MapNode[]? Map = null);
+    private sealed record ArchivedTask(Guid Line, string Title, string Owner, string Due, bool Done, string? Topic = null, string? ReviewedNumbers = null);
 
     private static ArchivedReview[] ReviewData(SqliteConnection db, ArchivedCall[] calls)
     {
@@ -41,14 +41,15 @@ internal sealed partial class LibraryDatabase
                 using var chapters = Sql(db, null, "SELECT line_id,title FROM chapter_starts WHERE version_id=@p0", id);
                 Dictionary<Guid, string> titles = [];
                 using (var rows = chapters.ExecuteReader()) while (rows.Read()) titles.Add(Guid.Parse(rows.GetString(0)), rows.GetString(1));
-                using var tasks = Sql(db, null, "SELECT line_id,title,owner,due,done,topic FROM commitments LEFT JOIN tracked_promises USING(version_id,line_id) WHERE version_id=@p0", id);
+                using var tasks = Sql(db, null, "SELECT line_id,title,owner,due,done,topic,body FROM commitments LEFT JOIN tracked_promises USING(version_id,line_id) LEFT JOIN commitment_numbers USING(version_id,line_id) WHERE version_id=@p0", id);
                 var actions = new List<ArchivedTask>();
                 using (var rows = tasks.ExecuteReader())
-                    while (rows.Read()) actions.Add(new(Guid.Parse(rows.GetString(0)), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetBoolean(4), rows.IsDBNull(5) ? null : rows.GetString(5)));
-                if (nodes != null || titles.Count != 0 || actions.Count != 0) drafts.Add(new(version.Id, nodes, titles, actions.ToArray()));
+                    while (rows.Read()) actions.Add(new(Guid.Parse(rows.GetString(0)), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetBoolean(4),
+                        rows.IsDBNull(5) ? null : rows.GetString(5), rows.IsDBNull(6) ? null : rows.GetString(6)));
+                if (nodes != null || titles.Count != 0 || actions.Count != 0) drafts.Add(new(version.Id, titles, actions.ToArray(), nodes));
             }
             if (locked || names.Count > 0 || body != null || hidden || drafts.Count > 0)
-                reviews.Add(new(call.RecordingId, locked, names.ToArray(), body, hidden, cardVersion, drafts.ToArray()));
+                reviews.Add(new(call.RecordingId, locked, names.ToArray(), hidden, drafts.ToArray(), body, cardVersion));
         }
         return reviews.ToArray();
     }
@@ -96,6 +97,8 @@ internal sealed partial class LibraryDatabase
                     string line = Line(task.Line).ToString("N");
                     Execute(db, tx, "INSERT INTO commitments VALUES(@p0,@p1,@p2,@p3,@p4,@p5)", version, line, task.Title, task.Owner, task.Due, task.Done);
                     if (task.Topic != null) Execute(db, tx, "INSERT INTO tracked_promises VALUES(@p0,@p1,@p2)", task.Topic, version, line);
+                    if (task.ReviewedNumbers?.Length > 2000) throw new InvalidDataException("待办核对数字过长。");
+                    if (task.ReviewedNumbers != null) Execute(db, tx, "INSERT INTO commitment_numbers VALUES(@p0,@p1,@p2)", version, line, task.ReviewedNumbers);
                 }
             }
         }

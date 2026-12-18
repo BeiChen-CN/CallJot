@@ -1,36 +1,23 @@
 using CallJot.Plugins;
 using System.Text.RegularExpressions;
-using System.Globalization;
 
 namespace CallJot.Storage;
 
 internal sealed record Commitment(Guid MediaId, Guid VersionId, Guid LineId, string Quote, long? Milliseconds,
-    string Title, string Owner, string Due, bool Done = false, bool Saved = false)
+    string Title, string Owner, string Due, bool Done = false, bool Saved = false, string? ReviewedNumbers = null)
 {
     public override string ToString() => $"{(Saved ? Done ? "已完成" : "待办" : "候选")} · {(Owner.Length == 0 ? "待确认" : Owner)} · {Title} {Due}";
     internal static Commitment From(TranscriptVersion version, TranscriptLine line, DateTimeOffset created)
     {
-        bool firstPerson = Regex.IsMatch(line.Text, "我(会|来|负责|明天|今天|后天|保证)", RegexOptions.NonBacktracking);
+        bool firstPerson = Regex.IsMatch(line.Text, "我(会|来|负责|明天|今天|后天|保证|下周|本周|下星期|这周)", RegexOptions.NonBacktracking);
         string owner = firstPerson ? line.Speaker(null) : "";
-        var dates = Regex.Matches(line.Text, @"今天|明天|后天|\d{4}[-年/]\d{1,2}[-月/]\d{1,2}日?", RegexOptions.NonBacktracking);
-        string due = "";
-        if (dates.Count == 1 && Regex.IsMatch(line.Text, @"(?:我会|我来|我负责|我保证|请|截止|务必|需要|记得)[^。！？；]{0,20}(?:今天|明天|后天|\d{4}[-年/])|(?:今天|明天|后天|\d{1,2}日)(?:之前|前|截止|务必|必须|请)", RegexOptions.NonBacktracking))
-        {
-            string date = dates[0].Value;
-            int days = date switch { "今天" => 0, "明天" => 1, "后天" => 2, _ => -1 };
-            if (days >= 0) due = DateOnly.FromDateTime(created.Date).AddDays(days).ToString("yyyy-MM-dd");
-            else if (DateOnly.TryParse(date.Replace('年','-').Replace('月','-').TrimEnd('日'), CultureInfo.InvariantCulture, out var parsed))
-                due = parsed.ToString("yyyy-MM-dd");
-        }
         return new(version.MediaId, version.Id, line.Id, line.Text, line.Precision == TimingPrecision.Unknown ? null : line.StartMs,
-            line.Text, owner, due);
+            line.Text, owner, CommitmentFacts.Deadline(line.Text, created));
     }
-    internal string Numbers => string.Join(" · ", Regex.Matches(Quote, @"[0-9]+(?:\.[0-9]+)?(?:万元|元|万|%|个|天|小时)?", RegexOptions.NonBacktracking)
-        .Select(match => match.Value.EndsWith("万元", StringComparison.Ordinal) && decimal.TryParse(match.Value[..^2], NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out var value) && value < decimal.MaxValue / 10000 ? $"{match.Value}（{value * 10000:G29} 元）" : match.Value));
+    internal string Numbers => ReviewedNumbers ?? CommitmentFacts.Numbers(Quote);
 
     internal static IEnumerable<Commitment> Suggest(TranscriptVersion version, DateTimeOffset created) => version.Lines
-        .Where(line => Regex.IsMatch(line.Text, "我会|我来|我负责|我保证|请|记得|需要|务必|待办|之前|截止|答应", RegexOptions.NonBacktracking))
+        .Where(line => Regex.IsMatch(line.Text, "我会|我来|我负责|我保证|请|记得|需要|务必|待办|之前|截止|答应|必须|最迟|我(?:今|明|后)天|我(?:下下?|本|这)(?:周|星期)", RegexOptions.NonBacktracking))
         .Select(line => From(version, line, created));
 }
 
@@ -38,8 +25,8 @@ internal sealed partial class LibraryDatabase
 {
     internal void ConfirmTask(Commitment task)
     {
-        if (string.IsNullOrWhiteSpace(task.Title) || task.Title.Length > 2000 || task.Owner.Length > 80 || task.Due.Length > 80)
-            throw new ArgumentException("请检查任务标题、负责人和期限。");
+        if (string.IsNullOrWhiteSpace(task.Title) || task.Title.Length > 2000 || task.Owner.Length > 80 || task.Due.Length > 80 || task.ReviewedNumbers?.Length > 2000)
+            throw new ArgumentException("请检查任务标题、负责人、期限和核对数字。");
         lock (Gate)
         {
             using var db = Open();
@@ -52,6 +39,9 @@ internal sealed partial class LibraryDatabase
                 INSERT INTO commitments(version_id,line_id,title,owner,due,done) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)
                 ON CONFLICT(version_id,line_id) DO UPDATE SET title=excluded.title,owner=excluded.owner,due=excluded.due,done=excluded.done
                 """, task.VersionId.ToString("N"), task.LineId.ToString("N"), task.Title.Trim(), task.Owner.Trim(), task.Due.Trim(), task.Done);
+            if (task.ReviewedNumbers != null)
+                Execute(db, tx, "INSERT OR REPLACE INTO commitment_numbers VALUES(@p0,@p1,@p2)",
+                    task.VersionId.ToString("N"), task.LineId.ToString("N"), task.ReviewedNumbers.Trim());
             tx.Commit();
         }
     }
@@ -69,7 +59,8 @@ internal sealed partial class LibraryDatabase
     {
             using var cmd = Sql(db, null, """
                 SELECT m.id,v.id,t.line_id,line.value->>'Text',CASE WHEN line.value->>'Precision'<>2 THEN line.value->>'StartMs' END,
-                       t.title,t.owner,t.due,t.done FROM commitments t JOIN transcript_versions v ON t.version_id=v.id
+                       t.title,t.owner,t.due,t.done,n.body FROM commitments t JOIN transcript_versions v ON t.version_id=v.id
+                LEFT JOIN commitment_numbers n ON n.version_id=t.version_id AND n.line_id=t.line_id
                 JOIN media m ON m.id=v.media_id LEFT JOIN contact_links c ON c.recording_id=m.recording_id,
                 json_each(CAST(v.lines AS TEXT)) line
                 WHERE (@p0 IS NULL OR m.id=@p0) AND (@p1 IS NULL OR c.profile=@p1)
@@ -79,7 +70,8 @@ internal sealed partial class LibraryDatabase
             using var rows = cmd.ExecuteReader();
             var output = new List<Commitment>();
             while (rows.Read()) output.Add(new(Guid.Parse(rows.GetString(0)), Guid.Parse(rows.GetString(1)), Guid.Parse(rows.GetString(2)),
-                rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetString(5), rows.GetString(6), rows.GetString(7), rows.GetBoolean(8), true));
+                rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetString(5), rows.GetString(6), rows.GetString(7), rows.GetBoolean(8), true,
+                rows.IsDBNull(9) ? null : rows.GetString(9)));
             return output.ToArray();
     }
 }

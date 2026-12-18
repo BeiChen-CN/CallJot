@@ -439,13 +439,18 @@ public sealed partial class MainWindow
         var id = file.IsVideo ? ExtensionId.VideoPlayer : ExtensionId.AudioPlayer;
         if (!plugins.Enabled(id))
         {
-            Nav.SelectedItem = PluginsItem;
-            ShowError("请先安装并启用" + PluginCatalog.Name(id));
+            if (position == null) Nav.SelectedItem = PluginsItem;
+            ShowError((position == null ? "请先安装并启用" : "回听需在插件页安装并启用") + PluginCatalog.Name(id));
             return;
         }
         try
         {
             var player = plugins.Load<IPlayerPlugin>(id, new PluginServices(exportClip: ExportClip, preview: plugins.Preview));
+            if (position != null && player is not ITimelinePlayer)
+            {
+                ShowError("请在插件页更新对应播放器以使用逐句回听。");
+                return;
+            }
             if (activePlayer != player)
             {
                 DetachPlayer();
@@ -457,12 +462,7 @@ public sealed partial class MainWindow
             }
             player.SetCaptureActive(false);
             if (position == null) player.Open(file);
-            else if (player is ITimelinePlayer seekable) seekable.OpenAt(file, position.Value);
-            else
-            {
-                Nav.SelectedItem = PluginsItem;
-                ShowError("请更新对应播放器插件以使用逐句回听。");
-            }
+            else ((ITimelinePlayer)player).OpenAt(file, position.Value);
         }
         catch (Exception ex) { DetachPlayer(); ShowError("播放器启动失败 · " + ex.GetBaseException().Message); }
     }

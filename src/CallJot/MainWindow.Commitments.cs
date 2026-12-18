@@ -92,8 +92,9 @@ public sealed partial class MainWindow
             var options = selectedVersion == null ? saved : saved.Concat(Commitment.Suggest(selectedVersion, file!.Created)
                 .Where(x => !known.Contains((x.VersionId, x.LineId)))).ToArray();
             var filter = new ComboBox { ItemsSource = new[] { "全部", "未完成", "已完成", "待确认" }, SelectedIndex = mode };
-            var list = new ListView { MaxHeight = 220, SelectionMode = ListViewSelectionMode.Single };
-            var quote = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxLines = 5 };
+            var list = new ListView { MaxHeight = 144, SelectionMode = ListViewSelectionMode.Single };
+            var quote = LibraryText("");
+            var numbers = new TextBox { Header = "金额、编号与数量 · 可核对修改", TextWrapping = TextWrapping.Wrap, MaxHeight = 88 };
             var title = new TextBox { Header = "任务", MaxLength = 2000, TextWrapping = TextWrapping.Wrap, MaxHeight = 100 };
             var owner = new TextBox { Header = "负责人", PlaceholderText = "待确认", MaxLength = 80 };
             var due = new TextBox { Header = "期限", PlaceholderText = "未指定", MaxLength = 80 };
@@ -101,7 +102,7 @@ public sealed partial class MainWindow
             fields.ColumnDefinitions.Add(new()); fields.ColumnDefinitions.Add(new());
             fields.Children.Add(owner); fields.Children.Add(due); Grid.SetColumn(due, 1);
             var done = new CheckBox { Content = "已完成" };
-            var panel = new StackPanel { Width = 400, Spacing = 8, Children = { filter, list, quote, title, fields, done } };
+            var panel = new StackPanel { Width = 400, Spacing = 8, Children = { filter, list, quote, title, fields, numbers, done } };
             var dialog = new ContentDialog { Title = file == null ? "待办与承诺" : "从当前稿件提取待办", PrimaryButtonText = "确认保存",
                 SecondaryButtonText = "定位原句", CloseButtonText = "关闭", Content = new ScrollViewer { Content = panel, MaxHeight = 470 } };
             Commitment[] rows = [];
@@ -113,7 +114,10 @@ public sealed partial class MainWindow
                 owner.Text = task?.Owner ?? "";
                 due.Text = task?.Due ?? "";
                 done.IsChecked = task?.Done == true;
-                quote.Text = task == null ? "暂无匹配的待办。" : $"原句 · {task.Quote}\n{task.Numbers}";
+                numbers.Text = task?.Numbers ?? "";
+                numbers.Visibility = numbers.Text.Length > 0 || task?.ReviewedNumbers != null ? Visibility.Visible : Visibility.Collapsed;
+                string time = task?.Milliseconds is long ms ? RecordingFile.FormatDuration(TimeSpan.FromMilliseconds(ms)) : "无时码";
+                quote.Text = task == null ? "暂无匹配的待办。" : $"原句 · {time}\n{task.Quote}";
             }
             void Refresh()
             {
@@ -126,7 +130,11 @@ public sealed partial class MainWindow
             filter.SelectionChanged += (_, _) => Refresh();
             list.SelectionChanged += (_, _) => Select();
             Refresh();
-            dialog.PrimaryButtonClick += (_, e) => e.Cancel = string.IsNullOrWhiteSpace(title.Text);
+            dialog.PrimaryButtonClick += (_, e) =>
+            {
+                if (numbers.Text.Length > 2000) { numbers.Header = "核对数字请控制在 2000 个字符内"; numbers.Focus(FocusState.Programmatic); e.Cancel = true; }
+                else e.Cancel = string.IsNullOrWhiteSpace(title.Text);
+            };
             var choice = await ShowDialogAsync(dialog);
             if (exiting || shielded || choice == ContentDialogResult.None || list.SelectedIndex < 0) return;
             var selected = rows[list.SelectedIndex];
@@ -137,7 +145,8 @@ public sealed partial class MainWindow
                 await OpenTranscriptAsync(recording, selected.VersionId, lineId: selected.LineId);
                 return;
             }
-            var item = selected with { Title = title.Text, Owner = owner.Text, Due = due.Text, Done = done.IsChecked == true };
+            var item = selected with { Title = title.Text, Owner = owner.Text, Due = due.Text, Done = done.IsChecked == true,
+                ReviewedNumbers = numbers.Text == selected.Numbers ? selected.ReviewedNumbers : numbers.Text };
             await WriteLibrary(() => Task.Run(() => db.ConfirmTask(item)));
         }
     }
