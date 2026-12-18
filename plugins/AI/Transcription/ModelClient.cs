@@ -89,6 +89,55 @@ internal sealed class ModelClient(ModelSettings settings, HttpClient? client = n
         return await SendRequestAsync(request, token, TimeSpan.FromSeconds(10), ReadModelsAsync).ConfigureAwait(false);
     }
 
+    internal sealed record LocalChatModel(string Id, bool Loaded)
+    {
+        public override string ToString() => $"{Id} · {(Loaded ? "已加载" : "未加载")}";
+    }
+
+    internal async Task<LocalChatModel[]> ListLmStudioAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var endpoint = settings.Endpoint();
+        if (settings.Mode != ModelMode.Chat || !ModelSettings.IsLocalEndpoint(endpoint))
+            throw new InvalidOperationException("仅支持本机 LM Studio 的对话模型列表。");
+        const string suffix = "/v1/chat/completions";
+        if (!endpoint.AbsolutePath.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("LM Studio 地址应以 /v1 结尾。");
+        var path = endpoint.AbsolutePath[..^suffix.Length] + "/api/v1/models";
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint.GetLeftPart(UriPartial.Authority) + path);
+        return await SendRequestAsync(request, token, TimeSpan.FromSeconds(10), async (content, cancellation) =>
+        {
+            using var doc = await ReadJsonAsync(content, cancellation).ConfigureAwait(false);
+            const string incompatible = "无法读取 LM Studio 模型状态，请更新服务或手动填写模型名。";
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _) ||
+                !root.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException(incompatible);
+            var entries = new Dictionary<string, LocalChatModel>(StringComparer.Ordinal);
+            static string Identifier(JsonElement entry, string property)
+            {
+                if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty(property, out var id) ||
+                    id.ValueKind != JsonValueKind.String || id.GetString()?.Trim() is not { Length: > 0 } name || name.Any(char.IsControl))
+                    throw new InvalidDataException(incompatible);
+                return name;
+            }
+            foreach (var item in models.EnumerateArray())
+            {
+                if (Identifier(item, "type") != "llm") continue;
+                string key = Identifier(item, "key");
+                if (!item.TryGetProperty("loaded_instances", out var instances) || instances.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException(incompatible);
+                if (instances.GetArrayLength() == 0) entries.TryAdd(key, new(key, false));
+                foreach (var instance in instances.EnumerateArray())
+                {
+                    string name = Identifier(instance, "id");
+                    entries[name] = new(name, true);
+                }
+            }
+            return entries.Values.OrderByDescending(m => m.Loaded).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
+        }).ConfigureAwait(false);
+    }
+
     private static async Task<string[]> ReadModelsAsync(HttpContent content, CancellationToken token)
     {
         using var doc = await ReadJsonAsync(content, token).ConfigureAwait(false);

@@ -171,6 +171,8 @@
 
 语音和摘要分别配置服务地址、模型名及 API Key。旧配置仅用于原来选中的服务。发送前会显示目标和内容范围，可选择仅本地转写。请核实服务商条款并取得授权。API Key 使用当前 Windows 账户的 DPAPI 加密，普通录制文件和导出文本未加密。背景图仅引用本机路径，移走图片后可重新选择。
 
+在「AI 设置 → AI 摘要」选择 LM Studio 后，可修改本机端口并刷新模型。应用通过 [LM Studio 模型列表](https://lmstudio.ai/docs/developer/rest/list) 区分已加载的对话实例和未加载模型，排除向量模型。旧版服务可取消「读取 LM Studio 加载状态」改用通用列表，或手动填写模型名称。
+
 ### 音视频编辑和压缩
 
 「录制设置」可以选择 FLAC 或 Ogg Opus。FLAC 使用 Windows 媒体组件，Opus 使用 [Concentus](https://github.com/lostromb/concentus)，固定为 48 kHz。内置解码支持本应用生成的单流 Ogg Opus，其他来源的多流和跨页音频包不受支持。分段可按时长和大小触发，视频根据码率估算大小。完整 PCM 超过 WAV 的 4 GB 上限时保留源分段。

@@ -86,6 +86,44 @@ public class EndpointProbeTests
     }
 
     [TestMethod]
+    public async Task LmStudioUsesOnlyTheSelectedLocalServiceAndListsRealChatInstancesBeforeUnloadedKeys()
+    {
+        int calls = 0;
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            calls++;
+            Assert.AreEqual("http://127.0.0.1:17343/prefix/api/v1/models", request.RequestUri!.AbsoluteUri);
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.IsNull(request.Content);
+            return Task.FromResult(Reply("""
+                {"models":[{"type":"embedding","key":"not-chat","loaded_instances":[]},
+                {"type":"llm","key":"qwen","loaded_instances":[]},
+                {"type":"llm","key":"other","loaded_instances":[{"id":"loaded-2"},{"id":"loaded-1"}]},
+                {"type":"decision","key":"filter","loaded_instances":[{"id":"decision"}]}]}
+                """));
+        }));
+        var local = Chat("http://127.0.0.1:17343/prefix/v1");
+        var items = await new ModelClient(local, http).ListLmStudioAsync(default);
+        CollectionAssert.AreEqual(new[] { "loaded-1", "loaded-2", "qwen" }, items.Select(x => x.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { true, true, false }, items.Select(x => x.Loaded).ToArray());
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => new ModelClient(Chat(Remote), http).ListLmStudioAsync(default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => new ModelClient(local with { Mode = ModelMode.Audio }, http).ListLmStudioAsync(default));
+        Assert.AreEqual(1, calls);
+    }
+
+    [TestMethod]
+    public async Task EmbeddingsAloneCannotBeSelectedAsSummaryModelsAndMalformedInstancesAreRejected()
+    {
+        using var empty = new HttpClient(new Handler((_, _) => Task.FromResult(Reply("""{"models":[{"type":"embedding","key":"vector","loaded_instances":[]}]}"""))));
+        Assert.IsEmpty(await new ModelClient(Chat(Local), empty).ListLmStudioAsync(default));
+        foreach (string body in new[] { "{}", """{"models":[{"type":"llm","key":"a"}]}""", """{"models":[{"type":"llm","key":"a","loaded_instances":[{}]}]}""" })
+        {
+            using var client = new HttpClient(new Handler((_, _) => Task.FromResult(Reply(body))));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => new ModelClient(Chat(Local), client).ListLmStudioAsync(default));
+        }
+    }
+
+    [TestMethod]
     public async Task EmptyListIsDistinctFromUnavailableOrIncompatibleService()
     {
         using var empty = new HttpClient(new Handler((_, _) => Task.FromResult(Reply("""{"data":[]}"""))));

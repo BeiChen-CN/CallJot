@@ -176,7 +176,9 @@
 
 ### B07 · 模型、热词与本机推理
 
-**进度**　039–045 已接入开发版。已验证独立配置、凭据隔离、离线拦截、热词去重、服务未启动提示和可取消的 GPU 失败回退。完全离线模式下，WinUI 已列出本机 Ollama 模型并通过连接测试。Whisper Base 转写合成普通话后，单独确认可由 Qwen2.5 0.5B 生成摘要，取消则保留原文。LM Studio 仍缺实际服务验收。
+**进度**　039–045 已完成本机验收。已验证独立配置、凭据隔离、离线拦截、热词去重和可取消的 GPU 失败回退。完全离线模式下，WinUI 已列出本机 Ollama 模型并通过连接测试。Whisper Base 转写合成普通话后，单独确认可由 Qwen2.5 0.5B 生成摘要，取消则保留原文。
+
+已用 [LM Studio 守护程序](https://lmstudio.ai/docs/developer/core/headless) llmster 0.1.5-1、llama.cpp CPU 2.86.1 和 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) 验证端口 17343。已区分服务停止、仅有向量模型、对话模型未加载和自定义实例已加载四种状态。重启后仍能刷新列表并选中之前的实例。仅向本机发送固定测试短句。
 
 **关键前提**　B02、B03
 

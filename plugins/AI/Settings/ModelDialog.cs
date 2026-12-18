@@ -127,6 +127,7 @@ internal sealed class ServiceEditor : StackPanel
     private readonly CheckBox clear = new() { Content = "移除原密钥" };
     private readonly ComboBox choices = new() { PlaceholderText = "选择本机模型", HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
     private readonly Button refresh = new() { Content = "刷新本机模型" };
+    private readonly CheckBox lmStudio = new() { Content = "读取 LM Studio 加载状态" };
     private readonly Button test = new() { Content = "测试连接" };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, FontSize = 13 };
     private CancellationTokenSource? pending;
@@ -152,12 +153,14 @@ internal sealed class ServiceEditor : StackPanel
         clear.Visibility = initial.EncryptedKey == null ? Visibility.Collapsed : Visibility.Visible;
         if (!audio)
         {
+            lmStudio.IsChecked = initial.LmStudio;
             var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             void Preset(string name, int port)
             {
                 var button = new Button { Content = name };
                 button.Click += (_, _) =>
                 {
+                    lmStudio.IsChecked = name == "LM Studio";
                     url.Text = $"http://127.0.0.1:{port}/v1";
                     model.Text = key.Password = "";
                     clear.IsChecked = initial.EncryptedKey != null;
@@ -169,7 +172,13 @@ internal sealed class ServiceEditor : StackPanel
             Preset("LM Studio", 1234);
             Fields.Children.Add(presets);
         }
-        foreach (var child in new FrameworkElement[] { url, model, choices, key, clear }) Fields.Children.Add(child);
+        foreach (var child in new FrameworkElement[] { url, lmStudio, model, choices, key, clear }) Fields.Children.Add(child);
+        lmStudio.Click += (_, _) =>
+        {
+            choices.ItemsSource = null;
+            choices.Visibility = Visibility.Collapsed;
+            ResetStatus();
+        };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(test);
         row.Children.Add(refresh);
@@ -190,7 +199,11 @@ internal sealed class ServiceEditor : StackPanel
             ResetStatus();
             ShowFields();
         };
-        choices.SelectionChanged += (_, _) => { if (choices.SelectedItem is string name) model.Text = name; };
+        choices.SelectionChanged += (_, _) =>
+        {
+            if (choices.SelectedItem is string name) model.Text = name;
+            else if (choices.SelectedItem is ModelClient.LocalChatModel chat) model.Text = chat.Id;
+        };
         refresh.Click += async (_, _) => await ProbeAsync(true);
         test.Click += async (_, _) => await ProbeAsync(false);
         ShowFields();
@@ -201,6 +214,7 @@ internal sealed class ServiceEditor : StackPanel
         Fields.Visibility = enabled.IsOn ? Visibility.Visible : Visibility.Collapsed;
         refresh.Visibility = Uri.TryCreate(url.Text.Trim(), UriKind.Absolute, out var uri) && ModelSettings.IsLocalEndpoint(uri)
             ? Visibility.Visible : Visibility.Collapsed;
+        lmStudio.Visibility = kind == ModelMode.Chat ? refresh.Visibility : Visibility.Collapsed;
     }
 
     private ModelSettings Draft(bool requireModel) => initial.Request(kind).EditService(kind, url.Text, model.Text, key.Password,
@@ -210,8 +224,10 @@ internal sealed class ServiceEditor : StackPanel
     {
         if (pending != null) throw new InvalidOperationException("请先等待测试完成或取消测试。");
         if (!enabled.IsOn) return initial with { Enabled = false, EncryptedKey = clear.IsChecked == true ? null : initial.EncryptedKey };
-        return Draft(true).Service(kind);
+        return Draft(true).Service(kind) with { LmStudio = UseLmStudio };
     }
+
+    private bool UseLmStudio => lmStudio.Visibility == Visibility.Visible && lmStudio.IsChecked == true;
 
     internal void Cancel() => pending?.Cancel();
     private void ResetStatus()
@@ -236,7 +252,18 @@ internal sealed class ServiceEditor : StackPanel
         try
         {
             var client = new ModelClient(Draft(!list));
-            if (list)
+            if (list && UseLmStudio)
+            {
+                var models = await client.ListLmStudioAsync(cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                choices.ItemsSource = models;
+                choices.Visibility = models.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                int loaded = models.Count(m => m.Loaded);
+                Feedback(models.Length == 0 ? "LM Studio 已启动，尚无对话模型。请先下载或导入模型。" :
+                    loaded == 0 ? $"已找到 {models.Length} 个对话模型，当前均未加载。请先加载或开启按需加载。" :
+                    $"已加载 {loaded} 个对话实例，请选择或手动填写。");
+            }
+            else if (list)
             {
                 var names = await client.ListModelsAsync(cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
@@ -254,6 +281,7 @@ internal sealed class ServiceEditor : StackPanel
         catch (OperationCanceledException) { Feedback("已取消"); }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or ArgumentException or TimeoutException or System.Security.Cryptography.CryptographicException)
         {
+            if (list) { choices.ItemsSource = null; choices.Visibility = Visibility.Collapsed; }
             Feedback(e.Message, true);
         }
         finally

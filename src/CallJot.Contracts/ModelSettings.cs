@@ -10,6 +10,8 @@ public enum ModelMode { Local, Chat, Audio }
 public sealed record ModelService
 {
     public bool Enabled { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LmStudio { get; init; }
     public string Url { get; init; } = "";
     public string Model { get; init; } = "";
     public string? EncryptedKey { get; init; }
