@@ -7,7 +7,25 @@ namespace CallJot.Storage;
 
 internal sealed record ReviewScope(IReadOnlySet<Guid> Selected, DateOnly From, DateOnly To, TimeZoneInfo Zone,
     Guid? Profile = null, Guid? Partner = null);
-internal sealed record ReviewCall(RecordingFile File, TranscriptVersion? Draft, Commitment[] Tasks, string? Card, bool Hidden);
+internal sealed record ReviewCall(RecordingFile File, TranscriptVersion? Draft, Commitment[] Tasks, string? Card, bool Hidden)
+{
+    internal string CardPreview()
+    {
+        if (Card != null) return Card;
+        var body = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(File.Title)) body.AppendLine(File.Title);
+        if (File.Tags.Length != 0) body.AppendLine("主题 · " + File.Tags);
+        if (!string.IsNullOrWhiteSpace(Draft?.Summary)) body.AppendLine(Draft.Summary);
+        else if (Draft != null)
+        {
+            foreach (var line in Draft.Lines.Where(l => l.Favorite || l.Text.Contains("决定", StringComparison.Ordinal) ||
+                l.Text.Contains("结论", StringComparison.Ordinal) || l.Text.Contains("确认", StringComparison.Ordinal)).Take(3))
+                body.AppendLine("原句 · " + line.Text);
+        }
+        foreach (var task in Tasks) body.AppendLine(task.ToString());
+        return body.ToString().TrimEnd();
+    }
+}
 internal sealed record ReviewCitation(ReviewCall Call, TranscriptLine Line, string Detail)
 {
     internal string Origin
@@ -67,7 +85,8 @@ internal static partial class CallReview
         .SelectMany(call => CallEvidence.Find(call.Draft!, question).Take(3).Select(line => new ReviewCitation(call, line, "")))
         .OrderByDescending(hit => hit.Call.File.Created).Take(50).ToArray();
 
-    [GeneratedRegex(@"(?<topic>预算|报价|费用|成本|金额|数量|单价|收入|工期|周期|时长|折扣|价格|总价|需求量|交付量)[为是约共计：: \t]*(?<currency>[$¥￥])?(?<value>\d{1,14}(?:\.\d{1,6})?)(?<unit>万美元|万元|美元|欧元|人民币|元|小时|分钟|天|件|份|个|台|%)?(?![\d.])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<topic>预算|报价|费用|成本|金额|数量|单价|收入|工期|周期|时长|折扣|价格|总价|需求量|交付量)[为是约共计：: \t]*" +
+        CommitmentFacts.QuantityPattern, RegexOptions.CultureInvariant)]
     private static partial Regex MetricExpression();
 
     internal static IEnumerable<ReviewCitation> Metrics(IEnumerable<ReviewCall> calls)
@@ -77,24 +96,19 @@ internal static partial class CallReview
         foreach (var line in call.Draft!.Lines)
         foreach (Match match in MetricExpression().Matches(line.Text))
         {
-            string unit = match.Groups["unit"].Value;
-            string prefix = match.Groups["currency"].Value;
-            var amount = decimal.Parse(match.Groups["value"].Value, CultureInfo.InvariantCulture);
-            if (unit is "万元" or "万美元") { amount *= 10000; unit = unit[1..]; }
-            if (unit == "人民币") unit = "元";
-            if (prefix != "")
-            {
-                string expected = prefix == "$" ? "美元" : "元";
-                if (unit != "" && unit != expected) continue;
-                unit = expected;
-            }
             string topic = match.Groups["topic"].Value;
+            if (!CommitmentFacts.TryQuantity(match, out var amount, out string unit) || Math.Abs(amount) > decimal.MaxValue / 2)
+            { yield return new(call, line, topic + " · 数值或币种待确认"); continue; }
             if (unit.Length == 0) { yield return new(call, line, topic + " · 单位待确认"); continue; }
             var key = (topic, unit);
-            string change = last.TryGetValue(key, out var prior) && prior.Id != call.File.RecordingId
-                ? $" · 较上次 {amount - prior.Value:+0.######;-0.######;0}{unit}" : "";
+            string change = "";
+            if (last.TryGetValue(key, out var prior) && prior.Id != call.File.RecordingId)
+            {
+                decimal delta = amount - prior.Value;
+                change = $" · 较上次 {(delta > 0 ? "+" : "")}{delta.ToString("G29", CultureInfo.InvariantCulture)}{(unit == "%" ? " 个百分点" : unit)}";
+            }
             last[key] = (call.File.RecordingId, amount);
-            yield return new(call, line, $"{topic} {amount:G29}{unit}{change}");
+            yield return new(call, line, $"{topic} {amount.ToString("G29", CultureInfo.InvariantCulture)}{unit}{change}");
         }
     }
 

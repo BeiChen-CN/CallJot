@@ -248,22 +248,43 @@ public sealed partial class MainWindow
 
     private async Task CardAsync(LibraryDatabase db, ReviewCall[] calls)
     {
-        var pick = new ComboBox { Header = "通话", ItemsSource = calls.Select(c => c.File.DisplayTitle).ToArray(), SelectedIndex = 0 };
-        var card = new TextBox { Header = "记忆卡片", MaxLength = 8000, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 150, MaxHeight = 260 };
+        var pick = new ComboBox { Header = "通话", ItemsSource = calls.Select(c => $"{c.File.Created.ToLocalTime():yyyy-MM-dd HH:mm} · {c.File.Source} · {c.File.DisplayTitle}").ToArray(),
+            HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        var card = new TextBox { Header = "记忆卡片", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 150, MaxHeight = 260 };
         var hide = new CheckBox { Content = "不用于跨通话回顾与报告" };
+        var hint = LibraryText("");
+        var dialog = new ContentDialog { Title = "记忆卡片", Content = new StackPanel { Width = 395, Spacing = 10, Children = { pick, card, hide, hint } },
+            PrimaryButtonText = "保存所选", SecondaryButtonText = "返回原稿", CloseButtonText = "取消" };
+        var edits = new Dictionary<int, (string Text, bool Hidden)>();
+        int index = -1;
         void Load()
         {
-            var call = calls[pick.SelectedIndex];
-            card.Text = call.Card ?? string.Join("\n", new[] { call.File.Title, call.Draft?.Summary }.Concat(call.Tasks.Select(t => t.Title)).Where(s => !string.IsNullOrWhiteSpace(s)));
-            hide.IsChecked = call.Hidden;
+            if (pick.SelectedIndex < 0) return;
+            if (index >= 0) edits[index] = (card.Text, hide.IsChecked == true);
+            index = pick.SelectedIndex;
+            var call = calls[index];
+            bool edited = edits.TryGetValue(index, out var pending);
+            card.Text = edited ? pending.Text : call.CardPreview();
+            hide.IsChecked = edited ? pending.Hidden : call.Hidden;
+            dialog.IsSecondaryButtonEnabled = call.Draft != null;
         }
+        card.TextChanged += (_, _) =>
+        {
+            dialog.IsPrimaryButtonEnabled = card.Text.Length <= 8000;
+            hint.Text = dialog.IsPrimaryButtonEnabled ? "仅保存当前通话的卡片。关闭后其他修改不保留。" : "请将卡片缩短至 8000 个字符以内。";
+        };
         pick.SelectionChanged += (_, _) => Load();
         Load();
-        var result = await ShowDialogAsync(new ContentDialog { Title = "记忆卡片", Content = new StackPanel { Width = 395, Spacing = 10, Children = { pick, card, hide } },
-            PrimaryButtonText = "保存", SecondaryButtonText = "返回原稿", CloseButtonText = "取消" });
-        var selected = calls[pick.SelectedIndex];
+        var result = await ShowDialogAsync(dialog);
+        if (index < 0 || shielded || exiting) return;
+        var selected = calls[index];
         if (result == ContentDialogResult.Secondary) await OpenTranscriptAsync(selected.File, selected.Draft?.Id);
-        if (result == ContentDialogResult.Primary) db.SaveCard(selected, card.Text, hide.IsChecked == true);
+        if (result == ContentDialogResult.Primary)
+        {
+            string text = card.Text;
+            bool hidden = hide.IsChecked == true;
+            await WriteLibrary(() => Task.Run(() => db.SaveCard(selected, text, hidden)));
+        }
     }
 
     private async Task TrackAsync(LibraryDatabase db, ReviewCall[] calls)

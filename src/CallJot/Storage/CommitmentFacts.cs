@@ -50,8 +50,26 @@ internal static partial class CommitmentFacts
         return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
-    [GeneratedRegex(DatePattern + @"|(?<id>(?:编号|单号|工单|订单号|合同号|尾号|序号)[：: ]*[A-Za-z0-9]+(?:[-_/][A-Za-z0-9]+)*)|(?<currency>[$¥￥€])?(?<number>[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)(?<unit>万(?:美元|欧元|元)|亿(?:美元|欧元|元)|美元|欧元|人民币|元|万|亿|%|个|份|件|台|天|小时|分钟)?", RegexOptions.CultureInvariant)]
+    internal const string QuantityPattern = @"(?:(?<currency>[$¥￥€])[ \t]*)?(?<number>[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)(?:[ \t]*(?<unit>[万亿]?(?:美元|欧元|人民币|元|个|份|件|台)|万|亿|%|天|小时|分钟))?(?![0-9]|[.,][0-9])";
+
+    [GeneratedRegex(DatePattern + @"|(?<id>(?:编号|单号|工单|订单号|合同号|尾号|序号)[：: ]*[A-Za-z0-9]+(?:[-_/][A-Za-z0-9]+)*)|" + QuantityPattern, RegexOptions.CultureInvariant)]
     private static partial Regex Facts();
+
+    internal static bool TryQuantity(Match match, out decimal number, out string unit)
+    {
+        number = 0;
+        unit = match.Groups["unit"].Value;
+        string currency = match.Groups["currency"].Value switch { "$" => "美元", "€" => "欧元", "¥" or "￥" => "元", _ => "" };
+        decimal scale = unit.StartsWith('万') ? 10000 : unit.StartsWith('亿') ? 100000000 : 1;
+        if (scale != 1) unit = unit[1..];
+        if (unit == "人民币") unit = "元";
+        if (unit.Length == 0) unit = currency;
+        if (currency.Length != 0 && currency != unit || !decimal.TryParse(match.Groups["number"].ValueSpan,
+            NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number) ||
+            Math.Abs(number) > decimal.MaxValue / scale) return false;
+        number *= scale;
+        return true;
+    }
 
     internal static string Numbers(string quote)
     {
@@ -60,23 +78,11 @@ internal static partial class CommitmentFacts
         {
             if (match.Groups["id"].Success) { values.Add(match.Value); continue; }
             if (!match.Groups["number"].Success) continue;
-            string unit = match.Groups["unit"].Value;
-            string prefix = match.Groups["currency"].Value;
-            if (unit.Length == 0 && prefix.Length == 0) { values.Add(match.Value); continue; }
-            string currency = prefix switch { "$" => "美元", "€" => "欧元", "¥" or "￥" => "元", _ => "" };
-            decimal scale = unit.StartsWith('万') ? 10000 : unit.StartsWith('亿') ? 100000000 : 1;
-            if (scale != 1) unit = unit[1..];
-            if (unit == "人民币") unit = "元";
-            if (unit.Length == 0) unit = currency;
-            if (currency.Length != 0 && currency != unit || !decimal.TryParse(match.Groups["number"].Value,
-                NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ||
-                Math.Abs(number) > decimal.MaxValue / scale)
-            {
-                values.Add(match.Value + "（待核对）");
-                continue;
-            }
-            string normalized = (number * scale).ToString("G29", CultureInfo.InvariantCulture);
-            values.Add(normalized + unit == match.Value ? match.Value : $"{match.Value}（{normalized} {unit}）");
+            string raw = match.Value.Trim();
+            if (!match.Groups["unit"].Success && !match.Groups["currency"].Success) { values.Add(raw); continue; }
+            if (!TryQuantity(match, out var number, out var unit)) { values.Add(raw + "（待核对）"); continue; }
+            string normalized = (number.ToString("G29", CultureInfo.InvariantCulture) + " " + unit).TrimEnd();
+            values.Add(normalized.Replace(" ", "") == raw.Replace(" ", "") ? raw : $"{raw}（{normalized}）");
         }
         return string.Join(" · ", values);
     }

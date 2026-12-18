@@ -58,6 +58,7 @@ public class CommitmentTests
         Assert.Contains("待核对", CommitmentFacts.Numbers("$20欧元"));
         Assert.Contains("待核对", CommitmentFacts.Numbers("999999999999999999999999999999999999万元"));
         Assert.AreEqual("0.5亿元（50000000 元）", CommitmentFacts.Numbers("0.5亿元"));
+        Assert.AreEqual("5万件（50000 件）", CommitmentFacts.Numbers("交付 2027-02-15，预计 5万件"));
     }
 
     [TestMethod]

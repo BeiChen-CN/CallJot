@@ -352,6 +352,42 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void PreviewKeepsReviewedCardAndPrefersSavedSummaryToUnreviewedConclusions()
+    {
+        var call = Sample("决定按周交付");
+        var task = Commitment.From(call.Draft!, call.Draft!.Lines[0], start) with { Title = "汇总需求", Saved = true, Done = true };
+        var draft = call with { File = call.File with { Tags = "验收" }, Tasks = [task] };
+        string preview = draft.CardPreview();
+        Assert.Contains("主题 · 验收", preview);
+        Assert.Contains("原句 · 决定按周交付", preview);
+        Assert.Contains("已完成 · 待确认 · 汇总需求", preview);
+        var summarized = draft with { Draft = call.Draft with { Summary = "本周验收" } };
+        Assert.DoesNotContain("原句 · 决定", summarized.CardPreview());
+        Assert.Contains("本周验收", summarized.CardPreview());
+        Assert.AreEqual("自己的版本", (summarized with { Card = "自己的版本" }).CardPreview());
+    }
+
+    [TestMethod]
+    public void GroupedAmountsAndPercentagesUseComparableUnitsAndRejectAmbiguousCurrencies()
+    {
+        var calls = new[] {
+            Sample("报价 ￥1,200.50 元。折扣5%"),
+            Sample("报价$2,000.50，折扣7.5%", 1),
+            Sample("报价$3万元", 2),
+            Sample("报价 0.25 万元", 3),
+            Sample("报价 99999999999999999999999999999999999 元", 4),
+            Sample("报价€2,100.50", 5),
+            Sample("报价 0.3 万美元", 6),
+            Sample("报价 0.24 万欧元", 7)
+        };
+        var values = CallReview.Metrics(calls).Select(c => c.Detail).ToArray();
+        CollectionAssert.AreEqual(new[] { "报价 1200.5元", "折扣 5%", "报价 2000.5美元", "折扣 7.5% · 较上次 +2.5 个百分点",
+            "报价 · 数值或币种待确认", "报价 2500元 · 较上次 +1299.5元", "报价 · 数值或币种待确认", "报价 2100.5欧元",
+            "报价 3000美元 · 较上次 +999.5美元", "报价 2400欧元 · 较上次 +299.5欧元" }, values);
+        Assert.IsEmpty(CallReview.Metrics(new[] { Sample("预算￥1,20元", 8) }));
+    }
+
+    [TestMethod]
     public void ManualChapterChangesPersistAndRepeatedApprovalNeverReplacesUserBookmarks()
     {
         var db = new LibraryDatabase(folder.FullName);
