@@ -19,6 +19,7 @@ internal sealed class DiagnosticRow(RootSample sample, DetectionRules weixinRule
         CallPhase.Idle => "空闲",
         CallPhase.Pending => "等待接通",
         CallPhase.Connected when sample.Status.IsStale => "已接通 · 过期",
+        CallPhase.Connected when sample.Video => "视频已接通",
         CallPhase.Connected => "已接通",
         CallPhase.DetectionUnavailable => "暂不可读",
         _ => $"{App}未运行"
@@ -169,7 +170,8 @@ internal sealed class DiagnosticReport(DetectionRules rules)
                 text.AppendLine().AppendLine(new DiagnosticRow(root, rules).Description)
                     .AppendLine($"Phase={root.Status.Phase} IsStale={root.Status.IsStale}")
                     .AppendLine($"WindowExists={o.WindowExists} IsMinimized={o.IsMinimized} IsHidden={o.IsHidden}")
-                    .AppendLine($"ReadSucceeded={o.ReadSucceeded} HasDurationControl={o.HasDurationControl} DurationReady={o.DurationReady}");
+                    .AppendLine($"ReadSucceeded={o.ReadSucceeded} HasDurationControl={o.HasDurationControl} DurationReady={o.DurationReady}")
+                    .AppendLine($"CanConfirm={root.Signal.Connected} VideoEvidence={root.Video}");
                 if (root.Status.Root.Source == CallSource.QQ) text.AppendLine($"QqEvidence={o.QqEvidence}");
             }
             text.AppendLine().AppendLine("[状态变化 · 新到旧]");

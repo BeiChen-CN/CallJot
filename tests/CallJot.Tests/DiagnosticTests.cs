@@ -18,6 +18,47 @@ public class DiagnosticTests
     }
 
     [TestMethod]
+    public void VideoTransitionsReachTheStatusPluginWithoutRetainingNamesOrReusingHiddenEvidence()
+    {
+        var machine = new CallStateMachine();
+        var report = new DiagnosticReport();
+        var adapter = new Plugins.StatusAdapterPlugin();
+        var ready = Ready with { WindowPid = 42 };
+        var details = new CallDetails(7, 42, true, "测试联系人", "wxid_sensitive");
+        RootSample Capture(CallObservation observation, CallDetails live, int ms)
+        {
+            var phase = machine.Observe(observation, TimeSpan.FromMilliseconds(ms));
+            return RootSample.Redacted(machine.Status(phase, observation, live), observation, CallDetector.WindowClass, machine.Confirmations);
+        }
+        var pending = Capture(ready, details, 0);
+        Assert.IsFalse(pending.Signal.Video);
+        Assert.AreEqual("微信 · 接通确认中", adapter.Describe(pending.Signal));
+        var video = Capture(ready, details, 500);
+        Assert.IsNull(video.Status.Details);
+        Assert.AreEqual("微信 · 视频已接通", video.Describe(adapter));
+        Assert.IsTrue(report.Record(new(Start, [video], false)));
+        Assert.AreEqual("视频已接通", report.Summary);
+        Assert.Contains("VideoEvidence=True", report.Format(null));
+        var voice = Capture(ready, details with { IsVideo = false }, 1000);
+        Assert.IsTrue(report.Record(new(Start.AddSeconds(1), [voice], false)));
+        Assert.AreEqual("微信 · 语音已接通", adapter.Describe(voice.Signal));
+        var hidden = Capture(ready with { IsHidden = true }, details, 1500);
+        Assert.IsFalse(hidden.Signal.Video);
+        Assert.IsFalse(hidden.Signal.Connected);
+        Assert.AreEqual("微信 · 窗口隐藏", hidden.Describe(adapter));
+        var idle = Observe(new(), Ready with { WindowExists = false, CallWindow = 0, HasDurationControl = false, DurationReady = false }, 0);
+        Assert.AreEqual("微信 · 未发现通话窗口", idle.Describe(adapter));
+        var failed = idle with { Observation = idle.Observation with { ReadSucceeded = false } };
+        Assert.AreEqual("微信 · 无法读取", failed.Describe(adapter));
+        report.Record(new(Start.AddMilliseconds(1500), [hidden], false));
+        string export = report.Format(null);
+        Assert.Contains("VideoEvidence=False", export);
+        Assert.DoesNotContain("测试联系人", export);
+        Assert.DoesNotContain("wxid_sensitive", export);
+        Assert.DoesNotContain("PID 42", export);
+    }
+
+    [TestMethod]
     public void OpeningDuringConfirmationAndLosingVisibilityPreservesTheRealDetectorPhase()
     {
         var machine = new CallStateMachine();

@@ -10,6 +10,21 @@ namespace CallJot.Detection;
 internal readonly record struct RootSample(CallStatus Status, CallObservation Observation, string? WindowClass)
 {
     internal int Confirmations { get; init; } = Observation.DurationReady ? 1 : 0;
+    internal bool Video { get; private init; }
+
+    internal static RootSample Redacted(CallStatus status, CallObservation observation, string? windowClass, int confirmations) =>
+        new(status.Details == null ? status : status with { Details = null }, observation, windowClass)
+        {
+            Confirmations = confirmations,
+            Video = status.CanConfirm && status.ActiveCall != null && status.Details?.IsVideo == true
+        };
+
+    internal Plugins.CallSignal Signal => new(Status.Root.Source.Label(),
+        Observation.WindowExists && !Observation.IsHidden && !Observation.IsMinimized,
+        Observation.ReadSucceeded, Observation.DurationReady, Status.CanConfirm && Status.ActiveCall != null, Video);
+
+    internal string Describe(Plugins.ICallSignalAdapter adapter) => !Observation.WindowExists && Observation.ReadSucceeded
+        ? $"{Status.Root.Source.Label()} · 未发现通话窗口" : adapter.Describe(Signal);
 }
 internal sealed record DetectorSample(DateTimeOffset Time, List<RootSample> Roots, bool EnumerationFailed, string SourceNames = "微信");
 
@@ -75,8 +90,7 @@ internal sealed class CallDetector
             GetWindowThreadProcessId(o.CallWindow, out int pid) == 0 || pid != o.WindowPid)) details = null;
         var status = machine.Status(phase, o, details);
         // Diagnostic samples must never contain a contact, even when subscribed mid-call.
-        evidence?.Add(new(details == null ? status : status with { Details = null }, o, probe?.ClassName)
-            { Confirmations = machine.Confirmations });
+        evidence?.Add(RootSample.Redacted(status, o, probe?.ClassName, machine.Confirmations));
         return status;
     }
 

@@ -102,10 +102,7 @@ public sealed partial class CallDiagnostics : Window
             try
             {
                 var adapter = plugins.Load<ICallSignalAdapter>(ExtensionId.StatusAdapter);
-                AdapterStatus.Text = string.Join("\n", report.Current.Roots.Select(root => adapter.Describe(new(
-                    root.Status.Root.Source.Label(), root.Observation.WindowExists && !root.Observation.IsHidden && !root.Observation.IsMinimized,
-                    root.Observation.ReadSucceeded, root.Observation.DurationReady, root.Status.CanConfirm && root.Status.ActiveCall != null,
-                    root.Status.Details?.IsVideo == true))));
+                AdapterStatus.Text = string.Join("\n", report.Current.Roots.Select(root => root.Describe(adapter)));
             }
             catch (Exception error) { AdapterStatus.Text = "适配器不可用 · " + error.Message; }
         }
