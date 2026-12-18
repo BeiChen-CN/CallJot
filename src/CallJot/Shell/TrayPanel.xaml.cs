@@ -218,7 +218,7 @@ public sealed partial class TrayPanel : Window
             string identity = english ? $"PID {session.Id.RootProcessId} · {sessions.Length} calls" : $"进程 {session.Id.RootProcessId} · 共 {sessions.Length} 路";
             Info.Text = detail == null ? identity : $"{detail} · {identity}";
         }
-        else Info.Text = detail ?? result ?? Path.GetFileName(session?.Path) ?? savedFiles;
+        else Info.Text = detail ?? result ?? (session?.Busy == true ? Path.GetFileName(session.Path) : null) ?? savedFiles;
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(Info, Info.Text);
     }
 

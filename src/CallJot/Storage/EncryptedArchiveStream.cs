@@ -8,11 +8,12 @@ internal sealed class EncryptedArchiveStream : Stream
 {
     private const int Block = 262144, Tag = 16, Header = 24;
     private readonly FileStream file;
+    private readonly long origin;
     private readonly bool writing;
     private readonly AesGcm cipher;
     private readonly byte[] plain = new byte[Block];
     private readonly byte[] sealedBlock = new byte[Block + Tag];
-    private readonly byte[] header = new byte[Header];
+    private readonly byte[] header;
     private long position, length, cached = -1;
     private int buffered;
     private bool disposed;
@@ -20,6 +21,7 @@ internal sealed class EncryptedArchiveStream : Stream
     internal EncryptedArchiveStream(FileStream file, string password, bool writing)
     {
         this.file = file;
+        header = new byte[Header];
         this.writing = writing;
         if (string.IsNullOrEmpty(password)) throw new ArgumentException("请输入备份口令。");
         if (writing)
@@ -32,11 +34,8 @@ internal sealed class EncryptedArchiveStream : Stream
         {
             file.ReadExactly(header);
             if (!header.AsSpan(0, 8).SequenceEqual("CJVAULT1"u8)) throw new InvalidDataException("不支持的加密备份。");
-            long payload = file.Length - Header;
-            long last = payload % (Block + Tag);
-            if (last < Tag) throw new InvalidDataException("加密备份不完整。");
-            length = payload / (Block + Tag) * Block + last - Tag;
         }
+        origin = file.Position;
         Span<byte> key = stackalloc byte[32];
         try
         {
@@ -44,11 +43,30 @@ internal sealed class EncryptedArchiveStream : Stream
             cipher = new AesGcm(key, Tag);
         }
         finally { CryptographicOperations.ZeroMemory(key); }
-        if (!writing)
+        if (!writing) AuthenticateEnd();
+    }
+
+    internal EncryptedArchiveStream(FileStream file, ReadOnlySpan<byte> key, ReadOnlySpan<byte> associatedData, bool writing)
+    {
+        this.file = file;
+        this.writing = writing;
+        origin = file.Position;
+        header = associatedData.ToArray();
+        cipher = new AesGcm(key, Tag);
+        if (!writing) AuthenticateEnd();
+    }
+
+    private void AuthenticateEnd()
+    {
+        try
         {
-            try { LoadBlock(length / Block); }
-            catch { cipher.Dispose(); throw; }
+            long payload = file.Length - origin;
+            long last = payload % (Block + Tag);
+            if (last < Tag) throw new InvalidDataException("加密文件不完整。");
+            length = payload / (Block + Tag) * Block + last - Tag;
+            LoadBlock(length / Block);
         }
+        catch { cipher.Dispose(); throw; }
     }
 
     private static void Nonce(Span<byte> value, long index, bool final)
@@ -61,7 +79,7 @@ internal sealed class EncryptedArchiveStream : Stream
     {
         if (cached == index) return;
         int size = (int)Math.Min(Block, length - index * Block);
-        file.Position = Header + index * (Block + Tag);
+        file.Position = origin + index * (Block + Tag);
         file.ReadExactly(sealedBlock.AsSpan(0, size + Tag));
         Span<byte> nonce = stackalloc byte[12];
         Nonce(nonce, index, size < Block);

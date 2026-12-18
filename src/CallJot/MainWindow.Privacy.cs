@@ -81,6 +81,7 @@ public sealed partial class MainWindow
         inactivity.Stop();
         activeSearch?.Cancel();
         paletteSearch?.Cancel();
+        privateOperation?.Cancel();
         clipExport?.Cancel();
         openRequest++;
         Search.Text = "";

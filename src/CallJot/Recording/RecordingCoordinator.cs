@@ -488,7 +488,8 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             try { store.Interrupt(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { message += " · " + e.Message; }
         }
-        result = error == null ? "保存成功 · " + Path.GetFileName(entry.Status.Path) : "录制中断";
+        // The tray keeps this status after a recording can be moved into encrypted storage.
+        result = error == null ? settings.English ? "Saved" : "保存成功" : settings.English ? "Recording interrupted" : "录制中断";
         if (audioWarning != null) result += " · " + audioWarning;
         else if (audio != null) result += " · 已另存 WAV";
         if (entry.Database != null && entry.Status.Path is { } finalized)

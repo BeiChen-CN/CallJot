@@ -2,7 +2,7 @@ using CallJot.Settings;
 
 namespace CallJot.Storage;
 
-internal sealed record SpaceReport(long Audio, long Video, long Screenshots, long Models, long Trash, long References);
+internal sealed record SpaceReport(long Audio, long Video, long Screenshots, long Models, long Trash, long References, long Encrypted);
 internal sealed record RetentionCandidate(RecordingFile File, string? Reason)
 {
     public override string ToString() => $"{Reason ?? "可回收"} · {File.Created.ToLocalTime():yyyy-MM-dd} · {File.DisplayTitle}";
@@ -41,7 +41,7 @@ internal sealed partial class LibraryDatabase
         }
         foreach (string directory in new[] { Path.Combine(Root, "Models"), Path.Combine(AppContext.BaseDirectory, "Models") }.Distinct(StringComparer.OrdinalIgnoreCase))
             if (Directory.Exists(directory)) models += new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length);
-        return new(audio, video, images, models, trash, references);
+        return new(audio, video, images, models, trash, references, PrivateFiles().Sum(file => file.Length));
     }
 
     internal RetentionCandidate[] PreviewRetention(int days, DateTimeOffset now)

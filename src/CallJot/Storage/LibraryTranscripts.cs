@@ -218,12 +218,12 @@ internal sealed partial class LibraryDatabase : ITranscriptStore
 
     public TranscriptVersion[] Versions(Guid mediaId) => ReadTranscript(db => ReadVersions(db, mediaId).ToArray());
 
-    private static IEnumerable<TranscriptVersion> ReadVersions(SqliteConnection db, Guid? mediaId = null, SqliteTransaction? transaction = null)
+    private static IEnumerable<TranscriptVersion> ReadVersions(SqliteConnection db, Guid? mediaId = null, SqliteTransaction? transaction = null, string? recording = null)
     {
         const string select = "SELECT id,recording_id,media_id,created,model,text,lines,summary FROM transcript_versions ";
         using var cmd = mediaId.HasValue
             ? Sql(db, transaction, select + "WHERE media_id=@p0 ORDER BY seq DESC", mediaId.Value.ToString("N"))
-            : Sql(db, transaction, select + "ORDER BY seq");
+            : Sql(db, transaction, select + "WHERE @p0 IS NULL OR recording_id=@p0 ORDER BY seq", recording);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
             yield return new(Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)), Guid.Parse(reader.GetString(2)),

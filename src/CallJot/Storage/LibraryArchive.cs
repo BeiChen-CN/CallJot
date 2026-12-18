@@ -17,7 +17,7 @@ internal sealed partial class LibraryDatabase
     // Only logical records cross the archive boundary. Paths are leaf names, never source directories.
     private sealed record ArchiveManifest(int Version, AppSettings Settings, ArchivedCall[] Calls,
         ArchivedImage[]? BookmarkImages = null, SummaryRevision[]? Summaries = null, ArchivedReview[]? Reviews = null);
-    private sealed record ArchivedImage(Guid MediaId, long Ticks, bool Hidden, int Bytes, string Sha256);
+    private sealed record ArchivedImage(Guid MediaId, long Ticks, bool Hidden, int Bytes, string Sha256, string? Ocr = null);
     private const int MaxImageBytes = 64 * 1024 * 1024; // Capture limits all pictures in a call to 64 MiB.
     private sealed record ArchivedCall(Guid RecordingId, string Source, DateTimeOffset Created, ArchivedMedia[] Media,
         string? Contact = null, bool? SplitChannels = null, string? Text = null, string? Summary = null,
@@ -68,18 +68,23 @@ internal sealed partial class LibraryDatabase
                             new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
                     }).ToArray();
                     var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip), ReadSummaries(db).ToArray(), ReviewData(db, calls));
-                    ValidateArchive(manifest);
-                    using var hash = SHA256.Create();
-                    using (var stream = new CryptoStream(zip.CreateEntry("manifest.json", CompressionLevel.NoCompression).Open(),
-                        hash, CryptoStreamMode.Write))
-                        JsonSerializer.Serialize(stream, manifest, ArchiveJson);
-                    using var digest = zip.CreateEntry("manifest.sha256", CompressionLevel.NoCompression).Open();
-                    digest.Write(Encoding.ASCII.GetBytes(Convert.ToHexString(hash.Hash!)));
+                    WriteManifest(zip, manifest);
                 }
                 File.Move(temporary, target);
             }
             finally { File.Delete(temporary); }
         }
+    }
+
+    private static void WriteManifest(ZipArchive zip, ArchiveManifest manifest)
+    {
+        ValidateArchive(manifest);
+        using var hash = SHA256.Create();
+        using (var stream = new CryptoStream(zip.CreateEntry("manifest.json", CompressionLevel.NoCompression).Open(),
+            hash, CryptoStreamMode.Write))
+            JsonSerializer.Serialize(stream, manifest, ArchiveJson);
+        using var digest = zip.CreateEntry("manifest.sha256", CompressionLevel.NoCompression).Open();
+        digest.Write(Encoding.ASCII.GetBytes(Convert.ToHexString(hash.Hash!)));
     }
 
     private static ArchivedMedia BackupMedia(ZipArchive zip, RecordingFile file, byte[] buffer)
@@ -96,13 +101,14 @@ internal sealed partial class LibraryDatabase
         return item with { ModifiedTicks = modified, Sha256 = CopyAndHash(source, output, buffer, file.Bytes) };
     }
 
-    private static ArchivedImage[] BackupImages(SqliteConnection db, ZipArchive zip)
+    private static ArchivedImage[] BackupImages(SqliteConnection db, ZipArchive zip, string? recording = null)
     {
         // Removing a bookmark can leave its frame behind. Only include current bookmarks, even when hidden.
         using var query = Sql(db, null, """
-            SELECT media_id, ticks, hidden, length(png), png
-            FROM bookmark_images JOIN bookmarks USING(media_id,ticks)
-            """);
+            SELECT media_id, ticks, hidden, length(png), png, body
+            FROM bookmark_images JOIN bookmarks USING(media_id,ticks) LEFT JOIN bookmark_ocr USING(media_id,ticks)
+            WHERE @p0 IS NULL OR media_id IN (SELECT id FROM media WHERE recording_id=@p0)
+            """, recording);
         using var rows = query.ExecuteReader();
         var images = new List<ArchivedImage>();
         while (rows.Read())
@@ -111,7 +117,7 @@ internal sealed partial class LibraryDatabase
                 throw new InvalidDataException("书签截图缺失或大小无效，请检查资料库。");
             ValidatePng(png);
             var image = new ArchivedImage(Guid.Parse(rows.GetString(0)), rows.GetInt64(1), rows.GetBoolean(2),
-                png.Length, Convert.ToHexString(SHA256.HashData(png)));
+                png.Length, Convert.ToHexString(SHA256.HashData(png)), rows.IsDBNull(5) ? null : rows.GetString(5));
             using var output = zip.CreateEntry(ImageEntry(image), CompressionLevel.NoCompression).Open();
             output.Write(png);
             images.Add(image);
@@ -144,15 +150,20 @@ internal sealed partial class LibraryDatabase
 
     internal AppSettings Restore(string zipPath, string destination, string? password = null)
     {
+        NetworkPolicy.RequireLocal(zipPath);
+        NetworkPolicy.RequireLocal(destination);
+        using var raw = File.OpenRead(zipPath);
+        using var encrypted = password == null ? null : new EncryptedArchiveStream(raw, password, false);
+        Stream input = (Stream?)encrypted ?? raw;
+        using var zip = new ZipArchive(input, ZipArchiveMode.Read);
+        var manifest = ReadManifest(zip, input.Length);
+        return RestoreContents(zip, manifest, destination);
+    }
+
+    private AppSettings RestoreContents(ZipArchive zip, ArchiveManifest manifest, string destination, CancellationToken token = default)
+    {
         lock (Gate)
         {
-            NetworkPolicy.RequireLocal(zipPath);
-            NetworkPolicy.RequireLocal(destination);
-            using var raw = File.OpenRead(zipPath);
-            using var encrypted = password == null ? null : new EncryptedArchiveStream(raw, password, false);
-            Stream input = (Stream?)encrypted ?? raw;
-            using var zip = new ZipArchive(input, ZipArchiveMode.Read);
-            var manifest = ReadManifest(zip, input.Length);
             var existing = new HashSet<Guid>();
             using (var db = Open())
             using (var command = db.CreateCommand())
@@ -206,7 +217,7 @@ internal sealed partial class LibraryDatabase
                             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                             using (var source = zip.GetEntry(MediaEntry(item))!.Open())
                             using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
-                                if (CopyAndHash(source, output, buffer, item.Bytes) != item.Sha256)
+                                if (CopyAndHash(source, output, buffer, item.Bytes, token) != item.Sha256)
                                     throw new InvalidDataException("备份媒体摘要校验失败。");
                             File.SetLastWriteTimeUtc(path, new DateTime(modified, DateTimeKind.Utc));
                             modified = File.GetLastWriteTimeUtc(path).Ticks;
@@ -257,7 +268,10 @@ internal sealed partial class LibraryDatabase
                     ValidatePng(png);
                     Execute(db, tx, "INSERT INTO bookmark_images(media_id,ticks,png,hidden) VALUES(@p0,@p1,@p2,@p3)",
                         mediaIds[image.MediaId].ToString("N"), image.Ticks, png, image.Hidden);
+                    if (image.Ocr != null)
+                        Execute(db, tx, "INSERT INTO bookmark_ocr VALUES(@p0,@p1,@p2)", mediaIds[image.MediaId].ToString("N"), image.Ticks, image.Ocr);
                 }
+                token.ThrowIfCancellationRequested();
                 tx.Commit();
                 return settings;
             }
@@ -387,6 +401,7 @@ internal sealed partial class LibraryDatabase
         foreach (var image in manifest.BookmarkImages ?? [])
         {
             if (image == null || image.Bytes is <= 0 or > MaxImageBytes || image.Sha256 is not { Length: 64 } ||
+                image.Ocr != null && (image.Hidden || string.IsNullOrWhiteSpace(image.Ocr)) ||
                 !media.TryGetValue(image.MediaId, out var owner) || !images.Add((image.MediaId, image.Ticks)) ||
                 Array.BinarySearch(owner.Bookmarks, TimeSpan.FromTicks(image.Ticks)) < 0)
                 throw new InvalidDataException("备份截图无效、重复或与书签不匹配。");
@@ -423,11 +438,12 @@ internal sealed partial class LibraryDatabase
         return entry;
     }
 
-    private static string CopyAndHash(Stream input, Stream output, byte[] buffer, long bytes)
+    private static string CopyAndHash(Stream input, Stream output, byte[] buffer, long bytes, CancellationToken token = default)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         while (bytes > 0)
         {
+            token.ThrowIfCancellationRequested();
             int count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, bytes));
             if (count == 0) throw new InvalidDataException("备份媒体不完整。");
             hash.AppendData(buffer, 0, count);

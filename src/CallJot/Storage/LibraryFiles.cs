@@ -205,26 +205,26 @@ internal sealed partial class LibraryDatabase
     private static void DeleteOnCommit(FileStream? stream, Action commit)
     {
         if (stream == null) { commit(); return; }
-        SetDisposition(1);
+        SetDisposition(stream, 1);
         try { commit(); }
         catch (Exception failure)
         {
-            try { SetDisposition(0); }
+            try { SetDisposition(stream, 0); }
             catch (IOException rollback)
             {
-                throw new IOException("无法撤销删除，请检查回收站中的文件。", new AggregateException(failure, rollback));
+                throw new IOException("无法撤销删除，请检查原文件与恢复副本。", new AggregateException(failure, rollback));
             }
             throw;
         }
+    }
 
-        void SetDisposition(byte delete)
+    private static void SetDisposition(FileStream stream, byte delete)
+    {
+        const int FileDispositionInfo = 4;
+        if (!SetFileInformationByHandle(stream.SafeFileHandle, FileDispositionInfo, ref delete, 1))
         {
-            const int FileDispositionInfo = 4;
-            if (!SetFileInformationByHandle(stream.SafeFileHandle, FileDispositionInfo, ref delete, 1))
-            {
-                var error = new Win32Exception(Marshal.GetLastPInvokeError());
-                throw new IOException($"无法更改文件删除状态。{error.Message}", error);
-            }
+            var error = new Win32Exception(Marshal.GetLastPInvokeError());
+            throw new IOException($"无法更改文件删除状态。{error.Message}", error);
         }
     }
 

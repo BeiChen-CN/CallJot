@@ -493,7 +493,7 @@ public sealed partial class MainWindow
         int generation = privacyGeneration;
         if (!shielded && activePage != AiPage) TranscriptReady?.Invoke(() =>
         {
-            if (!CanPresent(generation)) { OpenFromTray(TrayTarget.Home); return; }
+            if (!CanPresent(generation) || !recordings.Any(f => f.MediaId == file.MediaId)) { OpenFromTray(TrayTarget.Home); return; }
             OpenFromTray(TrayTarget.Library);
             _ = OpenTranscriptAsync(file, version);
         });

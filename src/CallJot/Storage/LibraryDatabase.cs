@@ -146,7 +146,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         }
     }
 
-    private RecordingFile[] Rows(SqliteConnection db, SqliteTransaction? tx, bool trash)
+    private RecordingFile[] Rows(SqliteConnection db, SqliteTransaction? tx, bool trash, string? recording = null)
     {
         using var command = Sql(db, tx, """
             SELECT m.id,r.id,m.path,m.duration_ticks,m.bytes,m.status,m.original_path,m.missing,m.modified_ticks,
@@ -157,9 +157,10 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                    EXISTS(SELECT 1 FROM protected_calls WHERE id=r.id), EXISTS(SELECT 1 FROM managed_media WHERE media_id=m.id),
                    EXISTS(SELECT 1 FROM retained_text WHERE media_id=m.id)
             FROM media m JOIN recordings r ON r.id=m.recording_id LEFT JOIN recording_labels labels ON labels.recording_id=r.id
-            WHERE (m.original_path IS NOT NULL)=@p0 OR (@p0=0 AND m.id IN (SELECT media_id FROM retained_text))
+            WHERE ((m.original_path IS NOT NULL)=@p0 OR (@p0=0 AND m.id IN (SELECT media_id FROM retained_text)))
+                AND (@p1 IS NULL OR m.recording_id=@p1)
             ORDER BY m.modified_ticks DESC, m.path
-            """, trash);
+            """, trash, recording);
         using var reader = command.ExecuteReader();
         var rows = new List<RecordingFile>();
         string? Optional(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);

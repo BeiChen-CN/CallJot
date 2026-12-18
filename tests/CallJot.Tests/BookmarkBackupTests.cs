@@ -44,6 +44,28 @@ public sealed class BookmarkBackupTests
     }
 
     [TestMethod]
+    public void MovingToPrivateStorageRemovesVisibleOcrAndKeepsHiddenFramesPrivateOnRecovery()
+    {
+        var db = Database("source");
+        var file = Capture(db);
+        var image = db.BookmarkImage(file.MediaId, First).Image!;
+        db.SaveOcr(file.MediaId, First, image, "敏感截图编号");
+        Assert.AreEqual(file.MediaId, db.Search("敏感截图编号").Single().MediaId);
+        string key = PrivateRecording.NewRecoveryCode();
+        string path = db.Seal([file], "test-private-archive", key);
+        Assert.IsEmpty(db.Search("敏感截图编号"));
+        Assert.IsNull(db.OcrText(file.MediaId, First));
+        Assert.IsNull(db.BookmarkImage(file.MediaId, First).Image);
+        Assert.AreEqual(-1, File.ReadAllBytes(path).AsSpan().IndexOf(image));
+        db.RestorePrivate(path, Destination, key);
+        Assert.AreEqual("敏感截图编号", db.OcrText(file.MediaId, First));
+        Assert.AreEqual(file.MediaId, db.Search("敏感截图编号").Single().MediaId);
+        Assert.IsTrue(db.BookmarkImage(file.MediaId, Second).Hidden);
+        Assert.IsNull(db.BookmarkImage(file.MediaId, Second).Image);
+        CollectionAssert.AreEqual(image, db.BookmarkImage(file.MediaId, First).Image!);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void RestoringIntoSourceRemapsBothFramesAndPreservesReversibleHiding(bool encrypted)

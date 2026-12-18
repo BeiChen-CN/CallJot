@@ -25,6 +25,7 @@ public sealed partial class MainWindow
         AddAction(menu, "查看逐字稿与导出", "\uE8A5", () => OpenTranscriptAsync(file));
         AddAction(menu, "裁剪、合并与转码…", "\uE8C6", file.Playable && !captureBusy ? () => EditMediaAsync(file) : null);
         AddAction(menu, "书签备注", "\uE70B", () => EditBookmarkNotes(db, file));
+        AddAction(menu, "移入本机加密库…", "\uE72E", file.Playable && !file.Referenced && !file.Protected && !captureBusy ? () => SealCallAsync(db, file) : null);
         AddAction(menu, "关联联系人", "\uE77B", () => ManageContacts(file));
         AddAction(menu, "标题、标签和收藏", "\uE8EC", () => ManageLabels(db, file));
         AddAction(menu, file.Protected ? "解除重要项目保护" : "保护重要项目", "\uE72E", () =>
@@ -219,7 +220,7 @@ public sealed partial class MainWindow
         if (exiting) return;
         var body = new StackPanel { Width = 380, Spacing = 10 };
         foreach (var (name, bytes) in new[] { ("音频", report.Audio), ("视频", report.Video), ("截帧（含可恢复）", report.Screenshots),
-            ("本地模型", report.Models), ("回收站", report.Trash), ("仅引用（不计入清理）", report.References) })
+            ("本地模型", report.Models), ("本机加密库", report.Encrypted), ("回收站", report.Trash), ("仅引用（不计入清理）", report.References) })
             body.Children.Add(LibraryText($"{name}　{RecordingFile.FormatSize(bytes)}"));
         int[] days = [0, 7, 30, 90, 180, 365];
         var retention = new ComboBox { Header = "保留期限", ItemsSource = days.Select(d => d == 0 ? "关闭" : $"{d} 天").ToArray(),
@@ -310,6 +311,7 @@ public sealed partial class MainWindow
     {
         var menu = new MenuFlyout();
         var db = Database;
+        AddAction(menu, "本机加密库", "\uE72E", db == null ? null : () => PrivateLibraryAsync(db));
         AddAction(menu, "联系人与通话时间线", "\uE77B", db == null ? null : () => ManageContacts(null));
         AddAction(menu, "跨通话回顾", "\uE9D2", db == null ? null : () => CrossCallReviewAsync(db));
         AddAction(menu, "项目复盘与分享", "\uE8F1", db == null ? null : () => ProjectWorkspaceAsync(db));
@@ -347,12 +349,12 @@ public sealed partial class MainWindow
         if (action == null) return;
         item.Click += async (_, _) =>
         {
-            if (exiting || !Nav.IsEnabled) return;
+            if (exiting || shielded || !Nav.IsEnabled) return;
             Nav.IsEnabled = false;
             try { await action(); }
             catch (Exception error) when (LibraryError(error))
             {
-                if (!exiting) ShowError("资料库操作失败 · " + error.Message);
+                if (!exiting && !shielded) ShowError("资料库操作失败 · " + error.Message);
             }
             finally { if (!exiting) Nav.IsEnabled = true; }
         };
@@ -522,7 +524,7 @@ public sealed partial class MainWindow
         string path = Path.Combine(folder, $"CallJot-{DateTime.Now:yyyyMMdd-HHmmss}" + (encrypted ? ".cjvault" : ".zip"));
         string? password = encrypted ? await BackupPassword(true) : null;
         if (encrypted && password == null) return;
-        if (!await ConfirmLibrary("备份资料库？", $"{path}\n\n包含录制、回收站、书签、文字和设置。缺失文件只备份索引。不含 API Key。" +
+        if (!await ConfirmLibrary("备份资料库？", $"{path}\n\n包含录制、回收站、书签、文字和设置。缺失文件只备份索引。不含 API Key。本机加密库请单独备份。" +
             (encrypted ? "使用 AES-256-GCM 加密。" : "备份未加密，请妥善保管。"), "创建备份") || !CanArchive()) return;
         DetachPlayer();
         var settings = current.Settings;

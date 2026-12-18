@@ -259,6 +259,7 @@ public class RecordingCoordinatorTests
         {
             var record = database.Query().Single();
             Assert.AreEqual((record.RecordingId, record.Path), saved.Single());
+            Assert.DoesNotContain(record.Name, c.Snapshot.Result!);
         }
         else Assert.IsEmpty(saved);
     }

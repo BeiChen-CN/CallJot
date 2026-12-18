@@ -208,6 +208,7 @@ public sealed partial class MainWindow : Window
         captureBusy = busy;
         if (busy) clipExport?.Cancel();
         if (busy) compression?.Cancel();
+        if (busy) privateOperation?.Cancel();
         if (busy) reviewFlow?.Cancel();
         if (busy) grouping?.Cancel();
         activePlayer?.SetCaptureActive(busy);
