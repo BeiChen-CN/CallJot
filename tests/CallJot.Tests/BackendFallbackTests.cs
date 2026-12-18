@@ -177,7 +177,7 @@ public class BackendFallbackTests
     {
         internal bool Disposed { get; private set; }
         public async IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio,
-            [EnumeratorCancellation] CancellationToken token)
+            [EnumeratorCancellation] CancellationToken token, bool translate = false)
         {
             await Task.Yield();
             token.ThrowIfCancellationRequested();

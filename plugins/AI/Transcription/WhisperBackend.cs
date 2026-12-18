@@ -12,10 +12,10 @@ internal interface IInferenceBackendFactory
 
 internal interface IInferenceBackend : IAsyncDisposable
 {
-    IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token);
+    IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token, bool translate = false);
 }
 
-internal sealed class WhisperBackendFactory(string path, int reserveMiB, bool translate = false) : IInferenceBackendFactory
+internal sealed class WhisperBackendFactory(string path, int reserveMiB) : IInferenceBackendFactory
 {
     public bool SupportsGpu
     {
@@ -38,29 +38,36 @@ internal sealed class WhisperBackendFactory(string path, int reserveMiB, bool tr
     {
         // The loaded library is shared. Only change the settings of this model context.
         var factory = WhisperFactory.FromPath(path, new WhisperFactoryOptions { UseGpu = useGpu });
-        try
-        {
-            var builder = factory.CreateBuilder().WithLanguageDetection();
-            if (translate) builder.WithTranslate();
-            if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
-            return new Backend(factory, builder.Build());
-        }
-        catch
-        {
-            factory.Dispose();
-            throw;
-        }
+        return new Backend(factory, prompt);
     }
 
-    private sealed class Backend(WhisperFactory factory, WhisperProcessor processor) : IInferenceBackend
+    // Both processors use the same model context. InferenceSession drives them sequentially.
+    private sealed class Backend(WhisperFactory factory, string? prompt) : IInferenceBackend
     {
-        public IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token) =>
-            processor.ProcessAsync(audio, token);
+        private WhisperProcessor? transcription, translation;
+
+        public IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio, CancellationToken token, bool translate = false)
+        {
+            token.ThrowIfCancellationRequested();
+            ref var processor = ref (translate ? ref translation : ref transcription);
+            if (processor == null)
+            {
+                var builder = factory.CreateBuilder().WithLanguageDetection();
+                if (translate) builder.WithTranslate();
+                if (!string.IsNullOrWhiteSpace(prompt)) builder.WithPrompt(prompt);
+                processor = builder.Build();
+            }
+            return processor.ProcessAsync(audio, token);
+        }
 
         public async ValueTask DisposeAsync()
         {
-            try { await processor.DisposeAsync(); }
-            finally { factory.Dispose(); }
+            try { if (translation != null) await translation.DisposeAsync(); }
+            finally
+            {
+                try { if (transcription != null) await transcription.DisposeAsync(); }
+                finally { factory.Dispose(); }
+            }
         }
     }
 }

@@ -16,18 +16,18 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
 
     internal async Task<TranscriptLine[]> TranslateIntervalsAsync(string path, TranscriptLine[] lines, CancellationToken token)
     {
-        await using var session = new InferenceSession(models, backends, null, null, true);
+        await using var session = new InferenceSession(models, backends, null, null);
         using var reader = Open(path);
         for (int i = 0; i < lines.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            string text = await ReadIntervalAsync(reader, session, lines[i], token);
+            string text = await ReadIntervalAsync(reader, session, lines[i], token, translate: true);
             lines[i] = lines[i] with { Text = lines[i].Text + "\n" + (text.Length == 0 ? "（未识别译文）" : text) };
         }
         return lines;
     }
 
-    private static async Task<string> ReadIntervalAsync(NAudio.Wave.WaveStream reader, InferenceSession session, TranscriptLine line, CancellationToken token)
+    private static async Task<string> ReadIntervalAsync(NAudio.Wave.WaveStream reader, InferenceSession session, TranscriptLine line, CancellationToken token, bool translate = false)
     {
         if (line.Precision != TimingPrecision.Segment || line.StartMs < 0 || line.EndMs <= line.StartMs || line.EndMs - line.StartMs > 90000)
             throw new InvalidDataException("需要不超过 90 秒且有准确时间范围的分句。");
@@ -47,7 +47,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         {
             var processor = await session.GetProcessorAsync(token);
             var output = new System.Text.StringBuilder();
-            await foreach (var segment in processor.ProcessAsync(samples.AsMemory(0, read), token)) output.Append(segment.Text);
+            await foreach (var segment in processor.ProcessAsync(samples.AsMemory(0, read), token, translate)) output.Append(segment.Text);
             return Simplify(output.ToString().Trim());
         }
         try { return await Recognize(); }
@@ -55,18 +55,29 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
     }
 
     internal async Task CaptionAsync(IAsyncEnumerable<float[]> audio, IProgress<string> display, CancellationToken token,
-        bool bilingual = false, IInferenceBackendFactory? translationBackend = null)
+        bool bilingual = false)
     {
-        await using var source = new InferenceSession(models, backends, null, null);
-        await using var translation = bilingual ? new InferenceSession(models, translationBackend, null, null, true) : null;
-        async Task<string> Decode(InferenceSession session, float[] samples)
+        await using var session = new InferenceSession(models, backends, null, null);
+        // The caller has already enabled live captions. Load while the first block is being captured.
+        try { await session.GetProcessorAsync(token); }
+        catch (Exception error) when (session.CanRetryOnCpu(error))
         {
-            async Task<string> Read()
+            await session.SwitchToCpuAsync();
+            await session.GetProcessorAsync(token);
+        }
+        async Task<(string Text, bool English)> Decode(float[] samples, bool translate)
+        {
+            async Task<(string, bool)> Read()
             {
                 var processor = await session.GetProcessorAsync(token);
                 var text = new System.Text.StringBuilder();
-                await foreach (var part in processor.ProcessAsync(samples, token)) text.Append(part.Text);
-                return Simplify(text.ToString().Trim());
+                bool english = true;
+                await foreach (var part in processor.ProcessAsync(samples, token, translate))
+                {
+                    text.Append(part.Text);
+                    english &= part.Language == "en";
+                }
+                return (Simplify(text.ToString().Trim()), english);
             }
             try { return await Read(); }
             catch (Exception error) when (session.CanRetryOnCpu(error)) { await session.SwitchToCpuAsync(); return await Read(); }
@@ -74,14 +85,15 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         await foreach (var samples in audio.WithCancellation(token))
         {
             token.ThrowIfCancellationRequested();
-            string text = await Decode(source, samples);
+            var original = await Decode(samples, false);
             token.ThrowIfCancellationRequested();
-            if (text.Length == 0) continue;
-            display.Report(text);
-            if (translation == null) continue;
-            string english = await Decode(translation, samples);
+            if (original.Text.Length == 0) continue;
+            display.Report(original.Text);
             token.ThrowIfCancellationRequested();
-            display.Report(text + "\n" + (english.Length == 0 ? "（暂无译文）" : english));
+            if (!bilingual || original.English) continue;
+            var translated = await Decode(samples, true);
+            token.ThrowIfCancellationRequested();
+            display.Report(original.Text + "\n" + (translated.Text.Length == 0 ? "（暂无译文）" : translated.Text));
         }
     }
 
@@ -223,8 +235,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
         return count > 0 ? new string(chars, 0, count) : text;
     }
 
-    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt, Action<string>? status,
-        bool translate = false) : IAsyncDisposable
+    private sealed class InferenceSession(ModelLibrary? library, IInferenceBackendFactory? backends, string? prompt, Action<string>? status) : IAsyncDisposable
     {
         private IInferenceBackend? processor;
         private bool? useGpu;
@@ -239,7 +250,7 @@ internal sealed class LocalTranscriber(ModelLibrary? models = null, IInferenceBa
                 var path = await library.VerifiedPathAsync(library.Selected, token);
                 token.ThrowIfCancellationRequested();
                 await library.PrepareBackendAsync(token, status);
-                backends = new WhisperBackendFactory(path, library.CudaReserveMiB, translate);
+                backends = new WhisperBackendFactory(path, library.CudaReserveMiB);
             }
             if (useGpu == null)
             {

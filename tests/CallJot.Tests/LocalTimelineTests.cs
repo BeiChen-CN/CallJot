@@ -240,18 +240,65 @@ public class LocalTimelineTests
             await Task.Yield();
             yield return [0.1f, 0.5f];
         }
-        var source = new Factory((_, _) => new[] { Segment("会议", 0, 1) });
-        var translator = new Factory((_, data) =>
+        ReadOnlyMemory<float> original = default;
+        var source = new Factory((_, data) => { original = data; return new[] { Segment("会议", 0, 1) }; }, data =>
         {
-            Assert.AreEqual(.5f, data.Span[1]);
+            Assert.AreEqual(original, data);
             return new[] { Segment("Meeting", 0, 1) };
         });
         var captions = new Captions();
         var engine = new LocalTranscriber(backends: source);
-        await engine.CaptionAsync(Audio(), captions, default, false, translator);
-        Assert.AreEqual(0, translator.Slices);
-        await engine.CaptionAsync(Audio(), captions, default, true, translator);
+        await engine.CaptionAsync(Audio(), captions, default);
+        Assert.AreEqual(1, source.Slices);
+        await engine.CaptionAsync(Audio(), captions, default, true);
+        Assert.AreEqual(3, source.Slices);
         CollectionAssert.AreEqual(new[] { "会议", "会议", "会议\nMeeting" }, captions.Values);
+    }
+
+    [TestMethod]
+    public async Task EnglishCaptionsAvoidDuplicateTranslationAndGpuTranslationFailureKeepsTheSource()
+    {
+        static async IAsyncEnumerable<float[]> Audio()
+        {
+            await Task.Yield();
+            yield return [1];
+            yield return [2];
+        }
+        var english = new Factory((_, _) => new[] { new SegmentData("Hello", TimeSpan.Zero, TimeSpan.FromSeconds(1), 0, 0, 0, 0, "en", []) },
+            _ => throw new AssertFailedException("English should not require an extra translation"));
+        var shown = new Captions();
+        await new LocalTranscriber(backends: english).CaptionAsync(Audio(), shown, default, true);
+        CollectionAssert.AreEqual(new[] { "Hello", "Hello" }, shown.Values);
+        int sourceRuns = 0, translated = 0;
+        var source = new Factory((_, _) => new[] { Segment($"句{++sourceRuns}", 0, 100) }, data =>
+            ++translated == 1 ? throw new WhisperProcessingException(-8) : new[] { Segment($"Line {data.Span[0]}", 0, 100) });
+        shown.Values.Clear();
+        await new LocalTranscriber(backends: source).CaptionAsync(Audio(), shown, default, true);
+        CollectionAssert.AreEqual(new[] { "句1", "句1\nLine 1", "句2", "句2\nLine 2" }, shown.Values);
+        CollectionAssert.AreEqual(new[] { true, false }, source.Attempts);
+    }
+
+    [TestMethod]
+    public async Task CancelAfterOriginalCaptionDoesNotStartTranslationOrReadAnotherBlock()
+    {
+        using var stop = new CancellationTokenSource();
+        var captions = new StopOnOriginal(stop);
+        async IAsyncEnumerable<float[]> Audio()
+        {
+            await Task.Yield();
+            yield return [1];
+            Assert.Fail("Cancelled reader advanced to the next block.");
+        }
+        var engine = new LocalTranscriber(backends: new Factory((_, _) => new[] { Segment("结束", 0, 50) },
+            _ => throw new AssertFailedException("Translation started after cancellation.")));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => engine.CaptionAsync(Audio(), captions, stop.Token, true));
+        Assert.AreEqual("结束", captions.Original);
+    }
+
+    private sealed class StopOnOriginal(CancellationTokenSource stop) : IProgress<string>
+    {
+        internal string? Original { get; private set; }
+        public void Report(string text) { Original = text; stop.Cancel(); }
     }
 
     private sealed class ProgressLog : IProgress<int>
@@ -260,7 +307,8 @@ public class LocalTimelineTests
         public void Report(int value) => Values.Add(value);
     }
 
-    private sealed class Factory(Func<bool, ReadOnlyMemory<float>, IEnumerable<SegmentData>> decode) : IInferenceBackendFactory
+    private sealed class Factory(Func<bool, ReadOnlyMemory<float>, IEnumerable<SegmentData>> decode,
+        Func<ReadOnlyMemory<float>, IEnumerable<SegmentData>>? translation = null) : IInferenceBackendFactory
     {
         internal List<bool> Attempts { get; } = [];
         internal int Slices { get; private set; }
@@ -268,22 +316,22 @@ public class LocalTimelineTests
         public IInferenceBackend Create(bool useGpu, string? prompt)
         {
             Attempts.Add(useGpu);
-            return new Backend(audio =>
+            return new Backend((audio, translate) =>
             {
                 Slices++;
-                return decode(useGpu, audio);
+                return translate && translation != null ? translation(audio) : decode(useGpu, audio);
             });
         }
     }
 
-    private sealed class Backend(Func<ReadOnlyMemory<float>, IEnumerable<SegmentData>> segments) : IInferenceBackend
+    private sealed class Backend(Func<ReadOnlyMemory<float>, bool, IEnumerable<SegmentData>> segments) : IInferenceBackend
     {
         public async IAsyncEnumerable<SegmentData> ProcessAsync(ReadOnlyMemory<float> audio,
-            [EnumeratorCancellation] CancellationToken token)
+            [EnumeratorCancellation] CancellationToken token, bool translate = false)
         {
             await Task.Yield();
             token.ThrowIfCancellationRequested();
-            foreach (var segment in segments(audio)) yield return segment;
+            foreach (var segment in segments(audio, translate)) yield return segment;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
