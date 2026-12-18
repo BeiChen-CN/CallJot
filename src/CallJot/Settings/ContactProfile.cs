@@ -33,6 +33,10 @@ internal sealed record ContactProfile
     public VideoFormat? Video { get; init; }
     public override string ToString() => $"{Source} · {Name} · {(Account.Length > 0 ? Account : Id.ToString("N")[..8])}{(Enabled ? "" : " · 已停用")}";
 
+    internal bool Matches(string term) => Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        Account.Contains(term, StringComparison.OrdinalIgnoreCase) || Tags.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        Note.Contains(term, StringComparison.OrdinalIgnoreCase) || Source.Contains(term, StringComparison.OrdinalIgnoreCase);
+
     internal static bool Valid(ContactList? profiles)
     {
         if (profiles == null) return false;

@@ -26,6 +26,15 @@ public class ContactProfileTests
     }
 
     [TestMethod]
+    public void ContactSearchUsesUserFacingFieldsWithoutMatchingPrivateConfiguration()
+    {
+        var contact = new ContactProfile { Name = "林同学", Source = "微信", Account = "wxid_lin", Note = "供应商",
+            Tags = "Delta", Folder = @"C:\顶层机密", Template = "个人模板", Vocabulary = "内部词" };
+        foreach (string key in new[] { "同学", "微信", "WXID_LIN", "delta", "供应商" }) Assert.IsTrue(contact.Matches(key));
+        foreach (string key in new[] { "QQ", "顶层机密", "个人模板", "内部词" }) Assert.IsFalse(contact.Matches(key));
+    }
+
+    [TestMethod]
     public void LinkedTimelineUsesProfileOnlyUntilDisabledOrUnlinked()
     {
         var root = Directory.CreateTempSubdirectory();

@@ -8,31 +8,39 @@ namespace CallJot;
 
 public sealed partial class MainWindow
 {
-    private async Task ManageContacts(RecordingFile? file)
+    private async Task ManageContacts(RecordingFile? file, Guid? preferred = null)
     {
-        if (Database is not { } db) return;
+        if (Database is not { } db || shielded || exiting) return;
+        int generation = privacyGeneration;
+        if (preferred.HasValue && !current.Settings.Contacts.Any(p => p.Id == preferred))
+        { ShowError(current.Settings.English ? "Contact unavailable" : "联系人已变化，请重新搜索。"); return; }
+        bool en = current.Settings.English;
         string[] sources = ["微信", "QQ", "腾讯会议", "飞书", "钉钉", "Discord", "Teams", "本地"];
-        while (!exiting)
+        while (CanPresent(generation))
         {
-            var search = new TextBox { PlaceholderText = "搜索昵称、账号、备注、标签" };
-            var filter = new ComboBox { ItemsSource = new[] { "全部来源" }.Concat(sources).ToArray(),
+            var search = new TextBox { PlaceholderText = en ? "Search name, account, notes or tags" : "搜索昵称、账号、备注、标签" };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, search.PlaceholderText);
+            var filter = new ComboBox { ItemsSource = new[] { en ? "All sources" : "全部来源" }.Concat(sources).ToArray(),
                 SelectedIndex = file == null ? 0 : Array.IndexOf(sources, file.Source) + 1, IsEnabled = file == null };
             var list = new ListView { MaxHeight = 180, SelectionMode = ListViewSelectionMode.Single };
             var info = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxLines = 3 };
             var avatar = new Image { Width = 48, Height = 48, Visibility = Visibility.Collapsed };
             var timeline = new ListView { MaxHeight = 155, SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true };
-            var add = new Button { Content = "新增联系人" };
-            var edit = new Button { Content = "编辑资料", IsEnabled = false };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, en ? "Contacts" : "联系人列表");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(timeline, en ? "Call history" : "通话时间线");
+            var add = new Button { Content = en ? "Add contact" : "新增联系人" };
+            var edit = new Button { Content = en ? "Edit" : "编辑资料", IsEnabled = false };
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { filter, add, edit } };
             var content = new StackPanel { Width = 408, Spacing = 8, Children = { search, controls, list, avatar, info, timeline } };
-            var dialog = new ContentDialog { Title = file == null ? "联系人与通话时间线" : "关联本次通话", Content = new ScrollViewer { Content = content },
-                PrimaryButtonText = file == null ? "" : "关联", SecondaryButtonText = file?.ContactProfileId != null ? "解除关联" : "", CloseButtonText = "关闭" };
+            var dialog = new ContentDialog { Title = file == null ? en ? "Contacts and call history" : "联系人与通话时间线" : en ? "Link this call" : "关联本次通话",
+                Content = new ScrollViewer { Content = content }, PrimaryButtonText = file == null ? "" : en ? "Link" : "关联",
+                SecondaryButtonText = file?.ContactProfileId != null ? en ? "Unlink" : "解除关联" : "", CloseButtonText = en ? "Close" : "关闭" };
             ContactProfile? changing = null;
             Guid? review = null;
-            var tasks = new Button { Content = "联系人历史承诺", IsEnabled = false };
+            var tasks = new Button { Content = en ? "Commitments" : "联系人历史承诺", IsEnabled = false };
             content.Children.Add(tasks);
-            var pair = new Button { Content = "跨应用关联", IsEnabled = false };
-            var history = new Button { Content = "历史回顾", IsEnabled = false };
+            var pair = new Button { Content = en ? "Link accounts" : "跨应用关联", IsEnabled = false };
+            var history = new Button { Content = en ? "Review calls" : "历史回顾", IsEnabled = false };
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pair, history } };
             content.Children.Add(actions);
             ContactProfile? pairProfile = null, reviewProfile = null;
@@ -65,23 +73,25 @@ public sealed partial class MainWindow
                     avatar.Source = new BitmapImage(new Uri(p.Avatar)) { DecodePixelWidth = 96 };
                     avatar.Visibility = Visibility.Visible;
                 }
-                info.Text = p == null ? "" : $"{calls.Length} 份录制 · {p.Tags}\n{p.Note}";
+                info.Text = p == null ? "" : $"{calls.Length} {(en ? "recordings" : "份录制")} · {p.Tags}\n{p.Note}";
             };
             void Refresh()
             {
                 string query = search.Text.Trim();
                 var profiles = current.Settings.Contacts.Where(p => (filter.SelectedIndex == 0 || p.Source == filter.SelectedItem as string) &&
-                    $"{p.Name} {p.Account} {p.Tags} {p.Note}".Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    p.Matches(query)).ToArray();
                 list.ItemsSource = profiles;
-                int index = Array.FindIndex(profiles, p => p.Id == file?.ContactProfileId);
+                int index = Array.FindIndex(profiles, p => p.Id == (preferred ?? file?.ContactProfileId));
                 list.SelectedIndex = profiles.Length == 0 ? -1 : Math.Max(0, index);
-                if (profiles.Length == 0) { info.Text = "没有匹配的联系人"; dialog.IsPrimaryButtonEnabled = false; }
+                if (index > 0) list.ScrollIntoView(profiles[index]);
+                if (profiles.Length == 0) { info.Text = en ? "No matching contacts" : "没有匹配的联系人"; dialog.IsPrimaryButtonEnabled = false; }
             }
             search.TextChanged += (_, _) => Refresh();
             filter.SelectionChanged += (_, _) => Refresh();
             Refresh();
             var result = await ShowDialogAsync(dialog);
-            if (exiting) return;
+            if (!CanPresent(generation)) return;
+            preferred = (list.SelectedItem as ContactProfile)?.Id;
             if (review.HasValue) { await ManageCommitments(db, null, review); return; }
             if (pairProfile != null) { await PairProfilesAsync(pairProfile, db); continue; }
             if (reviewProfile != null) { await CrossCallReviewAsync(db, reviewProfile); return; }

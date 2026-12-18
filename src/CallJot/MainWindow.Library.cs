@@ -347,17 +347,19 @@ public sealed partial class MainWindow
         var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = action != null };
         menu.Items.Add(item);
         if (action == null) return;
-        item.Click += async (_, _) =>
+        item.Click += (_, _) => RunLibraryAction(action);
+    }
+
+    private async void RunLibraryAction(Func<Task> action)
+    {
+        if (exiting || shielded || !Nav.IsEnabled) return;
+        Nav.IsEnabled = false;
+        try { await action(); }
+        catch (Exception error) when (LibraryError(error))
         {
-            if (exiting || shielded || !Nav.IsEnabled) return;
-            Nav.IsEnabled = false;
-            try { await action(); }
-            catch (Exception error) when (LibraryError(error))
-            {
-                if (!exiting && !shielded) ShowError("资料库操作失败 · " + error.Message);
-            }
-            finally { if (!exiting) Nav.IsEnabled = true; }
-        };
+            if (!exiting && !shielded) ShowError((current.Settings.English ? "Library error · " : "资料库操作失败 · ") + error.Message);
+        }
+        finally { if (!exiting) Nav.IsEnabled = true; }
     }
 
     // Exit waits for writes, never for a user to dismiss a picker or dialog.

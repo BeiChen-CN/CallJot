@@ -110,11 +110,18 @@ public sealed partial class MainWindow
         {
             shortcuts.Apply(settings);
             appliedShortcuts = settings;
-            ToolTipService.SetToolTip(PaletteButton, settings.Palette == System.Windows.Forms.Keys.None ? "命令面板" :
-                $"命令面板 · {ShortcutSettings.Modifiers[settings.Palette & System.Windows.Forms.Keys.Modifiers]} + {ShortcutSettings.KeyNames[settings.Palette & System.Windows.Forms.Keys.KeyCode]}");
-            ShortcutStatus.Text = settings.Enabled ? "已启用" : "未启用";
+            ShortcutLabels(settings, current.Settings.English);
         }
         catch (InvalidOperationException error) { ShortcutStatus.Text = error.Message; }
+    }
+
+    private void ShortcutLabels(ShortcutSettings settings, bool en)
+    {
+        string name = en ? "Command palette" : "命令面板";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PaletteButton, name);
+        ToolTipService.SetToolTip(PaletteButton, settings.Palette == System.Windows.Forms.Keys.None ? name :
+            $"{name} · {ShortcutSettings.Modifiers[settings.Palette & System.Windows.Forms.Keys.Modifiers]} + {ShortcutSettings.KeyNames[settings.Palette & System.Windows.Forms.Keys.KeyCode]}");
+        ShortcutStatus.Text = en ? settings.Enabled ? "Enabled" : "Disabled" : settings.Enabled ? "已启用" : "未启用";
     }
 
     private async void EditShortcuts(object sender, RoutedEventArgs args)
@@ -125,7 +132,10 @@ public sealed partial class MainWindow
         {
             shortcuts.Apply(dialog.Value);
             if (!await Configure(current.Settings with { Shortcuts = dialog.Value }))
-                ShortcutStatus.Text = "设置未保存";
+            {
+                shortcuts.Apply(current.Settings.Shortcuts);
+                ShortcutStatus.Text = current.Settings.English ? "Changes not saved" : "设置未保存";
+            }
         }
         catch (InvalidOperationException e) { ShowError(e.Message); }
     }

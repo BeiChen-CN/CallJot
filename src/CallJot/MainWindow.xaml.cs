@@ -795,6 +795,7 @@ public sealed partial class MainWindow : Window
         Root.Language = english ? "en-US" : "zh-CN";
         UpdatePrivacyLabel(english);
         UpdateRecentLabels(english);
+        if (appliedShortcuts != null) ShortcutLabels(appliedShortcuts, english);
         RecentLabel.Text = english ? "Recent recordings" : "最近录制";
         ReminderLabel.Text = english ? "Ask to record" : "接通时提醒录音";
         ViewAllLabel.Text = english ? "View all" : "查看全部";
