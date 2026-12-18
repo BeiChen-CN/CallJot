@@ -7,7 +7,22 @@ namespace CallJot.Transcription;
 // Anonymous, per-recording clusters. Features never leave the operation or identify a person.
 internal static class SpeakerGroups
 {
-    private sealed record Cluster(int Number, float[] Center);
+    private sealed record Cluster(string Label, float[] Center);
+    private const int MaxGroups = 8;
+    private const double MatchDistance = .12, SeparateDistance = .3;
+    private static readonly float[] Window = Enumerable.Range(0, 512).Select(i => (float)FastFourierTransform.HammingWindow(i, 512)).ToArray();
+
+    private static double Distance(float[] a, float[] b)
+    {
+        double error = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            double difference = a[i] - b[i];
+            error += difference * difference;
+        }
+        return error;
+    }
+
     internal static Dictionary<Guid, string> Analyze(RecordingFile file, TranscriptVersion version, CancellationToken token)
     {
         TranscriptQueue.VerifyFile(file);
@@ -16,6 +31,8 @@ internal static class SpeakerGroups
         using var source = TranscriptionAudio.Open(file.Path);
         var result = new Dictionary<Guid, string>();
         var groups = new List<Cluster>();
+        var uncertain = new List<(Guid Id, float[] Center)>(MaxGroups);
+        var frame = new Complex[Window.Length];
         var ordered = version.Lines.OrderBy(l => l.StartMs).ToArray();
         long latest = -1;
         float[] samples = new float[16000 * 6];
@@ -37,31 +54,53 @@ internal static class SpeakerGroups
                 if (read == 0) break;
                 n += read;
             }
-            var spectrum = Features(samples.AsSpan(0, n));
+            var spectrum = Features(samples.AsSpan(0, n), frame);
             if (spectrum == null) continue;
             double distance = double.MaxValue;
             Cluster? best = null;
             foreach (var group in groups)
             {
-                double error = 0;
-                for (int j = 0; j < spectrum.Length; j++) error += Math.Pow(spectrum[j] - group.Center[j], 2);
+                double error = Distance(spectrum, group.Center);
                 if (error < distance) { best = group; distance = error; }
             }
-            if (distance > .3 && groups.Count < 8)
+            if (distance <= MatchDistance && best != null)
             {
-                best = new(groups.Count + 1, spectrum);
-                groups.Add(best);
+                result[line.Id] = best.Label;
+                continue;
             }
-            else if (distance > .12 || best == null) continue;
-            result[line.Id] = $"说话人 {best.Number}";
+            if (groups.Count >= MaxGroups) continue;
+            // A borderline segment stays unknown unless another non-overlapping segment is
+            // much closer to it than to any established cluster. Keep only bounded, call-local evidence.
+            int peer = -1;
+            double closest = MatchDistance / 3;
+            for (int j = 0; j < uncertain.Count; j++)
+            {
+                double error = Distance(spectrum, uncertain[j].Center);
+                if (error < closest) { peer = j; closest = error; }
+            }
+            if (peer < 0 && distance <= SeparateDistance)
+            {
+                if (uncertain.Count == MaxGroups) uncertain.RemoveAt(0);
+                uncertain.Add((line.Id, spectrum));
+                continue;
+            }
+            var groupLabel = $"说话人 {groups.Count + 1}";
+            if (peer >= 0)
+            {
+                var previous = uncertain[peer];
+                result[previous.Id] = groupLabel;
+                for (int j = 0; j < spectrum.Length; j++) spectrum[j] = (spectrum[j] + previous.Center[j]) * .5f;
+                uncertain.RemoveAt(peer);
+            }
+            groups.Add(new(groupLabel, spectrum));
+            result[line.Id] = groupLabel;
         }
         return result;
     }
 
-    private static float[]? Features(ReadOnlySpan<float> samples)
+    private static float[]? Features(ReadOnlySpan<float> samples, Complex[] frame)
     {
-        const int size = 512;
-        var frame = new Complex[size];
+        int size = frame.Length;
         var bins = new float[28];
         int voiced = 0;
         for (int start = 0; start + size <= samples.Length; start += 256)
@@ -71,7 +110,7 @@ internal static class SpeakerGroups
             {
                 float sample = samples[start + i];
                 power += sample * sample;
-                frame[i].X = sample * (float)FastFourierTransform.HammingWindow(i, size);
+                frame[i].X = sample * Window[i];
                 frame[i].Y = 0;
             }
             if (power < .0001 * size) continue;

@@ -186,6 +186,35 @@ public class LocalTimelineTests
     }
 
     [TestMethod]
+    public void ASecondIndependentIntervalCanResolveAnUncertainVoiceButOverlapsCannot()
+    {
+        var path = Path.Combine(directory.FullName, "mixed.wav");
+        using (var writer = new WaveFileWriter(path, new WaveFormat(16000, 16, 1)))
+        {
+            var samples = new float[4 * 16000];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                double angle = 2 * Math.PI * i / 16000;
+                // Both tones sit at the same offset within their six-bin spectral bands.
+                samples[i] = (float)(.3 * Math.Sin(312.5 * angle) + (i / 16000 % 2 == 0 ? 0 : .15 * Math.Sin(1250 * angle)));
+            }
+            writer.WriteSamples(samples, 0, samples.Length);
+        }
+        var file = CallJot.Storage.RecordingStore.Read(new FileInfo(path));
+        var lines = Enumerable.Range(0, 4).Select(i => new TranscriptLine(i * 1000, (i + 1) * 1000, $"句{i}", SpeechChannel.Mixed, TimingPrecision.Segment)).ToArray();
+        var draft = new TranscriptVersion(Guid.NewGuid(), file.RecordingId, file.MediaId, DateTimeOffset.UtcNow, "Base", "", lines);
+        var once = SpeakerGroups.Analyze(file, draft with { Lines = lines[..3] }, default);
+        Assert.AreEqual("未知", once[lines[1].Id]);
+        var overlap = lines[3] with { Id = Guid.NewGuid(), StartMs = 3100, DisplayName = "手动标注" };
+        var uncertain = SpeakerGroups.Analyze(file, draft with { Lines = [.. lines, overlap] }, default);
+        Assert.AreEqual("未知", uncertain[lines[1].Id]);
+        Assert.AreEqual("未知", uncertain[lines[3].Id]);
+        Assert.IsFalse(uncertain.ContainsKey(overlap.Id));
+        var result = SpeakerGroups.Analyze(file, draft, default);
+        CollectionAssert.AreEqual(new[] { "说话人 1", "说话人 2", "说话人 1", "说话人 2" }, lines.Select(l => result[l.Id]).ToArray());
+    }
+
+    [TestMethod]
     public async Task EnglishTranslationPreservesOriginalSpeakerTimingAndSilentIntervals()
     {
         string path = Stereo(16000, i => i < 16000 ? 10000 : 0, _ => 0);
