@@ -17,6 +17,7 @@ internal sealed class ModelLibraryDialog : ContentDialog
     private readonly Button remove = new() { Content = "移除本机模型" };
     internal bool Removing { get; private set; }
     internal bool ConfigureBackend { get; private set; }
+    internal bool ConfigureChineseEngine { get; private set; }
     private readonly WhisperModel active;
     private readonly ModelLibrary library;
 
@@ -46,7 +47,9 @@ internal sealed class ModelLibraryDialog : ContentDialog
         panel.Children.Add(suggestion);
         var accelerator = new Button { Content = "推理后端 · " + (library.Preferred?.Name ?? "CPU") };
         accelerator.Click += (_, _) => { ConfigureBackend = true; Hide(); };
-        panel.Children.Add(accelerator);
+        var chineseEngine = new Button { Content = "中文引擎 · " + (new SherpaAsrEngine(library.DataDirectory).Active?.Name ?? "未启用（使用 Whisper）") };
+        chineseEngine.Click += (_, _) => { ConfigureChineseEngine = true; Hide(); };
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { accelerator, chineseEngine } });
         var devices = string.Join("\n", hardware.Devices.GroupBy(d => d).Select(group =>
         {
             var d = group.Key;

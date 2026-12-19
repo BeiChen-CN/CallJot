@@ -9,18 +9,27 @@ internal static class SpeakerGroups
 {
     private sealed record Cluster(string Label, float[] Center);
     private const int MaxGroups = 8;
-    private const double MatchDistance = .12, SeparateDistance = .3;
+    private const double MatchDistance = .08, SeparateDistance = .20;
     private static readonly float[] Window = Enumerable.Range(0, 512).Select(i => (float)FastFourierTransform.HammingWindow(i, 512)).ToArray();
 
     private static double Distance(float[] a, float[] b)
     {
-        double error = 0;
-        for (int i = 0; i < a.Length; i++)
+        double dot = 0;
+        for (int i = 0; i < a.Length; i++) dot += (double)a[i] * b[i];
+        return Math.Clamp(1.0 - dot, 0.0, 2.0);
+    }
+
+    private static void UpdateCenter(float[] center, float[] sample, float weight)
+    {
+        float normSq = 0;
+        for (int i = 0; i < center.Length; i++)
         {
-            double difference = a[i] - b[i];
-            error += difference * difference;
+            center[i] = center[i] * (1f - weight) + sample[i] * weight;
+            normSq += center[i] * center[i];
         }
-        return error;
+        float norm = MathF.Sqrt(normSq);
+        if (norm > .00001f)
+            for (int i = 0; i < center.Length; i++) center[i] /= norm;
     }
 
     internal static Dictionary<Guid, string> Analyze(RecordingFile file, TranscriptVersion version, CancellationToken token)
@@ -65,6 +74,7 @@ internal static class SpeakerGroups
             }
             if (distance <= MatchDistance && best != null)
             {
+                if (distance <= MatchDistance * .6) UpdateCenter(best.Center, spectrum, .2f);
                 result[line.Id] = best.Label;
                 continue;
             }
@@ -119,10 +129,13 @@ internal static class SpeakerGroups
             for (int i = 3; i < 171; i++)
             {
                 float amplitude = MathF.Sqrt(frame[i].X * frame[i].X + frame[i].Y * frame[i].Y);
-                bins[(i - 3) / 6] += amplitude / (float)Math.Sqrt(power);
+                float normalized = amplitude / (float)Math.Sqrt(power);
+                bins[(i - 3) / 6] += MathF.Log(1f + normalized * 10f);
             }
         }
         if (voiced < 25) return null;
+        float mean = bins.Sum() / bins.Length;
+        for (int i = 0; i < bins.Length; i++) bins[i] -= mean;
         float norm = MathF.Sqrt(bins.Sum(value => value * value));
         if (norm < .00001f) return null;
         for (int i = 0; i < bins.Length; i++) bins[i] /= norm;

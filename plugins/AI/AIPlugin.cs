@@ -19,16 +19,18 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     private bool shuttingDown;
     private readonly IPluginServices services;
     private readonly ModelLibrary models;
+    private readonly SherpaAsrEngine sherpa;
     private int stage;
     private readonly TranscriptionControl control = new();
     public event Action<RecordingFile, Guid>? Completed;
     public Task<Dictionary<Guid, string>> GroupAsync(RecordingFile file, TranscriptVersion version, CancellationToken token) =>
         Task.Run(() => SpeakerGroups.Analyze(file, version, token), token);
-    public SpeechCapabilities? Negotiate(SpeechFeatures required) => models.Negotiate(required);
+    public SpeechCapabilities? Negotiate(SpeechFeatures required) =>
+        sherpa.Negotiate(required) ?? models.Negotiate(required);
 
     public Task RecognizeAsync(IAsyncEnumerable<float[]> mono16Khz, IProgress<string> display, CancellationToken token)
     {
-        bool bilingual = settings.BilingualCaptions && Negotiate(SpeechFeatures.EnglishTranslation) != null;
+        bool bilingual = settings.BilingualCaptions && models.Negotiate(SpeechFeatures.EnglishTranslation) != null;
         return new LocalTranscriber(models).CaptionAsync(mono16Khz, display, token, bilingual);
     }
 
@@ -37,6 +39,8 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
         token.ThrowIfCancellationRequested();
         if (current != null || control.Recording || shuttingDown) throw new InvalidOperationException("请先等待当前录制或转写任务结束。");
         TranscriptQueue.VerifyFile(file);
+        if (sherpa.Active != null && sherpa.RuntimeInstalled && sherpa.ModelInstalled(sherpa.Active))
+            return Task.Run(() => sherpa.RecognizeIntervalAsync(file.Path, line, token), token);
         return Task.Run(() => new LocalTranscriber(models).RecognizeIntervalAsync(file.Path, line, token), token);
     }
 
@@ -84,6 +88,7 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
     {
         this.services = services;
         models = new(services.DataDirectory, AppContext.BaseDirectory);
+        sherpa = new(services.DataDirectory);
     }
 
     public FrameworkElement View => workspace.View;
@@ -190,6 +195,11 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
             await SelectBackendAsync(token);
             return false;
         }
+        if (chooser.ConfigureChineseEngine)
+        {
+            await ConfigureChineseEngineAsync(token);
+            return false;
+        }
         if (chooser.Removing)
         {
             var selected = chooser.Model;
@@ -228,11 +238,94 @@ internal sealed partial class AIPlugin : IAiPlugin, IAutomaticTranscriber, IBack
             workspace.Status($"{action} {model.Name} · {WhisperModel.FormatSize(bytes)} / {model.Size} · {percent}%", percent);
         });
         await Task.Run(() => models.UseAsync(model, download, mirror, local, progress, token), token);
+        sherpa.Select(null);
         stage++;
         token.ThrowIfCancellationRequested();
         RefreshModel();
         workspace.Status($"{label} 校验通过，已设为本地转写模型");
         return true;
+    }
+
+    private async Task ConfigureChineseEngineAsync(CancellationToken token)
+    {
+        var choices = new ComboBox { Header = "中文识别引擎（sherpa-onnx）", HorizontalAlignment = HorizontalAlignment.Stretch };
+        choices.Items.Add("不使用（继续使用 Whisper）");
+        foreach (var item in SherpaAsrModel.All)
+            choices.Items.Add($"{item.Name} · {(sherpa.ModelInstalled(item) ? "已导入" : "未导入")}");
+        choices.SelectedIndex = sherpa.Active is { } cur
+            ? 1 + SherpaAsrModel.All.ToList().FindIndex(m => m.Id == cur.Id) : 0;
+        var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 390 };
+        var runtimeStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 390,
+            Text = sherpa.RuntimeInstalled ? $"运行库已导入：{sherpa.RuntimeFolder}" : "未导入 sherpa-onnx-offline.exe 运行目录。" };
+        var importRuntime = new Button { Content = "导入运行目录" };
+        var importModel = new Button { Content = "导入模型目录" };
+        var removeModel = new Button { Content = "移除所选模型" };
+        bool pickRuntime = false, pickModel = false, doRemove = false;
+        SherpaAsrModel? SelectedModel() => choices.SelectedIndex > 0 ? SherpaAsrModel.All[choices.SelectedIndex - 1] : null;
+        void UpdateDetail()
+        {
+            var m = SelectedModel();
+            importModel.IsEnabled = m != null;
+            removeModel.IsEnabled = m != null && sherpa.ModelInstalled(m);
+            detail.Text = m == null
+                ? "使用内置 Whisper 进行本地转写与实时字幕。"
+                : $"{m.Note}\n许可：{m.License}\n来源：{m.SourceUrl}\n状态：{(sherpa.ModelInstalled(m) ? "模型已校验导入" : "待导入 model.int8.onnx / model.onnx 与 tokens.txt")}";
+        }
+        choices.SelectionChanged += (_, _) => UpdateDetail();
+        UpdateDetail();
+        var dialog = new ContentDialog
+        {
+            Title = "中文识别引擎（SenseVoice / FunASR）",
+            PrimaryButtonText = "启用所选引擎",
+            CloseButtonText = "取消",
+            Content = new StackPanel
+            {
+                Spacing = 10,
+                MinWidth = 370,
+                Children = { choices, detail, runtimeStatus, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { importRuntime, importModel, removeModel } } }
+            }
+        };
+        importRuntime.Click += (_, _) => { pickRuntime = true; dialog.Hide(); };
+        importModel.Click += (_, _) => { pickModel = true; dialog.Hide(); };
+        removeModel.Click += (_, _) => { doRemove = true; dialog.Hide(); };
+        var result = await ShowAsync(dialog, token);
+        var chosen = SelectedModel();
+        if (pickRuntime)
+        {
+            var access = PluginAccess.Capture(services);
+            var folderPicker = new Windows.Storage.Pickers.FolderPicker();
+            folderPicker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
+            var picked = await folderPicker.PickSingleFolderAsync().AsTask(token);
+            if (picked == null || !access.Active) return;
+            await Task.Run(() => sherpa.ImportRuntime(picked.Path, token), token);
+            workspace.Status("已导入并校验 sherpa-onnx 运行目录");
+            return;
+        }
+        if (pickModel && chosen != null)
+        {
+            var access = PluginAccess.Capture(services);
+            var folderPicker = new Windows.Storage.Pickers.FolderPicker();
+            folderPicker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
+            var picked = await folderPicker.PickSingleFolderAsync().AsTask(token);
+            if (picked == null || !access.Active) return;
+            await Task.Run(() => sherpa.ImportModel(chosen, picked.Path, token), token);
+            workspace.Status($"已导入并校验 {chosen.Name}");
+            return;
+        }
+        if (doRemove && chosen != null)
+        {
+            sherpa.RemoveModel(chosen);
+            workspace.Status($"已移除 {chosen.Name}");
+            return;
+        }
+        if (result != ContentDialogResult.Primary) return;
+        if (chosen != null && (!sherpa.RuntimeInstalled || !sherpa.ModelInstalled(chosen)))
+            throw new InvalidOperationException("请先导入 sherpa-onnx 运行目录和所选模型目录。");
+        sherpa.Select(chosen);
+        RefreshModel();
+        workspace.Status(chosen == null ? "已切换回 Whisper 本地转写" : $"已启用中文识别引擎 · {chosen.Name}");
     }
 
     private async Task<ContentDialogResult> ShowAsync(ContentDialog popup, CancellationToken token)

@@ -163,16 +163,25 @@ public sealed partial class MainWindow
             else
             {
                 var question = new TextBox { Header = "问题或关键词", MaxLength = 220 };
-                var semantic = new CheckBox { Content = "使用本机 Ollama 嵌入模型" };
+                var semantic = new CheckBox { Content = "使用本机 Ollama 嵌入模型（缓存至本机 SQLite）" };
                 var model = new TextBox { Header = "本机已安装的模型", Text = "bge-m3", IsEnabled = false };
+                int cachedCount = LocalReviewIndex.VectorCount(db);
+                var cacheHint = LibraryText($"当前已缓存 {cachedCount} 条本机向量；受保护、隐藏、回收或加密的通话会自动失效并清除。");
+                var clearCache = new Button { Content = "清除向量缓存", IsEnabled = cachedCount > 0 };
+                clearCache.Click += (_, _) =>
+                {
+                    int removed = LocalReviewIndex.ClearVectors(db);
+                    clearCache.IsEnabled = false;
+                    cacheHint.Text = $"已清除 {removed} 条本机向量缓存。";
+                };
                 semantic.Click += (_, _) => model.IsEnabled = semantic.IsChecked == true;
                 if (await ShowDialogAsync(new ContentDialog { Title = "询问所选通话", Content = new StackPanel { Width = 380, Spacing = 10,
-                    Children = { question, semantic, model, LibraryText("语义模式会把问题和所选转写分句发送至 127.0.0.1:11434。请确认模型在本机运行。向量仅用于本次查询。模型不可用时改用关键词。") } },
+                    Children = { question, semantic, model, cacheHint, clearCache, LibraryText("语义模式会把问题和未缓存的转写分句发送至 127.0.0.1:11434。模型不可用时改用关键词。") } },
                     PrimaryButtonText = "检索", CloseButtonText = "取消" }) != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(question.Text)) return;
                 string search = question.Text;
                 try
                 {
-                    citations = semantic.IsChecked == true ? await LocalReviewIndex.AskAsync(calls, search, model.Text.Trim(), cancel.Token)
+                    citations = semantic.IsChecked == true ? await LocalReviewIndex.AskAsync(calls, search, model.Text.Trim(), cancel.Token, database: db)
                         : await Task.Run(() => CallReview.Ask(calls, search), cancel.Token);
                 }
                 catch (Exception e) when (e is HttpRequestException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException ||

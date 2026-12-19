@@ -816,6 +816,45 @@ public sealed partial class MainWindow : Window
         GuideButton.Content = english ? "Setup guide" : "录制引导";
         TrialButton.Content = english ? "Check devices" : "检测设备";
         TrialHeading.Text = english ? "Device check and test recording" : "设备检测与试录";
+        // Header actions & accessibility names
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PaletteButton, english ? "Command palette" : "命令面板");
+        ToolTipService.SetToolTip(PaletteButton, english ? "Command palette (Ctrl+K)" : "命令面板 (Ctrl+K)");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShieldButton, english ? "Privacy mode" : "隐私模式");
+        ToolTipService.SetToolTip(ShieldButton, english ? "Privacy mode" : "隐私模式");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WindowModes, english ? "Window mode" : "窗口模式");
+        ToolTipService.SetToolTip(WindowModes, english ? "Window mode" : "窗口模式");
+        RestoreWindow.Content = english ? "Restore" : "还原";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RestoreWindow, english ? "Restore window" : "还原窗口");
+        // Library search & filters
+        Search.PlaceholderText = english ? "Search recordings, contacts, transcripts" : "搜索录制、联系人、逐字稿";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Search, english ? "Search recordings and content" : "搜索录制和内容");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Filter, english ? "Recording status filter" : "录制状态");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SortOrder, english ? "Sort recordings" : "录制排序");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LabelFilters, english ? "Combined filters" : "组合筛选");
+        ToolTipService.SetToolTip(LabelFilters, english ? "Combined filters" : "组合筛选");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SwitchView, english ? "Switch library view" : "切换视图");
+        // Plugins & About actions
+        PluginHint.Text = english ? "Only install updates that pass signature and compatibility checks." : "只安装通过签名与兼容性验证的更新。";
+        UpdatePlugins.Content = english ? "Update all plugins" : "更新全部插件";
+        CheckUpdates.Content = english ? "Check for updates" : "检查更新";
+        CheckRules.Content = english ? "Check rules" : "检查规则";
+        ResetRules.Content = english ? "Reset bundled rules" : "回退随附规则";
+        CopyEnvironment.Content = english ? "Copy environment info" : "复制环境信息";
+        // Settings controls
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(StartupToggle, english ? "Launch to tray at sign-in" : "开机自启动至托盘");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Offline, english ? "Full offline mode" : "完全离线模式");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Devices, english ? "Microphone" : "麦克风");
+        Choose.Content = english ? "Choose folder" : "选择目录";
+        EditProfile.Content = english ? "Recording options" : "录制设置";
+        SourceButton.Content = english ? "Manage sources" : "管理来源";
+        PreviewConfirmation.Content = english ? "Preview" : "预览";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewConfirmation, english ? "Preview recording confirmation" : "预览录制确认窗口");
+        PreviewIsland.Content = english ? "Preview" : "预览";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewIsland, english ? "Preview recording island" : "预览录制灵动岛");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SettingsReminder, english ? "Ask to record when a call connects" : "接通时提醒录音");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FindSentence, english ? "Find in transcript" : "在稿内查找");
+        FindSentence.PlaceholderText = english ? "Find in transcript" : "在稿内查找";
+        FollowPlayback.Content = english ? "Follow playback" : "跟随播放";
     }
 
     private async void LanguageChanged(object sender, SelectionChangedEventArgs args)

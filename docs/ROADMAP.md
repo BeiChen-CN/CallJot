@@ -1,6 +1,6 @@
 # 声笺 CallJot · 200 项功能开发计划书
 
-**状态**　已批准，按批次开发中　｜　**基线**　[v1.2.0](https://github.com/BeiChen-CN/CallJot/releases/tag/v1.2.0)　｜　**范围**　200 项，25 批，5 个优先级
+**状态**　核心功能已交付于 [v1.6.0](https://github.com/BeiChen-CN/CallJot/releases/tag/v1.6.0) 并持续完善　｜　**基线**　[v1.2.0](https://github.com/BeiChen-CN/CallJot/releases/tag/v1.2.0)　｜　**范围**　200 项，25 批，5 个优先级
 
 ## 交付目标与执行规则
 
@@ -309,7 +309,7 @@
 | SenseVoiceSmall，2024-07-17 | 1.133 秒 | 0.244 秒 | 356 MiB | 词元时码，首个约 0.18 秒 |
 | WSChuan-ASR Paraformer-large-Chuan，2025-10-07 | 2.157 秒 | 0.201 秒 | 358 MiB | 该模型未返回词元时码 |
 
-[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 权重遵循阿里巴巴 [FunASR 模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)，要求保留来源、作者与模型名称。[川话微调版 Paraformer](https://huggingface.co/ASLP-lab/WSChuan-ASR) 模型卡标注 Apache-2.0，不能将此结果外推到所有 FunASR 模型。评估使用 [k2-fsa 发布的 ONNX 转换包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)，按发布摘要校验。两套权重均不随安装包分发。
+[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 权重遵循阿里巴巴 [FunASR 模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)，要求保留来源、作者与模型名称。[川话微调版 Paraformer](https://huggingface.co/ASLP-lab/WSChuan-ASR) 模型卡标注 Apache-2.0，不能将此结果外推到所有 FunASR 模型。评估使用 [k2-fsa 发布的 ONNX 转换包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)，按发布摘要校验。两套权重均不随安装包分发。现已接入可选的 `sherpa-onnx` 进程隔离引擎，支持校验导入运行目录与模型目录、按需切换和取消。
 
 Vulkan 和 CUDA 13 均已在本机 Whisper Base 上完成合成普通话转写和暂停恢复。RTX 5070 Ti Laptop 上，CUDA 13 使用仅对测试进程可见的运行库，已验证取消、缺依赖回退和显存预留。驱动报告可用 8.07 GiB 时，预留 12 GiB 后实际由 CPU 完成转写，重置为 0 后再次由 CUDA 完成。未强行耗尽桌面显存，原生驱动在分配过程中发生内存不足仍有风险。安装包不分发 NVIDIA 运行库。
 
@@ -505,7 +505,7 @@ Vulkan 和 CUDA 13 均已在本机 Whisper Base 上完成合成普通话转写�
 
 ### B22 · 跨通话知识与回顾
 
-**进度**　按用户选择即时生成回顾，不在本地持久化跨通话向量。已验证关联、取消、保护、隐藏、回收和删除后的范围变化，以及跨午夜时长、不同币种、章节和书签去重。WinUI 完全离线模式下，使用本机 Ollama BGE-M3 查询“哪个城市举行会议”可定位到合成样本中的“今天下午三点在北京开会”。指定不存在的模型时，可按“北京”检索并回听。单个样本无法衡量检索准确率，真实账号回顾待验收。
+**进度**　跨通话向量已升级为按 `(version_id, line_id, model, text_hash)` 持久化缓存至本机 SQLite（支持 `ON DELETE CASCADE` 自动清理、受保护/隐藏/回收/加密通话自动失效与手动清除缓存）。已验证关联、取消、保护、隐藏、回收和删除后的范围变化，以及跨午夜时长、不同币种、章节和书签去重。WinUI 完全离线模式下，使用本机 Ollama BGE-M3 查询“哪个城市举行会议”可定位到合成样本中的“今天下午三点在北京开会”。指定不存在的模型时，可按“北京”检索并回听。单个样本无法衡量检索准确率，真实账号回顾待验收。
 
 日报和周报已通过重启后切换、删除版本的界面验证。保护、隐藏、回收或解除关联时撤回整份相关报告。合成联系人在中英文确认窗中可显示两次通话的未决事项和不同期限提示，修改联系人后立即清空。
 
@@ -533,7 +533,7 @@ Vulkan 和 CUDA 13 均已在本机 Whisper Base 上完成合成普通话转写�
 
 ### B23 · 跨平台、画面与语言扩展
 
-**进度**　Windows OCR 已识别合成编号并从搜索结果定位到截图。中文到英文的 Whisper Base 实测出现时间误译，需在保存前逐句核对。Discord、Teams 规则仅覆盖受控信号；飞书和 Notion 的受控 HTTP 测试包括拒绝访问、离线和响应丢失后的重复保护，尚未获得真实账号验收。详见[支持范围](../README.md#通讯与语言支持)。
+**进度**　Windows OCR 已识别合成编号并从搜索结果定位到截图。中文到英文的 Whisper Base 实测出现时间误译，需在保存前逐句核对。Discord、Teams 规则仅覆盖受控信号；飞书和 Notion 的受控 HTTP 测试包括拒绝访问、离线和响应丢失后的重复保护，尚未获得真实账号验收。详见[兼容性与数据边界](../README.md#兼容性与数据边界)。
 
 **关键前提**　B11、B18、B19、B20、B21
 

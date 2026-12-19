@@ -36,6 +36,8 @@ internal sealed partial class AIPlugin
                 CanDragItems = true, AllowDrop = true, MaxHeight = 300, SelectedIndex = 0 };
             var up = new Button { Content = "上移" };
             var down = new Button { Content = "下移" };
+            var top = new Button { Content = "置顶" };
+            var bottom = new Button { Content = "置底" };
             void Move(int delta)
             {
                 int index = list.SelectedIndex;
@@ -43,10 +45,21 @@ internal sealed partial class AIPlugin
                 items.Move(index, index + delta);
                 list.SelectedIndex = index + delta;
             }
+            void MoveTo(int target)
+            {
+                int index = list.SelectedIndex;
+                if (index < 0 || index == target || target < 0 || target >= items.Count) return;
+                items.Move(index, target);
+                list.SelectedIndex = target;
+            }
             up.Click += (_, _) => Move(-1);
             down.Click += (_, _) => Move(1);
-            var body = new StackPanel { Width = 375, Spacing = 10, Children = { list, new StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 8, Children = { up, down } } } };
-            var edit = new ContentDialog { Title = "拖动待处理任务排序", Content = body, PrimaryButtonText = "应用", CloseButtonText = "取消" };
+            top.Click += (_, _) => MoveTo(0);
+            bottom.Click += (_, _) => MoveTo(items.Count - 1);
+            var hint = new TextBlock { Text = $"共 {items.Count} 个待处理任务，可拖拽或使用按钮调整顺序。" };
+            var body = new StackPanel { Width = 390, Spacing = 10, Children = { hint, list,
+                new StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 8, Children = { top, up, down, bottom } } } };
+            var edit = new ContentDialog { Title = "调整待处理任务顺序", Content = body, PrimaryButtonText = "应用", CloseButtonText = "取消" };
             if (await ShowAsync(edit, current?.Token ?? default) == ContentDialogResult.Primary) queue.Reorder(items.Select(w => w.Job.Id).ToArray());
         }
         catch (OperationCanceledException) { }
@@ -133,7 +146,8 @@ internal sealed partial class AIPlugin
         workspace.Status($"{version.Created.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {version.Model}");
     }, showProgress: false);
 
-    private string ModelName(InferencePlan plan) => plan.Speech?.Model ?? $"Whisper {models.Selected.Name}";
+    private string ModelName(InferencePlan plan) => plan.Speech?.Model ??
+        (sherpa.Active is { } ch && sherpa.RuntimeInstalled && sherpa.ModelInstalled(ch) ? ch.Name : $"Whisper {models.Selected.Name}");
     private InferencePlan LocalOnly() => new(null, null, Hotwords.Prompt(Hotwords.Normalize(settings.Hotwords), ""), "")
         { Normalize = settings.NormalizeSpeech, Denoise = settings.DenoiseSpeech };
 
@@ -155,7 +169,8 @@ internal sealed partial class AIPlugin
         bool automatic = retry?.Automatic == true;
         var plan = PlanFor(automatic);
         if (retry != null) plan = TranscriptQueue.RetryPlan(files[0], plan, retry);
-        if (plan.Speech == null && !automatic && (models.Find(models.Selected) == null || models.IsInvalid(models.Selected)))
+        bool sherpaReady = sherpa.Active is { } ch && sherpa.RuntimeInstalled && sherpa.ModelInstalled(ch);
+        if (plan.Speech == null && !automatic && !sherpaReady && (models.Find(models.Selected) == null || models.IsInvalid(models.Selected)))
             if (!await ChooseModelAsync(token)) return;
         int skipped = 0;
         foreach (var file in files)
@@ -180,14 +195,17 @@ internal sealed partial class AIPlugin
         {
             workspace.PauseState(control);
             await control.WaitAsync(token);
-            bool parallel = settings.LocalConcurrency == 2 && queue.LocalReady && models.Preferred == null &&
+            bool sherpaReady = sherpa.Active != null && sherpa.RuntimeInstalled && sherpa.ModelInstalled(sherpa.Active);
+            int limit = Math.Clamp(settings.LocalConcurrency, 1, 4);
+            bool parallel = limit > 1 && queue.LocalReady && !sherpaReady && models.Preferred == null &&
                 Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary is Whisper.net.LibraryLoader.RuntimeLibrary.Cpu or Whisper.net.LibraryLoader.RuntimeLibrary.CpuNoAvx;
             if (queue.Next() is not { } work) return;
-            var second = parallel && queue.LocalReady ? queue.Next() : null;
+            var batch = new List<TranscriptQueue.Work>(parallel ? limit : 1) { work };
+            while (parallel && batch.Count < limit && queue.LocalReady && queue.Next() is { } extra) batch.Add(extra);
             try
             {
-                if (second == null) await ProcessOneAsync(work);
-                else await Task.WhenAll(ProcessOneAsync(work), ProcessOneAsync(second));
+                if (batch.Count == 1) await ProcessOneAsync(batch[0]);
+                else await Task.WhenAll(batch.Select(ProcessOneAsync));
             }
             finally { stage++; workspace.ClearSummaryPreview(); }
         }
@@ -289,9 +307,16 @@ internal sealed partial class AIPlugin
             }
             else
             {
-                var backend = ProgressFor<string>(token, message => { label += " · CPU"; workspace.Status(message); });
-                lines = await Task.Run(() => new LocalTranscriber(models).TranscribeTimelineAsync(file.Path, split, progress,
-                    token, plan.SpeechPrompt, backend.Report, checkpoints), token);
+                if (sherpa.Active != null && sherpa.RuntimeInstalled && sherpa.ModelInstalled(sherpa.Active))
+                {
+                    lines = await Task.Run(() => sherpa.TranscribeTimelineAsync(file.Path, split, progress, token, checkpoints), token);
+                }
+                else
+                {
+                    var backend = ProgressFor<string>(token, message => { label += " · CPU"; workspace.Status(message); });
+                    lines = await Task.Run(() => new LocalTranscriber(models).TranscribeTimelineAsync(file.Path, split, progress,
+                        token, plan.SpeechPrompt, backend.Report, checkpoints), token);
+                }
             }
         }
         await control.WaitAsync(token);

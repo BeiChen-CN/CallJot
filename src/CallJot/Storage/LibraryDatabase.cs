@@ -50,7 +50,14 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS legacy_imports(history_name TEXT PRIMARY KEY, outcome TEXT NOT NULL);
         """ + TranscriptSchema + SearchChanges + ReviewSchema + ReportSchema + OcrSchema + """
         CREATE TABLE IF NOT EXISTS queue_order(ordinal INTEGER PRIMARY KEY, job_id TEXT UNIQUE NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE);
-        PRAGMA user_version=3;
+        CREATE TABLE IF NOT EXISTS review_vectors(
+            version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE,
+            line_id TEXT NOT NULL,
+            model TEXT NOT NULL,
+            text_hash TEXT NOT NULL,
+            vector BLOB NOT NULL,
+            PRIMARY KEY(version_id, line_id, model));
+        PRAGMA user_version=4;
         """;
 
     internal SqliteConnection Open()
@@ -68,7 +75,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 using var transaction = db.BeginTransaction();
                 using var version = Sql(db, transaction, "PRAGMA user_version");
                 long previous = (long)version.ExecuteScalar()!;
-                if (previous > 3) throw new InvalidDataException("资料库版本较新，请升级声笺。");
+                if (previous > 4) throw new InvalidDataException("资料库版本较新，请升级声笺。");
                 Execute(db, transaction, Schema);
                 FinishSavedJobs(db, transaction);
                 if (previous < 3)

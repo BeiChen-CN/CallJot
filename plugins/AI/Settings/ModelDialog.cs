@@ -29,8 +29,9 @@ internal sealed class ModelDialog : ContentDialog
         speech.Children.Insert(3, denoise);
         var bilingual = new CheckBox { Content = "灵动岛双语字幕 · 原文与英文（本机）", IsChecked = settings.BilingualCaptions };
         speech.Children.Insert(4, bilingual);
-        var concurrency = new ComboBox { Header = "本地 CPU 任务并发上限", ItemsSource = new[] { "1 · 节省资源", "2 · 同时处理两份录音" },
-            SelectedIndex = settings.LocalConcurrency == 2 ? 1 : 0 };
+        var concurrency = new ComboBox { Header = "本地 CPU 任务并发上限",
+            ItemsSource = new[] { "1 · 节省资源", "2 · 均衡并发", "3 · 较高并发", "4 · 最大并发" },
+            SelectedIndex = Math.Clamp(settings.LocalConcurrency, 1, 4) - 1 };
         speech.Children.Add(concurrency);
         speech.Children.Add(new TextBlock { Text = "首次加载、加速后端和需要发送确认的任务依次执行。录制时暂停转写。", TextWrapping = TextWrapping.Wrap });
         var reserve = new NumberBox { Header = "CUDA 预留显存（MiB）", Minimum = 0, Maximum = 131072,
