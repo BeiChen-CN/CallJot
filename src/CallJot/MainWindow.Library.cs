@@ -77,22 +77,133 @@ public sealed partial class MainWindow
     }
 
     private LabelFilter labelFilter = new();
-    private static readonly int[] LabelPalette = [0, 0xD74556, 0xDA691F, 0xCCA10B, 0x259760, 0x347ACC, 0x9556C5];
+    private static readonly int[] LightLabelPalette = [0, 0xD74556, 0xDA691F, 0xB88900, 0x228E5B, 0x2D70BE, 0x8B4EC0];
+    private static readonly int[] DarkLabelPalette = [0, 0xFF7B89, 0xFFA15C, 0xF0C954, 0x5AD094, 0x6BB0FF, 0xC896F5];
 
     private static void RenderLabel(TextBlock label, int color)
     {
         string name = RecordingLabels.Colors[color];
         label.Text = Appearance.HighContrast ? $"[{name}]" : "●";
-        label.Foreground = Appearance.HighContrast ? DesktopWindow.Brush("TimerInk") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Appearance.Rgb(LabelPalette[color]));
+        var palette = Appearance.Dark ? DarkLabelPalette : LightLabelPalette;
+        label.Foreground = Appearance.HighContrast ? DesktopWindow.Brush("TimerInk") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Appearance.Rgb(palette[color]));
         AutomationProperties.SetName(label, name);
         ToolTipService.SetToolTip(label, name);
     }
 
     private void LabelChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
+        if (sender is not StackPanel panel) return;
         var file = args.NewValue switch { RecordingFile f => f, SearchRow row => row.File, _ => null };
-        sender.Visibility = file is { LabelColor: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        if (file is { LabelColor: > 0 }) RenderLabel((TextBlock)sender, file.LabelColor);
+        panel.Children.Clear();
+        if (file == null || (!file.Pinned && !file.Favorite && file.LabelColor <= 0))
+        {
+            panel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        panel.Visibility = Visibility.Visible;
+        if (file.LabelColor > 0)
+        {
+            var dot = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            RenderLabel(dot, file.LabelColor);
+            panel.Children.Add(dot);
+        }
+        if (file.Pinned)
+        {
+            string tip = current.Settings.English ? "Pinned" : "已置顶";
+            var pin = new FontIcon { Glyph = "\uE718", FontSize = 12, Foreground = DesktopWindow.Brush("Accent"), VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(pin, tip);
+            AutomationProperties.SetName(pin, tip);
+            panel.Children.Add(pin);
+        }
+        if (file.Favorite)
+        {
+            string tip = current.Settings.English ? "Favorite" : "已收藏";
+            var star = new FontIcon { Glyph = "\uE735", FontSize = 12, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Appearance.Rgb(Appearance.Dark ? 0xF0C954 : 0xB88900)), VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(star, tip);
+            AutomationProperties.SetName(star, tip);
+            panel.Children.Add(star);
+        }
+    }
+
+    private void MetaChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (sender is not StackPanel panel) return;
+        panel.Children.Clear();
+        if (args.NewValue is not RecordingFile file) { panel.Visibility = Visibility.Collapsed; return; }
+        panel.Visibility = Visibility.Visible;
+        bool en = current.Settings.English;
+        var parts = new List<string>();
+        if (file.Format.Length > 0) parts.Add(file.Format);
+        if (file.Source.Length > 0) parts.Add(file.Source);
+        if (file.Length.HasValue) parts.Add(file.Duration);
+        if (!file.Missing) parts.Add(file.Size);
+        if (file.SplitChannels == true) parts.Add(en ? "Split" : "双轨");
+        var meta = new TextBlock
+        {
+            Text = string.Join(" · ", parts),
+            FontSize = 12,
+            Foreground = DesktopWindow.Brush("Subtle"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(meta, FontNumeralAlignment.Tabular);
+        panel.Children.Add(meta);
+        if (file.Status != "已保存")
+        {
+            panel.Children.Add(new TextBlock { Text = "·", FontSize = 12, Foreground = DesktopWindow.Brush("Subtle"), VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(new TextBlock
+            {
+                Text = file.Status,
+                FontSize = 12,
+                Foreground = DesktopWindow.Brush(file.Status is "中断" or "不可读取" or "文件缺失" ? "Danger" : "Subtle"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        var tags = file.Tags.Split('、', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tags.Length > 0)
+        {
+            string tagText = string.Join("  ", tags.Take(2).Select(t => $"#{t}")) + (tags.Length > 2 ? $"  +{tags.Length - 2}" : "");
+            panel.Children.Add(new TextBlock
+            {
+                Text = tagText,
+                FontSize = 11.5,
+                Foreground = DesktopWindow.Brush("Subtle"),
+                Opacity = 0.8,
+                MaxWidth = 180,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+    }
+
+    private void TagsChanged(FrameworkElement sender, DataContextChangedEventArgs args) => MetaChanged(sender, args);
+
+    private void RefreshFilterChips()
+    {
+        ActiveFilters.Children.Clear();
+        if (!labelFilter.Active) { ActiveFilters.Visibility = Visibility.Collapsed; return; }
+        ActiveFilters.Visibility = Visibility.Visible;
+        void AddChip(string text, Action remove)
+        {
+            var close = new FontIcon { Glyph = "\uE711", FontSize = 10, Foreground = DesktopWindow.Brush("Accent") };
+            var chip = new Button
+            {
+                Padding = new(9, 2, 8, 2), MinHeight = 0, CornerRadius = new(12),
+                Background = DesktopWindow.Brush("Mint"), BorderBrush = DesktopWindow.Brush("Accent"), BorderThickness = new(1),
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { new TextBlock { Text = text, FontSize = 12, Foreground = DesktopWindow.Brush("Accent") }, close } }
+            };
+            chip.Click += (_, _) => { remove(); LabelFilters.IsChecked = labelFilter.Active; FilterFiles(); };
+            ActiveFilters.Children.Add(chip);
+        }
+        bool en = current.Settings.English;
+        if (labelFilter.Color >= 0) AddChip(RecordingLabels.Colors[labelFilter.Color], () => labelFilter = labelFilter with { Color = -1 });
+        if (labelFilter.Favorite) AddChip(en ? "Favorite" : "已收藏", () => labelFilter = labelFilter with { Favorite = false });
+        if (labelFilter.Pinned) AddChip(en ? "Pinned" : "已置顶", () => labelFilter = labelFilter with { Pinned = false });
+        if (labelFilter.Tag.Length > 0) AddChip(en ? $"Tag: {labelFilter.Tag}" : $"标签: {labelFilter.Tag}", () => labelFilter = labelFilter with { Tag = "" });
+        var clear = new Button { Padding = new(8, 2, 8, 2), MinHeight = 0, Style = (Style)Application.Current.Resources["QuietButton"], Content = new TextBlock { Text = en ? "Clear all" : "清除全部", FontSize = 12, Foreground = DesktopWindow.Brush("Subtle") } };
+        clear.Click += (_, _) => { labelFilter = new(); LabelFilters.IsChecked = false; FilterFiles(); };
+        ActiveFilters.Children.Add(clear);
+        Motion.Reveal(ActiveFilters, offset: 4);
     }
 
     private static ComboBox LabelColorPicker(int selected, bool filter)

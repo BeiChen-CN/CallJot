@@ -37,7 +37,8 @@ internal static class SourceLabel
 }
 
 internal sealed record WindowEvidence(bool CallWindow, bool HasTimer, bool Ready, string ClassName,
-    bool Video = false, string? Contact = null, string? ContactId = null, QqEvidence Evidence = QqEvidence.None)
+    bool Video = false, string? Contact = null, string? ContactId = null, QqEvidence Evidence = QqEvidence.None,
+    ContactConfidence Confidence = ContactConfidence.Unknown)
 {
     public override string ToString() => $"CallWindow={CallWindow} HasTimer={HasTimer} Ready={Ready} Video={Video}";
 }

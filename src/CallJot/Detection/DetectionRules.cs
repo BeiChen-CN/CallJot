@@ -20,8 +20,17 @@ internal sealed class DetectionRules
 
     private sealed record Definition(int Version, string[] CallWindowClasses, string[] TrayWindowClasses,
         string[] DurationClasses, string[] VideoViewClasses, string[] VideoActions, string[] CallerNameIds,
-        int ConfirmationSamples, int EndGraceSeconds, int StaleSeconds)
+        int ConfirmationSamples, int EndGraceSeconds, int StaleSeconds,
+        string? MinVersion = null, string? MaxVersion = null)
     {
+        internal bool Matches(Version? version)
+        {
+            if (version == null) return true;
+            if (MinVersion != null && (!System.Version.TryParse(MinVersion, out var min) || version < min)) return false;
+            if (MaxVersion != null && (!System.Version.TryParse(MaxVersion, out var max) || version > max)) return false;
+            return true;
+        }
+
         // Only literal Weixin call-control selectors. No process, window title or arbitrary UIA query.
         private static bool IsClass(string value)
         {
@@ -39,6 +48,7 @@ internal sealed class DetectionRules
 
         internal bool IsValid() => Version == 1 && ConfirmationSamples is >= 2 and <= 10 &&
             EndGraceSeconds is >= 1 and <= 10 && StaleSeconds is >= 1 and <= 60 &&
+            (MinVersion == null || VersionIsValid(MinVersion)) && (MaxVersion == null || VersionIsValid(MaxVersion)) &&
             ValidList(CallWindowClasses, IsWindow) && ValidList(TrayWindowClasses, IsWindow) &&
             !CallWindowClasses.Intersect(TrayWindowClasses, StringComparer.OrdinalIgnoreCase).Any() &&
             ValidList(DurationClasses, v => IsClass(v) && (v.Contains("Duration", StringComparison.OrdinalIgnoreCase) ||
@@ -48,7 +58,13 @@ internal sealed class DetectionRules
             ValidList(CallerNameIds, v => v.StartsWith("voip_", StringComparison.Ordinal) &&
                 v.Contains("name", StringComparison.OrdinalIgnoreCase) && v.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'));
 
+        private static bool VersionIsValid(string value) => System.Version.TryParse(value, out _);
         private static bool IsWindow(string value) => IsClass(value) && value.Contains("Window", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record ProfileSet(int Version, Definition[] Profiles)
+    {
+        internal bool IsValid() => Version == 2 && Profiles is { Length: >= 1 and <= 16 } && Profiles.All(p => p != null && p.IsValid());
     }
 
     private static readonly Definition Defaults = new(1, [CallDetector.WindowClass], [CallDetector.TrayClass],
@@ -107,9 +123,21 @@ internal sealed class DetectionRules
     internal static DetectionRules FromSigned(byte[] proof, Version? client, Func<string,string>? trust = null)
     {
         var release = ReleaseFeed.Verify(proof, trust);
-        if (client == null || release.WeixinClient != client || release.WeixinRules is not { } rules)
+        if (client == null || release.WeixinRules is not { } rules)
             throw new InvalidDataException("没有匹配当前微信版本的规则。请启动微信后再试。");
-        if (rules.GetRawText().Length > 16384 || rules.Deserialize<Definition>(Options) is not { } value || !value.IsValid())
+        if (rules.GetRawText().Length > 32768)
+            throw new InvalidDataException("识别规则无效。");
+        if (rules.TryGetProperty("version", out var v) && v.GetInt32() == 2)
+        {
+            var set = rules.Deserialize<ProfileSet>(Options);
+            if (set == null || !set.IsValid()) throw new InvalidDataException("识别规则无效。");
+            var matched = set.Profiles.FirstOrDefault(p => p.Matches(client))
+                ?? throw new InvalidDataException("没有匹配当前微信版本的规则。请启动微信后再试。");
+            return new(matched, $"签名规则 v{release.Version} · 微信 {client}");
+        }
+        if (release.WeixinClient != client)
+            throw new InvalidDataException("没有匹配当前微信版本的规则。请启动微信后再试。");
+        if (rules.Deserialize<Definition>(Options) is not { } value || !value.IsValid())
             throw new InvalidDataException("识别规则无效。");
         return new(value, $"签名规则 v{release.Version} · 微信 {client}");
     }
@@ -151,8 +179,17 @@ internal sealed class DetectionRules
         error = null;
         try
         {
-            using var stream = File.OpenRead(path);
-            if (stream.Length <= 16 * 1024 && JsonSerializer.Deserialize<Definition>(stream, Options) is { } rules && rules.IsValid())
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length > 32 * 1024) { error = "无效"; return null; }
+            using var doc = JsonDocument.Parse(bytes);
+            if (doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number && v.GetInt32() == 2)
+            {
+                if (JsonSerializer.Deserialize<ProfileSet>(bytes, Options) is { } set && set.IsValid())
+                    return set.Profiles.FirstOrDefault(p => p.Matches(RunningVersion())) ?? set.Profiles[0];
+                error = "无效";
+                return null;
+            }
+            if (bytes.Length <= 16 * 1024 && JsonSerializer.Deserialize<Definition>(bytes, Options) is { } rules && rules.IsValid())
                 return rules;
             error = "无效";
         }

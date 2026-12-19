@@ -150,7 +150,9 @@ public sealed partial class MainWindow
             var files = await Task.Run(() => RecoveryService.Scan(folder));
             if (exiting || version != recoveryScan) return;
             RecoveryNotice.Message = $"发现 {files.Length} 条未完成的录制";
-            RecoveryStatus.Text = files.Length == 0 ? "暂无待恢复项目" : RecoveryNotice.Message;
+            RecoveryStatus.Text = files.Length == 0
+                ? (current.Settings.English ? "No interrupted recordings" : "暂无待恢复项目")
+                : RecoveryNotice.Message;
             RecoveryNotice.IsOpen = files.Length > 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

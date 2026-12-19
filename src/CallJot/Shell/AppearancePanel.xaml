@@ -5,35 +5,36 @@
         <Border Style="{StaticResource Card}" Padding="20,14">
             <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="界面风格" Style="{StaticResource SectionHeading}" />
-                    <TextBlock x:Name="StyleName" Grid.Column="1" Foreground="{StaticResource Accent}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <TextBlock x:Name="StyleHeading" Text="界面风格" Style="{StaticResource SectionHeading}" FontSize="16" />
+                    <TextBlock x:Name="StyleName" Grid.Column="1" Foreground="{StaticResource Accent}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" />
                 </Grid>
-                <Grid x:Name="StyleChoices" ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8" />
+                <Grid x:Name="StyleChoices" ColumnDefinitions="*,*,*,*" ColumnSpacing="10" />
             </StackPanel>
         </Border>
         <Border Style="{StaticResource Card}" Padding="20,14">
             <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
-                    <Grid CornerRadius="8" Width="86" Height="56" Background="{StaticResource StudioFill}">
+                    <Grid CornerRadius="6" Width="80" Height="50" Background="{StaticResource MeterTrack}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                        <FontIcon x:Name="PhotoEmptyGlyph" Glyph="&#xE91B;" FontSize="18" Foreground="{StaticResource Subtle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <Image x:Name="PhotoPreview" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
                     </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="自定义背景" Style="{StaticResource SectionHeading}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="CustomBgHeading" Text="自定义背景" Style="{StaticResource SectionHeading}" FontSize="16" />
                         <TextBlock x:Name="PhotoName" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <Button Grid.Column="2" x:Name="PickPhotoButton" Click="PickPhoto" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE91B;" FontSize="15" />
+                            <FontIcon Glyph="&#xE91B;" FontSize="14" />
                             <TextBlock x:Name="PickPhotoLabel" Text="选择图片" />
                         </StackPanel>
                     </Button>
                     <Button Grid.Column="3" x:Name="RemovePhoto" Content="移除" AutomationProperties.Name="移除背景图片" Visibility="Collapsed" />
                 </Grid>
                 <Grid x:Name="PhotoOptions" ColumnDefinitions="Auto,*,48,Auto,Auto" ColumnSpacing="10" Visibility="Collapsed">
-                    <TextBlock VerticalAlignment="Center" Text="不透明度" />
+                    <TextBlock x:Name="PhotoOpacityLabel" VerticalAlignment="Center" Text="不透明度" />
                     <Slider x:Name="PhotoOpacity" Grid.Column="1" Minimum="0" Maximum="100" StepFrequency="1" AutomationProperties.Name="背景图片不透明度" />
                     <TextBlock x:Name="OpacityLabel" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" />
-                    <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="显示方式" />
+                    <TextBlock x:Name="PhotoFitLabel" Grid.Column="3" VerticalAlignment="Center" Text="显示方式" />
                     <ComboBox x:Name="PhotoFit" Grid.Column="4" Width="108" AutomationProperties.Name="背景图片显示方式">
                         <x:String>填满</x:String><x:String>适应</x:String><x:String>拉伸</x:String>
                     </ComboBox>
@@ -41,15 +42,15 @@
                 <TextBlock x:Name="PhotoHint" Style="{StaticResource Hint}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
         </Border>
-        <Border Style="{StaticResource Card}" Padding="20,16">
+        <Border Style="{StaticResource Card}" Padding="20,14">
             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
                 <CheckBox x:Name="Contrast" Grid.Row="1" Grid.ColumnSpan="2" Content="高对比度" AutomationProperties.Name="高对比度" />
-                <StackPanel VerticalAlignment="Center" Spacing="4">
-                    <TextBlock Text="颜色模式" Style="{StaticResource SectionHeading}" />
+                <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Name="ModeHeading" Text="颜色模式" Style="{StaticResource SectionHeading}" FontSize="16" />
                     <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                 </StackPanel>
-                <Grid Grid.Column="1" Width="300" Height="40" CornerRadius="10" Background="{StaticResource MeterTrack}" VerticalAlignment="Center">
-                    <Border x:Name="Slider" Width="92" Height="32" HorizontalAlignment="Left" Margin="4,0,0,0" Background="{StaticResource Accent}" CornerRadius="8">
+                <Grid Grid.Column="1" Width="300" Height="38" CornerRadius="8" Background="{StaticResource MeterTrack}" VerticalAlignment="Center">
+                    <Border x:Name="Slider" Width="92" Height="30" HorizontalAlignment="Left" Margin="4,0,0,0" Background="{StaticResource Accent}" CornerRadius="6">
                         <Border.RenderTransform><TranslateTransform x:Name="Slide" /></Border.RenderTransform>
                     </Border>
                     <StackPanel x:Name="Modes" Orientation="Horizontal" />
@@ -59,9 +60,9 @@
         <Border Style="{StaticResource Card}" Padding="20,14">
             <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
-                    <TextBlock Text="窗口材质" Style="{StaticResource SectionHeading}" />
-                    <TextBlock Grid.Column="1" Text="浓度" Style="{StaticResource Hint}" />
-                    <ComboBox Grid.Column="2" x:Name="Density" AutomationProperties.Name="材质浓度" SelectionChanged="DensityChanged" Width="98">
+                    <TextBlock x:Name="MaterialHeading" Text="窗口材质" Style="{StaticResource SectionHeading}" FontSize="16" />
+                    <TextBlock x:Name="DensityLabel" Grid.Column="1" Text="浓度" Style="{StaticResource Hint}" />
+                    <ComboBox Grid.Column="2" x:Name="Density" AutomationProperties.Name="材质浓度" SelectionChanged="DensityChanged" Width="104">
                         <x:String>轻盈</x:String><x:String>标准</x:String><x:String>浓郁</x:String>
                     </ComboBox>
                 </Grid>
@@ -72,14 +73,14 @@
         <Border Style="{StaticResource Card}" Padding="20,14">
             <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="强调色" Style="{StaticResource SectionHeading}" />
-                    <TextBlock x:Name="ColorName" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource Accent}" FontWeight="SemiBold" />
+                    <TextBlock x:Name="AccentHeading" Text="强调色" Style="{StaticResource SectionHeading}" FontSize="16" />
+                    <TextBlock x:Name="ColorName" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource Accent}" FontWeight="SemiBold" FontSize="13" />
                 </Grid>
                 <Grid x:Name="Swatches" ColumnDefinitions="*,*,*,*,*,*,*,*,*,*,*,*" />
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
-                    <Border x:Name="ColorSample" Width="30" Height="30" Margin="6,0" CornerRadius="15" BorderBrush="{StaticResource Line}" BorderThickness="1" />
+                    <Border x:Name="ColorSample" Width="28" Height="28" Margin="6,0" CornerRadius="14" BorderBrush="{StaticResource Line}" BorderThickness="1" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock x:Name="CustomName" Text="自定义颜色" FontWeight="SemiBold" />
+                        <TextBlock x:Name="CustomName" Text="自定义颜色" FontWeight="SemiBold" FontSize="13" />
                     </StackPanel>
                     <Button x:Name="EditCustom" Grid.Column="2" Content="自定义颜色" Click="PickCustom" />
                 </Grid>

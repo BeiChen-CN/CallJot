@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "name": "QQ NT 9.9+",
+      "minVersion": "9.9.0.0",
+      "maxVersion": null,
+      "windowClasses": ["Chrome_WidgetWin_1"],
+      "callTitles": [
+        "语音通话", "视频通话", "音视频通话", "通话",
+        "QQ语音通话", "QQ 语音通话", "QQ视频通话", "QQ 视频通话",
+        "QQ音视频通话", "QQ 音视频通话", "QQ通话", "QQ 通话",
+        "Voice Call", "Video Call", "QQ Call"
+      ],
+      "hangUpActions": ["挂断", "结束通话", "退出通话", "End Call", "Leave Call", "Hang up"],
+      "hangUpClasses": ["hangup-icon"],
+      "microphoneActions": ["静音", "取消静音", "关闭麦克风", "开启麦克风", "打开麦克风", "Mute", "Unmute"],
+      "videoActions": ["关闭摄像头", "关闭视频", "切换到语音通话", "切换为语音通话", "切换到语音", "Turn Off Camera", "Switch to Voice"],
+      "switchToVideoActions": ["开启视频", "开启摄像头", "切换到视频通话", "切换为视频通话", "切换到视频", "Turn On Camera", "Switch to Video"],
+      "groupActions": ["成员列表", "查看成员", "群成员", "全员静音", "Members"],
+      "groupTexts": ["群通话", "群语音", "群视频", "群语音通话", "群视频通话", "多人通话", "Group Call"],
+      "inactiveActions": ["接听", "拒绝", "拒接", "取消", "取消呼叫", "回拨", "重新拨打", "Accept", "Decline", "Cancel"],
+      "inactiveTexts": [
+        "等待对方接听", "正在呼叫", "呼叫中", "连接中",
+        "未接来电", "未接听", "无人接听", "已取消", "已拒绝", "对方已拒绝", "通话已结束", "通话结束"
+      ],
+      "avatarContainerClasses": ["avatar-container"]
+    }
+  ]
+}

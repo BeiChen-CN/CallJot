@@ -11,7 +11,6 @@ public class QqAdapterTests
     [TestMethod]
     [DataRow("QQ")]
     [DataRow("小林 - QQ")]
-    [DataRow("语音通话")]
     [DataRow("QQ语音通话记录")]
     [DataRow("QQ 群视频通话")]
     [DataRow("QQ多人通话")]
@@ -20,12 +19,50 @@ public class QqAdapterTests
         Assert.IsFalse(QqAdapter.IsCallWindow(Electron, title));
 
     [TestMethod]
+    [DataRow("语音通话")]
+    [DataRow("视频通话")]
+    [DataRow("音视频通话")]
     [DataRow("QQ语音通话")]
     [DataRow("QQ 视频通话")]
     public void RequiresBothClassAndExactCallTitle(string title)
     {
         Assert.IsTrue(QqAdapter.IsCallWindow(Electron, title));
         Assert.IsFalse(QqAdapter.IsCallWindow("ChatWindow", title));
+    }
+
+    [TestMethod]
+    public void MatchesObservedQqNt9938VoiceCallControls()
+    {
+        Assert.IsTrue(QqAdapter.IsCallWindow(Electron, "语音通话"));
+        var controls = new QqCallControls();
+        controls.AddAction("关闭麦克风");
+        controls.AddAction("开启视频");
+        controls.AddAction("屏幕共享");
+        controls.AddAction("退出通话");
+        controls.AddText("", "02:08");
+        var evidence = controls.Evidence(Electron)!;
+        Assert.IsTrue(evidence.Ready);
+        Assert.IsTrue(evidence.HasTimer);
+        Assert.IsFalse(evidence.Video);
+        Assert.AreEqual(QqEvidence.Voice, evidence.Evidence);
+    }
+
+    [TestMethod]
+    public void MatchesObservedQqNt9938VideoCallControls()
+    {
+        Assert.IsTrue(QqAdapter.IsCallWindow(Electron, "视频通话"));
+        var controls = new QqCallControls();
+        controls.AddAction("开启麦克风");
+        controls.AddAction("关闭视频");
+        controls.AddAction("屏幕共享");
+        controls.AddAction("切换至宫格模式");
+        controls.AddAction("退出通话");
+        controls.AddText("", "00:56");
+        var evidence = controls.Evidence(Electron)!;
+        Assert.IsTrue(evidence.Ready);
+        Assert.IsTrue(evidence.HasTimer);
+        Assert.IsTrue(evidence.Video);
+        Assert.AreEqual(QqEvidence.Video, evidence.Evidence);
     }
 
     [TestMethod]

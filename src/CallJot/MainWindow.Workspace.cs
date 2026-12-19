@@ -81,7 +81,7 @@ public sealed partial class MainWindow
                 Nav.IsPaneVisible = !mini;
                 Nav.CompactPaneLength = mini ? 0 : 52;
                 AppTitle.IsPaneToggleButtonVisible = !mini;
-                Reminder.Visibility = Visibility.Collapsed;
+                StudioSources.Visibility = Visibility.Collapsed;
                 ContentFrame.Padding = new Thickness(12);
                 var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
                 double scale = Root.XamlRoot.RasterizationScale;
@@ -92,7 +92,7 @@ public sealed partial class MainWindow
             }
         }
         ApplyStudio();
-        (mode == DesktopMode.Standard ? WindowModes : RestoreWindow).Focus(FocusState.Keyboard);
+        (mode == DesktopMode.Standard ? StudioSources : RestoreWindow).Focus(FocusState.Keyboard);
     }
 
     private void ResetMode(OverlappedPresenter presenter)
@@ -103,7 +103,7 @@ public sealed partial class MainWindow
         Nav.CompactPaneLength = 52;
         Nav.IsPaneVisible = AppTitle.IsPaneToggleButtonVisible = true;
         Nav.IsPaneOpen = previousPane;
-        Reminder.Visibility = activePage == Studio ? Visibility.Visible : Visibility.Collapsed;
+        StudioSources.Visibility = Visibility.Visible;
         ContentFrame.Padding = new Thickness(30, 22, 30, 16);
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int width = Math.Min(work.Width, previousBounds.Width), height = Math.Min(work.Height, previousBounds.Height);

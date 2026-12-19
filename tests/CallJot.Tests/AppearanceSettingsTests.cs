@@ -30,7 +30,7 @@ public class AppearanceSettingsTests
             var previous = AppSettings.Load(path, out var warning);
             Assert.IsNull(warning);
             Assert.AreEqual(ThemeMode.System, previous.Appearance.Mode);
-            Assert.AreEqual(VisualStyle.Classic, previous.Appearance.Style);
+            Assert.AreEqual(VisualStyle.Minimal, previous.Appearance.Style);
             Assert.IsFalse(previous.Appearance.LibraryTiles);
             Assert.AreEqual(SurfaceDensity.Standard, previous.Appearance.Density);
             File.WriteAllText(path, """{"Appearance":{"Material":"Liquid","Mode":"Dark"}}""");

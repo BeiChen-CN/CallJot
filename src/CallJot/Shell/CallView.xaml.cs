@@ -11,61 +11,60 @@ namespace CallJot.Shell;
 public sealed partial class CallView : UserControl
 {
     private bool recording;
+    private float smoothVoice, smoothMic;
+    private readonly float[] waveHistory = new float[40];
+    private int waveIndex;
 
     public CallView()
     {
         InitializeComponent();
         ApplyStyle();
+        DrawWaveBaseline();
+        Unloaded += (_, _) => Motion.Breathe(Signal, false);
     }
 
     internal void ApplyStyle()
     {
         var style = Appearance.Current.Style;
-        var compact = Appearance.HighContrast || style == VisualStyle.Minimal;
-        Artwork.ImageSource = Appearance.ArtworkSource(Artwork.ImageSource, Appearance.CurrentScene);
+        var hasArt = !Appearance.HighContrast && Appearance.CurrentScene.Art != null;
+        Artwork.ImageSource = hasArt ? Appearance.ArtworkSource(Artwork.ImageSource, Appearance.CurrentScene) : null;
         var stops = ((LinearGradientBrush)Banner.Background).GradientStops;
         var fade = Appearance.Mix(stops[0].Color, stops[1].Color, .36);
         FadeStart.Color = fade;
         fade.A = 0;
         FadeEnd.Color = fade;
-        ArtFade.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        StatusBadge.Background = compact ? null : new SolidColorBrush(Appearance.Rgb(Appearance.Dark ? 0x0C1018 : 0xFFFFFF, 160));
-        StatusBadge.Padding = compact ? new(0) : new(11, 4, 11, 4);
-        StatusBadge.BorderThickness = compact ? new(0) : new(1);
+        SceneArt.Visibility = hasArt ? Visibility.Visible : Visibility.Collapsed;
+        ArtFade.Visibility = hasArt ? Visibility.Visible : Visibility.Collapsed;
+        StatusBadge.Background = hasArt ? new SolidColorBrush(Appearance.Rgb(Appearance.Dark ? 0x0C1018 : 0xFFFFFF, 160)) : null;
+        StatusBadge.Padding = hasArt ? new(10, 3, 10, 3) : new(0);
+        StatusBadge.BorderThickness = hasArt ? new(1) : new(0);
+        StatusBadge.BorderBrush = hasArt ? DesktopWindow.Brush("Line") : null;
         ApplySize();
-        Grid.SetColumnSpan(Readout, compact ? 3 : 2);
-        Timer.FontFamily = new FontFamily(style switch
-        {
-            VisualStyle.Vinyl or VisualStyle.Minimal or VisualStyle.Tape => "Consolas",
-            VisualStyle.Dawn or VisualStyle.Sakura => "Georgia",
-            _ => "Segoe UI"
-        });
+        Timer.FontFamily = new FontFamily(Appearance.CurrentScene.MonospaceTimer ? "Consolas" : "Segoe UI");
     }
     internal void SetLayout(WorkspaceSettings layout, bool small)
     {
-        SceneArt.Visibility = layout.ShowDecorations && !small && !Appearance.HighContrast ? Visibility.Visible : Visibility.Collapsed;
-        ArtFade.Visibility = SceneArt.Visibility == Visibility.Visible && Appearance.Current.Style != VisualStyle.Minimal ? Visibility.Visible : Visibility.Collapsed;
+        bool hasArt = layout.ShowDecorations && !small && !Appearance.HighContrast && Appearance.CurrentScene.Art != null;
+        SceneArt.Visibility = ArtFade.Visibility = hasArt ? Visibility.Visible : Visibility.Collapsed;
         VoicePanel.Visibility = MicPanel.Visibility = layout.ShowLevels && !small ? Visibility.Visible : Visibility.Collapsed;
+        WaveCanvas.Visibility = layout.ShowLevels && !small ? Visibility.Visible : Visibility.Collapsed;
         if (small)
         {
-            Banner.MinHeight = 110;
+            Banner.MinHeight = 96;
             Readout.Margin = new(14, 10, 10, 10);
             Timer.FontSize = 30;
             Meters.Padding = new(10);
         }
         else ApplySize();
-        Grid.SetColumn(CallActions, VoicePanel.Visibility == Visibility.Visible ? 2 : 0);
-        Grid.SetColumnSpan(CallActions, VoicePanel.Visibility == Visibility.Visible ? 1 : 3);
-        CallActions.HorizontalAlignment = HorizontalAlignment.Right;
-        Meters.Visibility = VoicePanel.Visibility == Visibility.Visible || ActionButton.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        Meters.Visibility = VoicePanel.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
     }
     private void ApplySize()
     {
-        bool compact = Appearance.HighContrast || Appearance.Current.Style == VisualStyle.Minimal;
-        Banner.MinHeight = compact ? 96 : 178;
-        Readout.Margin = compact ? new(22, 12, 22, 10) : new(28, 16, 12, 16);
-        Meters.Padding = compact ? new(22, 12, 22, 14) : new(28, 18, 28, 18);
-        Timer.FontSize = compact ? 36 : 48;
+        bool hasArt = !Appearance.HighContrast && Appearance.CurrentScene.Art != null;
+        Banner.MinHeight = hasArt ? 148 : 96;
+        Readout.Margin = hasArt ? new(24, 16, 16, 14) : new(22, 16, 16, 12);
+        Meters.Padding = new(22, 11, 22, 11);
+        Timer.FontSize = hasArt ? 44 : 40;
     }
     internal static string Label(RecordingStatus s, bool english) => english ? s.State switch
     {
@@ -178,7 +177,26 @@ public sealed partial class CallView : UserControl
         }
         Summary.Text = s == null ? idle : $"{s.Id.Source.DisplayName(english)} · {Label(s, english)}";
         recording = s?.State == RecordingState.Recording;
+        WaveLine.Opacity = recording ? 0.92 : 0.28;
+        if (!recording) DrawWaveBaseline();
+        Motion.Breathe(Signal, recording);
         if (recording) Motion.Reveal(Summary, offset: 6);
+        if (s == null)
+        {
+            Signal.Fill = DesktopWindow.Brush("Subtle");
+            RenderSourceChips(owner, english);
+            SourceChips.Visibility = SourceChips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            IdleSecondaryButton.Content = english ? "Check devices" : "检测设备";
+            IdlePrimaryButton.Content = english ? "Manage sources" : "管理来源";
+            IdleSecondaryButton.Visibility = IdlePrimaryButton.Visibility = Visibility.Visible;
+            IdleSecondaryButton.Click += (_, _) => owner.OpenDeviceCheck();
+            IdlePrimaryButton.Click += (_, _) => owner.OpenSourcesShortcut();
+        }
+        else
+        {
+            SourceChips.Visibility = Visibility.Collapsed;
+            IdleSecondaryButton.Visibility = IdlePrimaryButton.Visibility = Visibility.Collapsed;
+        }
         Error.Visibility = Visibility.Collapsed;
         Detail.Visibility = Visibility.Collapsed;
         if (s == null) return;
@@ -229,10 +247,64 @@ public sealed partial class CallView : UserControl
         return elapsed;
     }
 
+    private void RenderSourceChips(MainWindow owner, bool english)
+    {
+        SourceChips.Children.Clear();
+        var sources = owner.ActiveSources;
+        var enabled = new (CallSource Src, bool On)[]
+        {
+            (CallSource.Weixin, sources.Weixin), (CallSource.QQ, sources.QQ),
+            (CallSource.TencentMeeting, sources.TencentMeeting), (CallSource.Feishu, sources.Feishu),
+            (CallSource.DingTalk, sources.DingTalk), (CallSource.Discord, sources.Discord),
+            (CallSource.Teams, sources.Teams)
+        };
+        var active = enabled.Where(e => e.On).Select(e => e.Src.DisplayName(english)).ToArray();
+        if (active.Length == 0) return;
+        string summary = active.Length <= 3 ? string.Join(" · ", active) : $"{string.Join(" · ", active.Take(3))} +{active.Length - 3}";
+        var link = new Button
+        {
+            Padding = new(6, 1, 6, 1), MinHeight = 0, CornerRadius = new(4),
+            Style = (Style)Application.Current.Resources["QuietButton"],
+            Content = new TextBlock { Text = $"· {summary}", FontSize = 12, Foreground = DesktopWindow.Brush("Subtle") }
+        };
+        ToolTipService.SetToolTip(link, english ? "Manage call sources" : "点击管理监听来源");
+        link.Click += (_, _) => owner.OpenSourcesShortcut();
+        SourceChips.Children.Add(link);
+    }
+
+    private void DrawWaveBaseline()
+    {
+        var points = new PointCollection();
+        double width = WaveCanvas.Width, mid = WaveCanvas.Height / 2;
+        for (int i = 0; i < waveHistory.Length; i++)
+        {
+            double x = i * width / (waveHistory.Length - 1);
+            double idleAmp = 1.0 + Math.Abs(Math.Sin(i * 0.42)) * 2.2;
+            points.Add(new(x, i % 2 == 0 ? mid - idleAmp : mid + idleAmp));
+        }
+        WaveLine.Points = points;
+    }
+
     internal void Levels(float voice, float mic)
     {
         if (!recording) return;
-        Voice.Value = voice;
-        Mic.Value = mic;
+        smoothVoice = voice > smoothVoice ? voice : smoothVoice * .82f + voice * .18f;
+        smoothMic = mic > smoothMic ? mic : smoothMic * .82f + mic * .18f;
+        Voice.Value = smoothVoice;
+        Mic.Value = smoothMic;
+        if (WaveCanvas.Visibility != Visibility.Visible) return;
+        float peak = Math.Clamp(Math.Max(voice, mic), 0f, 1f);
+        waveHistory[waveIndex] = peak;
+        waveIndex = (waveIndex + 1) % waveHistory.Length;
+        var points = new PointCollection();
+        double width = WaveCanvas.Width, mid = WaveCanvas.Height / 2;
+        for (int i = 0; i < waveHistory.Length; i++)
+        {
+            int idx = (waveIndex + i) % waveHistory.Length;
+            double x = i * width / (waveHistory.Length - 1);
+            double amp = Math.Max(1.0, waveHistory[idx] * (mid - 1));
+            points.Add(new(x, i % 2 == 0 ? mid - amp : mid + amp));
+        }
+        WaveLine.Points = points;
     }
 }

@@ -46,6 +46,7 @@ internal sealed record SourceSettings
 
     private static readonly CallSource[] Sources = Enum.GetValues<CallSource>();
     internal string Labels => string.Join("、", Sources.Where(Enabled).Select(source => source.Label()));
+    internal string DisplayLabels(bool english) => string.Join(english ? ", " : "、", Sources.Where(Enabled).Select(source => source.DisplayName(english)));
 
     internal CallSource? MatchImage(string image)
     {

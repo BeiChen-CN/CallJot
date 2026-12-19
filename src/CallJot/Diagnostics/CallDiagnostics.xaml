@@ -105,10 +105,12 @@
                 </Border>
             </StackPanel>
         </ScrollViewer>
-        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="22,10,22,14">
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="22,10,22,14">
             <TextBlock x:Name="Notice" Style="{StaticResource Hint}" TextWrapping="Wrap" VerticalAlignment="Center"
                        Text="复制与导出仅含脱敏状态和统计，不含窗口原文、姓名、路径和设备标识。" />
-            <Button Grid.Column="1" x:Name="ExportReport" AutomationProperties.AutomationId="ExportReport" Content="导出脱敏报告" Click="Export" />
+            <Button Grid.Column="1" x:Name="ExportFingerprint" AutomationProperties.AutomationId="ExportFingerprint" Content="导出控件指纹" Click="ExportControls"
+                    ToolTipService.ToolTip="导出脱敏的客户端版本号与通话窗口控件结构 JSON，便于适配新版本" />
+            <Button Grid.Column="2" x:Name="ExportReport" AutomationProperties.AutomationId="ExportReport" Content="导出脱敏报告" Click="Export" />
         </Grid>
     </Grid>
 </Window>

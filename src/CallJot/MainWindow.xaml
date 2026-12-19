@@ -5,66 +5,58 @@
     <Grid x:Name="Root" Background="{StaticResource Surface}" RowDefinitions="Auto,*,Auto">
         <Grid.Resources>
             <DataTemplate x:Key="FileTemplate">
-                <Grid Padding="8,10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                <Grid Padding="10,10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
                     <Button Click="Play" IsEnabled="{Binding Playable}" AutomationProperties.Name="播放" ToolTipService.ToolTip="播放录音"
-                            Background="{StaticResource Mint}" BorderThickness="0" CornerRadius="20" Width="40" Height="40" Padding="0">
-                        <FontIcon Glyph="{Binding PlayGlyph}" FontSize="16" Foreground="{StaticResource Accent}" />
+                            Background="{StaticResource MeterTrack}" BorderThickness="0" CornerRadius="18" Width="36" Height="36" Padding="0">
+                        <FontIcon Glyph="{Binding PlayGlyph}" FontSize="14" Foreground="{StaticResource TimerInk}" />
                     </Button>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <Grid ColumnDefinitions="Auto,*">
-                            <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
-                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" FontWeight="SemiBold" />
-                        </Grid>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="{Binding Format}" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding Duration}" Style="{StaticResource Hint}" />
-                            <TextBlock Text="{Binding Size}" Style="{StaticResource Hint}" />
-                            <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <StackPanel DataContextChanged="LabelChanged" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock Text="{Binding CleanTitle}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" FontWeight="SemiBold" FontSize="14" />
                         </StackPanel>
+                        <StackPanel DataContextChanged="MetaChanged" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
                     </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                        <Button Click="Transcribe" IsEnabled="{Binding Playable}" AutomationProperties.Name="AI 转文字">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8D2;" Foreground="{StaticResource Accent}" FontSize="15" />
-                                <TextBlock Text="AI 转文字" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Click="Transcribe" IsEnabled="{Binding Playable}" Style="{StaticResource QuietButton}" Padding="10,6" AutomationProperties.Name="AI 转文字">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8D2;" Foreground="{StaticResource Subtle}" FontSize="14" />
+                                <TextBlock Text="转文字" FontSize="13" Foreground="{StaticResource TimerInk}" />
                             </StackPanel>
                         </Button>
-                        <Button Click="ShowFile" Style="{StaticResource QuietButton}" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="16" />
+                        <Button Click="ShowFile" Style="{StaticResource QuietButton}" Padding="8,6" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="14" Foreground="{StaticResource Subtle}" />
                         </Button>
-                        <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
-                            <FontIcon Glyph="&#xE712;" FontSize="16" />
+                        <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" Padding="8,6" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{StaticResource Subtle}" />
                         </Button>
                     </StackPanel>
                 </Grid>
             </DataTemplate>
             <DataTemplate x:Key="TileTemplate">
-                <Border Style="{StaticResource Card}" Padding="14" Margin="4" Height="152">
+                <Border Style="{StaticResource Card}" Padding="14" Margin="4" Height="148">
                     <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,Auto">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Click="Play" IsEnabled="{Binding Playable}" AutomationProperties.Name="播放" ToolTipService.ToolTip="播放录音"
-                                    Background="{StaticResource Mint}" BorderThickness="0" CornerRadius="22" Width="42" Height="42" Padding="0">
-                                <FontIcon Glyph="{Binding PlayGlyph}" FontSize="16" Foreground="{StaticResource Accent}" />
+                                    Background="{StaticResource MeterTrack}" BorderThickness="0" CornerRadius="18" Width="36" Height="36" Padding="0">
+                                <FontIcon Glyph="{Binding PlayGlyph}" FontSize="14" Foreground="{StaticResource TimerInk}" />
                             </Button>
-                            <TextBlock Text="{Binding Duration}" FontFamily="Consolas" VerticalAlignment="Center" FontSize="18" />
+                            <TextBlock Text="{Binding Duration}" FontFamily="Segoe UI" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
-                            <Button Click="ShowFile" Style="{StaticResource QuietButton}" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
-                                <FontIcon Glyph="&#xE8B7;" FontSize="16" />
+                            <Button Click="ShowFile" Style="{StaticResource QuietButton}" Padding="6" AutomationProperties.Name="打开所在文件夹" ToolTipService.ToolTip="打开所在文件夹">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" Foreground="{StaticResource Subtle}" />
                             </Button>
-                            <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
-                                <FontIcon Glyph="&#xE712;" FontSize="16" />
+                            <Button Click="ShowFileMenu" DataContextChanged="FileMenuChanged" Style="{StaticResource QuietButton}" Padding="6" AutomationProperties.Name="更多文件操作" ToolTipService.ToolTip="更多文件操作">
+                                <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{StaticResource Subtle}" />
                             </Button>
                         </StackPanel>
-                        <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
-                            <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
-                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                        </Grid>
-                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{Binding Size}" Style="{StaticResource Hint}" />
-                            <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" />
+                        <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <StackPanel DataContextChanged="LabelChanged" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock Text="{Binding CleanTitle}" ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
                         </StackPanel>
-                        <Button Grid.Row="2" Grid.Column="1" Click="Transcribe" IsEnabled="{Binding Playable}" Content="AI 转文字" Padding="10,5" />
+                        <StackPanel Grid.Row="2" DataContextChanged="MetaChanged" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
+                        <Button Grid.Row="2" Grid.Column="1" Click="Transcribe" IsEnabled="{Binding Playable}" Style="{StaticResource QuietButton}" Content="转文字" Padding="8,4" FontSize="12" />
                     </Grid>
                 </Border>
             </DataTemplate>
@@ -166,69 +158,72 @@
                         </Rectangle.Fill>
                     </Rectangle>
                 </Grid>
-                <Grid x:Name="ContentFrame" Padding="30,22,30,16" RowDefinitions="Auto,*,Auto" RowSpacing="16" MaxWidth="1150">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="5" Height="24" CornerRadius="3" Background="{StaticResource Accent}" VerticalAlignment="Center" />
+                <Grid x:Name="ContentFrame" Padding="28,20,28,16" RowDefinitions="Auto,*,Auto" RowSpacing="16" MaxWidth="1120">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                             <TextBlock x:Name="PageTitle" Text="录音台" Style="{StaticResource PageHeading}" />
-                            <Button x:Name="PaletteButton" Style="{StaticResource QuietButton}" AutomationProperties.Name="命令面板" Click="OpenPalette"><FontIcon Glyph="&#xE721;" FontSize="15" /></Button>
-                            <Button x:Name="ShieldButton" Style="{StaticResource QuietButton}" ToolTipService.ToolTip="隐私模式" AutomationProperties.Name="隐私模式" Click="ShieldNow"><FontIcon Glyph="&#xE72E;" FontSize="15" /></Button>
-                            <Button x:Name="WindowModes" Style="{StaticResource QuietButton}" AutomationProperties.Name="窗口模式" ToolTipService.ToolTip="窗口模式" Click="ChooseMode">
-                                <FontIcon Glyph="&#xE7F4;" FontSize="15" />
-                            </Button>
                             <Button x:Name="RestoreWindow" Visibility="Collapsed" Click="RestoreMode" Content="还原" AutomationProperties.HelpText="Esc" />
                         </StackPanel>
-                        <StackPanel x:Name="Reminder" Grid.Column="1" Orientation="Horizontal" Spacing="12">
-                            <Button Style="{StaticResource QuietButton}" CornerRadius="16" Background="{StaticResource Mint}" ToolTipService.ToolTip="切换界面风格" AutomationProperties.Name="切换界面风格">
-                                <StackPanel Orientation="Horizontal" Spacing="7">
-                                    <FontIcon Glyph="&#xE790;" Foreground="{StaticResource Accent}" FontSize="16" />
-                                    <TextBlock x:Name="StyleLabel" />
-                                    <FontIcon Glyph="&#xE70D;" FontSize="10" />
-                                </StackPanel>
-                                <Button.Flyout><MenuFlyout x:Name="StyleMenu" /></Button.Flyout>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="PaletteButton" Style="{StaticResource QuietButton}" Padding="8,6" AutomationProperties.Name="命令面板" Click="OpenPalette">
+                                <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{StaticResource Subtle}" />
                             </Button>
-                            <Border Width="1" Height="18" Background="{StaticResource Line}" />
-                            <TextBlock x:Name="ReminderLabel" Text="接通时提醒录音" VerticalAlignment="Center" />
-                            <ToggleSwitch x:Name="Automatic" MinWidth="0" OffContent="" OnContent="" Toggled="Toggle"
-                                          AutomationProperties.Name="接通时提醒录音" ToolTipService.ToolTip="接通后弹窗询问，确认后开始录制" />
+                            <Button x:Name="StudioSources" CornerRadius="14" Padding="11,5" MinHeight="0"
+                                    Background="{StaticResource PanelFill}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    AutomationProperties.Name="通话来源与提醒"
+                                    ToolTipService.ToolTip="来源监听与快捷操作">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <Ellipse x:Name="SourcesDot" Width="7" Height="7" Fill="{StaticResource Accent}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StudioSourcesLabel" Text="管理来源" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{StaticResource Subtle}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout x:Name="SourcesMenu" Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyoutItem x:Name="SourcesMenuSummary" IsEnabled="False" Text="微信、QQ" />
+                                        <ToggleMenuFlyoutItem x:Name="ReminderMenuItem" Text="接通时提醒录音" Click="ToggleReminderMenu" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem x:Name="ManageSourcesMenuItem" Text="管理通话来源…" Click="EditSources" />
+                                        <MenuFlyoutItem x:Name="WindowModeMenuItem" Text="切换窗口模式…" Click="ChooseMode" />
+                                        <MenuFlyoutItem x:Name="PrivacyMenuItem" Text="隐私模式" Click="ShieldNow" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button x:Name="GoToCall" Visibility="Collapsed" Click="GoHome" Style="{StaticResource AccentButtonStyle}" />
                         </StackPanel>
-                        <Button Grid.Column="1" x:Name="GoToCall" Visibility="Collapsed" Click="GoHome" Style="{StaticResource AccentButtonStyle}" />
                     </Grid>
                     <Grid Grid.Row="1" x:Name="Studio" RowDefinitions="Auto,Auto,*" RowSpacing="14">
                         <ScrollViewer x:Name="SessionList" MaxHeight="324" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
-                            <StackPanel x:Name="Calls" Spacing="14" AutomationProperties.Name="通话状态" />
+                            <StackPanel x:Name="Calls" Spacing="12" AutomationProperties.Name="通话状态" />
                         </ScrollViewer>
-                        <Grid Grid.Row="1" x:Name="RecentHeader" ColumnDefinitions="*,Auto">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock x:Name="RecentLabel" Text="最近录制" Style="{StaticResource SectionHeading}" />
-                                <Border CornerRadius="11" VerticalAlignment="Center" Padding="9,2" Background="{StaticResource Mint}">
-                                    <TextBlock x:Name="RecentCount" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" />
-                                </Border>
+                        <Grid Grid.Row="1" x:Name="RecentHeader" ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock x:Name="RecentLabel" Text="最近录制" Style="{StaticResource SectionHeading}" FontSize="16" />
+                                <TextBlock x:Name="RecentCount" Foreground="{StaticResource Subtle}" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
-                            <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto" ColumnSpacing="8">
-                                <Button Style="{StaticResource QuietButton}" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="16" /></Button>
+                            <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto" ColumnSpacing="4">
+                                <Button Style="{StaticResource QuietButton}" Padding="8,6" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="14" Foreground="{StaticResource Subtle}" /></Button>
                                 <Grid Grid.Column="1" CornerRadius="6">
-                                    <Button x:Name="AllRecordings" Click="ShowLibrary" AutomationProperties.Name="查看全部录音" Padding="12,6">
-                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                            <TextBlock x:Name="ViewAllLabel" Text="查看全部" />
-                                            <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                                    <Button x:Name="AllRecordings" Style="{StaticResource QuietButton}" Click="ShowLibrary" AutomationProperties.Name="查看全部录音" Padding="10,6">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <TextBlock x:Name="ViewAllLabel" Text="查看全部" FontSize="12.5" Foreground="{StaticResource Accent}" />
+                                            <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="{StaticResource Accent}" />
                                         </StackPanel>
                                     </Button>
-                                    <Grid x:Name="Outline" IsHitTestVisible="False">
-                                        <Border Height="2" VerticalAlignment="Top" Background="{StaticResource Accent}" />
-                                        <Border Width="2" HorizontalAlignment="Right" Background="{StaticResource Accent}" />
-                                        <Border Height="2" VerticalAlignment="Bottom" Background="{StaticResource Accent}" />
-                                        <Border Width="2" HorizontalAlignment="Left" Background="{StaticResource Accent}" />
+                                    <Grid x:Name="Outline" IsHitTestVisible="False" Opacity="0.35">
+                                        <Border Height="1.5" VerticalAlignment="Top" Background="{StaticResource Accent}" />
+                                        <Border Width="1.5" HorizontalAlignment="Right" Background="{StaticResource Accent}" />
+                                        <Border Height="1.5" VerticalAlignment="Bottom" Background="{StaticResource Accent}" />
+                                        <Border Width="1.5" HorizontalAlignment="Left" Background="{StaticResource Accent}" />
                                     </Grid>
                                 </Grid>
                             </Grid>
                         </Grid>
-                        <Border x:Name="RecentPanel" Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+                        <Border x:Name="RecentPanel" Grid.Row="2" Padding="0">
                             <Grid>
                                 <ListView x:Name="Recent" Style="{StaticResource Recordings}" AutomationProperties.Name="最近录制" />
                                 <StackPanel x:Name="NoRecent" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5">
                                     <Image x:Name="EmptyArt" Source="ms-appx:///Assets/Library.png" Width="98" Height="70" />
-                                    <TextBlock x:Name="EmptyTip" FontWeight="SemiBold" HorizontalAlignment="Center" FontSize="16" />
+                                    <TextBlock x:Name="EmptyTip" FontWeight="SemiBold" HorizontalAlignment="Center" FontSize="15" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -236,7 +231,7 @@
                     <Grid Grid.Row="1" x:Name="TranscriptPage" Visibility="Collapsed" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
                         <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
                             <Button Click="CloseTranscript" ToolTipService.ToolTip="返回录制库" AutomationProperties.Name="返回录制库"><FontIcon Glyph="&#xE72B;" FontSize="16" /></Button>
-                            <DropDownButton Grid.Column="4" Content="更多">
+                            <DropDownButton Grid.Column="4" x:Name="MoreTranscript" Content="更多">
                                 <DropDownButton.Flyout><MenuFlyout>
                                     <MenuFlyoutItem Text="定位收藏句" Click="ShowFavorites" />
                                     <MenuFlyoutItem Text="核对本机候选" Click="AcceptReview" />
@@ -285,9 +280,19 @@
                             <Button Grid.Column="3" x:Name="NextMatch" Click="MoveMatch" AutomationProperties.Name="下一处"><FontIcon Glyph="&#xE70D;" FontSize="14" /></Button>
                             <ToggleButton Grid.Column="4" x:Name="FollowPlayback" IsChecked="True" Content="跟随播放" Click="ResumeFollow" />
                         </Grid>
-                        <ScrollViewer Grid.Row="2" MaxHeight="84" x:Name="SummaryBox" Visibility="Collapsed">
-                            <TextBlock x:Name="TranscriptSummary" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        </ScrollViewer>
+                        <Border Grid.Row="2" x:Name="SummaryBox" Visibility="Collapsed" Style="{StaticResource Card}" Padding="14,10" Background="{StaticResource StudioFill}">
+                            <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                    <Border Width="3" Height="14" CornerRadius="2" Background="{StaticResource Accent}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" x:Name="SummaryHeading" Text="摘要" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TimerInk}" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" x:Name="CopySummary" Style="{StaticResource QuietButton}" Padding="8,2" Content="复制" Click="CopyTranscriptSummary" AutomationProperties.Name="复制摘要" />
+                                    <Button Grid.Column="3" x:Name="SummaryToggle" Style="{StaticResource QuietButton}" Padding="8,2" Content="收起" Click="ToggleSummary" AutomationProperties.Name="展开或收起摘要" />
+                                </Grid>
+                                <ScrollViewer Grid.Row="1" x:Name="SummaryScroll" MaxHeight="88">
+                                    <TextBlock x:Name="TranscriptSummary" TextWrapping="Wrap" IsTextSelectionEnabled="True" LineHeight="22" />
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
                         <Border Grid.Row="3" Style="{StaticResource Card}" Padding="5">
                             <Grid>
                                 <ListView x:Name="Sentences" SelectionMode="None" IsItemClickEnabled="True" ItemClick="PlaySentence" AutomationProperties.Name="逐字稿分句" ContainerContentChanging="PrepareSentence">
@@ -311,50 +316,47 @@
                             </Grid>
                         </Border>
                     </Grid>
-                    <Grid Grid.Row="1" x:Name="Library" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="14">
-                        <Grid x:Name="Stats" ColumnDefinitions="*,*,*" ColumnSpacing="12">
-                            <Border Style="{StaticResource Card}">
-                                <StackPanel Spacing="6">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" Foreground="{StaticResource Accent}" FontSize="16" /><TextBlock Text="录制文件" Style="{StaticResource Hint}" /></StackPanel>
-                                    <TextBlock x:Name="FileCount" Style="{StaticResource SectionHeading}" FontSize="22" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Style="{StaticResource Card}" ToolTipService.ToolTip="仅计算可读取的录音">
-                                <StackPanel Spacing="6">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE917;" Foreground="{StaticResource Accent}" FontSize="16" /><TextBlock Text="总时长" Style="{StaticResource Hint}" /></StackPanel>
-                                    <TextBlock x:Name="TotalTime" Style="{StaticResource SectionHeading}" FontSize="22" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="2" Style="{StaticResource Card}">
-                                <StackPanel Spacing="6">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xEDA2;" Foreground="{StaticResource Accent}" FontSize="16" /><TextBlock Text="占用空间" Style="{StaticResource Hint}" /></StackPanel>
-                                    <TextBlock x:Name="TotalSize" Style="{StaticResource SectionHeading}" FontSize="22" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-                            <Grid>
-                                <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制、联系人、逐字稿" AutomationProperties.Name="搜索录制和内容" TextChanged="FilterChanged" />
-                                <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
+                    <Grid Grid.Row="1" x:Name="Library" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="10">
+                        <StackPanel x:Name="Stats" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="2,0,0,0">
+                            <TextBlock x:Name="FileCount" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock Text="·" Style="{StaticResource Hint}" FontSize="13" />
+                            <StackPanel x:Name="StatDurationCard" Orientation="Horizontal" Spacing="4" ToolTipService.ToolTip="仅计算可读取的录音">
+                                <TextBlock x:Name="StatDurationLabel" Text="总时长" Style="{StaticResource Hint}" FontSize="12.5" Visibility="Collapsed" />
+                                <TextBlock x:Name="TotalTime" FontSize="13" Foreground="{StaticResource Subtle}" Typography.NumeralAlignment="Tabular" />
+                            </StackPanel>
+                            <TextBlock Text="·" Style="{StaticResource Hint}" FontSize="13" />
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <TextBlock x:Name="StatSizeLabel" Text="占用空间" Style="{StaticResource Hint}" FontSize="12.5" Visibility="Collapsed" />
+                                <TextBlock x:Name="TotalSize" FontSize="13" Foreground="{StaticResource Subtle}" Typography.NumeralAlignment="Tabular" />
+                            </StackPanel>
+                            <TextBlock x:Name="StatFilesLabel" Text="录制文件" Visibility="Collapsed" />
+                        </StackPanel>
+                        <Grid Grid.Row="1" RowDefinitions="Auto,Auto" RowSpacing="8">
+                            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                                <Grid>
+                                    <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制、联系人、逐字稿" AutomationProperties.Name="搜索录制和内容" TextChanged="FilterChanged" />
+                                    <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
+                                </Grid>
+                                <ComboBox Grid.Column="1" x:Name="Filter" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制状态">
+                                    <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String><x:String>文件缺失</x:String><x:String>仅文字</x:String>
+                                </ComboBox>
+                                <ComboBox Grid.Column="2" x:Name="SortOrder" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制排序">
+                                    <x:String>最新优先</x:String><x:String>最早优先</x:String><x:String>时长最长</x:String><x:String>文件最大</x:String>
+                                </ComboBox>
+                                <Button Grid.Column="3" Style="{StaticResource QuietButton}" Padding="8,6" Click="RefreshFiles" AutomationProperties.Name="刷新录制库" ToolTipService.ToolTip="刷新录制库"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="14" Foreground="{StaticResource Subtle}" /></Button>
+                                <Button Grid.Column="4" Style="{StaticResource QuietButton}" Padding="8,6" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="14" Foreground="{StaticResource Subtle}" /></Button>
+                                <Button Grid.Column="5" Style="{StaticResource QuietButton}" Padding="8,6" x:Name="SwitchView" Click="SwitchLibraryView"><FontIcon x:Name="ViewIcon" FontSize="14" Foreground="{StaticResource Subtle}" /></Button>
+                                <ToggleButton Grid.Column="6" Padding="8,6" BorderThickness="0" Background="Transparent" x:Name="LabelFilters" Click="ChooseLabelFilter" AutomationProperties.Name="组合筛选" ToolTipService.ToolTip="组合筛选">
+                                    <FontIcon Glyph="&#xE71C;" FontSize="14" Foreground="{StaticResource Subtle}" />
+                                </ToggleButton>
+                                <Button Grid.Column="7" Style="{StaticResource QuietButton}" Padding="8,6" Click="ShowLibraryMenu" AutomationProperties.Name="资料库管理" ToolTipService.ToolTip="资料库管理">
+                                    <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{StaticResource Subtle}" />
+                                </Button>
                             </Grid>
-                            <ComboBox Grid.Column="1" x:Name="Filter" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制状态">
-                                <x:String>全部状态</x:String><x:String>已保存</x:String><x:String>中断</x:String><x:String>不可读取</x:String><x:String>文件缺失</x:String><x:String>仅文字</x:String>
-                            </ComboBox>
-                            <ComboBox Grid.Column="2" x:Name="SortOrder" SelectedIndex="0" SelectionChanged="FilterSelected" AutomationProperties.Name="录制排序">
-                                <x:String>最新优先</x:String><x:String>最早优先</x:String><x:String>时长最长</x:String><x:String>文件最大</x:String>
-                            </ComboBox>
-                            <Button Grid.Column="3" Click="RefreshFiles" AutomationProperties.Name="刷新录制库" ToolTipService.ToolTip="刷新录制库"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="16" /></Button>
-                            <Button Grid.Column="4" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="16" /></Button>
-                            <Button Grid.Column="5" x:Name="SwitchView" Click="SwitchLibraryView"><FontIcon x:Name="ViewIcon" FontSize="16" /></Button>
-                            <ToggleButton Grid.Column="6" x:Name="LabelFilters" Click="ChooseLabelFilter" AutomationProperties.Name="组合筛选" ToolTipService.ToolTip="组合筛选">
-                                <FontIcon Glyph="&#xE71C;" FontSize="16" />
-                            </ToggleButton>
-                            <Button Grid.Column="7" Click="ShowLibraryMenu" AutomationProperties.Name="资料库管理" ToolTipService.ToolTip="资料库管理">
-                                <FontIcon Glyph="&#xE712;" FontSize="16" />
-                            </Button>
+                            <StackPanel Grid.Row="1" x:Name="ActiveFilters" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" />
                         </Grid>
                         <Grid Grid.Row="2">
-                            <Border x:Name="ListPanel" Style="{StaticResource Card}" Padding="0">
+                            <Border x:Name="ListPanel" Padding="0">
                                 <ListView x:Name="Files" Style="{StaticResource Recordings}" AutomationProperties.Name="本地录制" />
                             </Border>
                             <GridView x:Name="Tiles" Margin="-4" Visibility="Collapsed" SelectionMode="None" ItemTemplate="{StaticResource TileTemplate}"
@@ -376,10 +378,10 @@
                                         <Grid Padding="8,10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                                             <FontIcon Glyph="&#xE8B7;" FontSize="18" Foreground="{StaticResource Accent}" />
                                             <StackPanel Grid.Column="1" Spacing="5">
-                                                <Grid ColumnDefinitions="Auto,*">
-                                                    <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                </Grid>
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <StackPanel DataContextChanged="LabelChanged" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed" />
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
                                                 <TextBlock Text="{Binding Preview}" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxLines="2" />
                                             </StackPanel>
                                             <TextBlock Grid.Column="2" Text="{Binding Action}" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
@@ -400,21 +402,46 @@
                         <Border x:Name="AiWelcome" Style="{StaticResource Card}" Padding="32" VerticalAlignment="Top" Background="{StaticResource StudioFill}">
                             <StackPanel Spacing="14">
                                 <FontIcon Glyph="&#xE8D2;" FontSize="32" HorizontalAlignment="Left" Foreground="{StaticResource Accent}" />
-                                <TextBlock Text="把通话变成文字" Style="{StaticResource SectionHeading}" />
-                                <TextBlock Text="安装 AI 转写插件，使用本地识别或远程服务。" TextWrapping="Wrap" />
-                                <Button Click="ShowPlugins" Content="打开插件中心" Style="{StaticResource AccentButtonStyle}" />
+                                <TextBlock x:Name="AiWelcomeTitle" Text="把通话变成文字" Style="{StaticResource SectionHeading}" />
+                                <TextBlock x:Name="AiWelcomeDesc" Text="安装 AI 转写插件，按需使用本地 Whisper、SenseVoice / FunASR 中文引擎或远程服务。" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Border Background="{StaticResource Mint}" CornerRadius="12" Padding="10,4"><TextBlock x:Name="AiChipWhisper" Text="本地 Whisper" FontSize="12" Foreground="{StaticResource Accent}" /></Border>
+                                    <Border Background="{StaticResource Mint}" CornerRadius="12" Padding="10,4"><TextBlock Text="SenseVoice / FunASR" FontSize="12" Foreground="{StaticResource Accent}" /></Border>
+                                    <Border Background="{StaticResource Mint}" CornerRadius="12" Padding="10,4"><TextBlock x:Name="AiChipRemote" Text="远程 API / 本机 Ollama" FontSize="12" Foreground="{StaticResource Accent}" /></Border>
+                                </StackPanel>
+                                <Button x:Name="AiWelcomeBtn" Click="ShowPlugins" Content="打开插件中心" Style="{StaticResource AccentButtonStyle}" />
                             </StackPanel>
                         </Border>
                         <Grid x:Name="AiHost" />
                     </Grid>
-                    <ScrollViewer x:Name="PluginsPage" Grid.Row="1" Visibility="Collapsed">
-                        <StackPanel Spacing="12" Padding="0,0,8,10">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                                <TextBlock x:Name="PluginHint" Text="只安装通过签名与兼容性验证的更新。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                    <ScrollViewer x:Name="PluginsPage" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">
+                        <StackPanel Spacing="12" Padding="0,0,8,14">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <Grid>
+                                    <TextBox x:Name="PluginSearch" Padding="34,4,8,4" PlaceholderText="搜索插件名称、功能或分类" AutomationProperties.Name="搜索插件" TextChanged="PluginSearchChanged" />
+                                    <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
+                                </Grid>
                                 <Button Grid.Column="1" x:Name="PluginChannel" Content="稳定通道" Click="ChangePluginChannel" />
                                 <Button Grid.Column="2" x:Name="UpdatePlugins" Content="更新全部插件" Click="UpdateAllPlugins" />
                             </Grid>
-                            <StackPanel x:Name="PluginRows" Spacing="10" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" HorizontalScrollMode="Auto">
+                                    <StackPanel x:Name="PluginCategories" Orientation="Horizontal" Spacing="6" />
+                                </ScrollViewer>
+                                <TextBlock Grid.Column="1" x:Name="PluginSummary" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock x:Name="PluginHint" Text="只安装通过签名与兼容性验证的更新。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                            <Grid x:Name="PluginRows" ColumnSpacing="12" RowSpacing="12" SizeChanged="PluginGridResized">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                            </Grid>
+                            <StackPanel x:Name="PluginEmpty" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="0,36,0,0">
+                                <FontIcon Glyph="&#xE74C;" FontSize="28" Foreground="{StaticResource Subtle}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="PluginEmptyText" Text="没有匹配的插件" Foreground="{StaticResource Subtle}" FontSize="14" HorizontalAlignment="Center" />
+                                <Button x:Name="PluginClearFilter" Content="清除筛选" Style="{StaticResource QuietButton}" Click="ClearPluginFilters" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="AboutPage" Grid.Row="1" Visibility="Collapsed">
@@ -431,12 +458,12 @@
                             </Border>
                             <InfoBar x:Name="UpdateBanner" IsOpen="False" IsClosable="True" Severity="Informational">
                                 <InfoBar.ActionButton>
-                                    <HyperlinkButton Content="查看发布页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases/latest" />
+                                    <HyperlinkButton x:Name="UpdateBannerLink" Content="查看发布页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases/latest" />
                                 </InfoBar.ActionButton>
                             </InfoBar>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                    <TextBlock Text="微信通话识别规则" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="AboutRulesLabel" Text="通话识别规则" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Button x:Name="CheckRules" Grid.Column="1" Content="检查规则" Click="UpdateRules" />
                                     <Button x:Name="ResetRules" Grid.Column="2" Content="回退随附规则" Click="UpdateRules" />
                                 </Grid>
@@ -458,7 +485,7 @@
                                     <StackPanel Spacing="9">
                                         <StackPanel Orientation="Horizontal" Spacing="10">
                                             <FontIcon Glyph="&#xE770;" FontSize="18" Foreground="{StaticResource Accent}" />
-                                            <TextBlock Text="运行环境" Style="{StaticResource SectionHeading}" />
+                                            <TextBlock x:Name="AboutEnvLabel" Text="运行环境" Style="{StaticResource SectionHeading}" />
                                         </StackPanel>
                                         <TextBlock x:Name="SystemInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                         <Button x:Name="CopyEnvironment" Content="复制环境信息" Click="CopySystemInfo" />
@@ -468,36 +495,36 @@
                                     <StackPanel Spacing="9">
                                         <StackPanel Orientation="Horizontal" Spacing="10">
                                             <FontIcon Glyph="&#xE74C;" FontSize="18" Foreground="{StaticResource Accent}" />
-                                            <TextBlock Text="已安装组件" Style="{StaticResource SectionHeading}" />
+                                            <TextBlock x:Name="AboutComponentsLabel" Text="已安装组件" Style="{StaticResource SectionHeading}" />
                                         </StackPanel>
                                         <TextBlock x:Name="ComponentInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" />
-                                        <Button Content="管理插件" Click="ShowPlugins" />
+                                        <Button x:Name="AboutManagePluginsBtn" Content="管理插件" Click="ShowPlugins" />
                                     </StackPanel>
                                 </Border>
                             </Grid>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="数据与隐私" Style="{StaticResource SectionHeading}" />
-                                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="录制前需确认。音视频保存在本机，文件本身未加密。本地转写无需上传，远程转写和 AI 整理会在发送前询问。" />
+                                    <TextBlock x:Name="AboutPrivacyLabel" Text="数据与隐私" Style="{StaticResource SectionHeading}" />
+                                    <TextBlock x:Name="AboutPrivacyDesc" Style="{StaticResource Hint}" TextWrapping="Wrap" Text="录制前需确认。音视频保存在本机，文件本身未加密。本地转写无需上传，远程转写和 AI 整理会在发送前询问。" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button Content="打开录制目录" Click="OpenDirectory" />
-                                        <Button Content="通话识别诊断" Click="Diagnose" />
+                                        <Button x:Name="AboutOpenFolderBtn" Content="打开录制目录" Click="OpenDirectory" />
+                                        <Button x:Name="AboutOpenDiagBtn" Content="通话识别诊断" Click="Diagnose" />
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="项目与支持" Style="{StaticResource SectionHeading}" />
+                                    <TextBlock x:Name="AboutProjectLabel" Text="项目与支持" Style="{StaticResource SectionHeading}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <HyperlinkButton Content="项目主页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot" />
-                                        <HyperlinkButton Content="更新日志" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases" />
-                                        <HyperlinkButton Content="反馈问题" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/issues/new/choose" />
-                                        <HyperlinkButton Content="MIT 许可" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/blob/main/LICENSE" />
+                                        <HyperlinkButton x:Name="AboutLinkHome" Content="项目主页" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot" />
+                                        <HyperlinkButton x:Name="AboutLinkReleases" Content="更新日志" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/releases" />
+                                        <HyperlinkButton x:Name="AboutLinkIssues" Content="反馈问题" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/issues/new/choose" />
+                                        <HyperlinkButton x:Name="AboutLinkLicense" Content="MIT 许可" Click="VisitWebsite" Tag="https://github.com/BeiChen-CN/CallJot/blob/main/LICENSE" />
                                     </StackPanel>
-                                    <TextBlock Text="© 2026 BeiChen-CN  ·  独立项目，与微信或腾讯无隶属关系。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="AboutCopyright" Text="© 2026 BeiChen-CN  ·  独立开源项目，与所涉通讯/会议软件无隶属关系。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Expander Header="开源致谢" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <Expander x:Name="AboutCreditsExpander" Header="开源致谢" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel Spacing="6">
                                     <HyperlinkButton Content="Windows App SDK · 桌面界面" Click="VisitWebsite" Tag="https://github.com/microsoft/WindowsAppSDK" />
                                     <HyperlinkButton Content="NAudio · 音频采集与处理" Click="VisitWebsite" Tag="https://github.com/naudio/NAudio" />
@@ -511,19 +538,44 @@
                     <ScrollViewer x:Name="LookPage" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">
                         <StackPanel Spacing="14">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="布局与动效" Click="EditWorkspace" />
+                                <Button x:Name="LookLayoutBtn" Content="布局与动效" Click="EditWorkspace" />
+                                <Button x:Name="PreviewMotion" Content="试播动效" Click="TestMotion" ToolTipService.ToolTip="按当前速度与强度预览微交互动效" />
                                 <Button x:Name="ImportTheme" Content="导入主题" Click="ThemeFile" />
-                                <Button Content="导出主题" Click="ThemeFile" />
+                                <Button x:Name="ExportThemeBtn" Content="导出主题" Click="ThemeFile" />
                             </StackPanel>
                             <shell:AppearancePanel x:Name="Look" />
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="Preferences" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Disabled">
                         <StackPanel Spacing="8" Padding="0,0,10,8">
+                            <TextBlock x:Name="SourcesHeading" Text="通话来源与提醒" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
+                            <Border Style="{StaticResource Card}" Background="{StaticResource StudioFill}" Padding="18,16">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <Border Background="{StaticResource Mint}" Width="40" Height="40" CornerRadius="20" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE717;" FontSize="18" Foreground="{StaticResource Accent}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SourcesCardTitle" Text="监听的通话与会议应用" FontWeight="SemiBold" FontSize="15" />
+                                        <TextBlock x:Name="SourceInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" x:Name="SourceButton" Style="{StaticResource AccentButtonStyle}" Content="管理来源" Click="EditSources" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                                    <FontIcon Glyph="&#xEA8F;" Foreground="{StaticResource Accent}" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock x:Name="SettingsReminderTitle" Text="接通时提醒录音" />
+                                        <TextBlock x:Name="SettingsReminderHint" Text="关闭提醒会停止当前录音" Style="{StaticResource Hint}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="SettingsReminder" Grid.Column="2" MinWidth="0" OffContent="" OnContent="" Toggled="Toggle" AutomationProperties.Name="接通时提醒录音" />
+                                </Grid>
+                            </Border>
+                            <TextBlock x:Name="BasicSettingsHeading" Text="基础设置" Style="{StaticResource SectionHeading}" Margin="0,12,0,4" />
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE945;" />
-                                    <TextBlock Grid.Column="1" Text="开机自启动至托盘" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StartupTitle" Grid.Column="1" Text="开机自启动至托盘" VerticalAlignment="Center" />
                                     <ToggleSwitch x:Name="StartupToggle" Grid.Column="2" AutomationProperties.Name="开机自启动至托盘" MinWidth="0" OffContent="" OnContent="" Toggled="StartupToggled" />
                                 </Grid>
                             </Border>
@@ -532,37 +584,37 @@
                                     <TextBlock Text="语言 / Language" VerticalAlignment="Center" />
                                     <ComboBox x:Name="LanguageChoice" Grid.Column="1" AutomationProperties.Name="语言 / Language" SelectionChanged="LanguageChanged">
                                         <ComboBoxItem Content="简体中文" />
-                                        <ComboBoxItem Content="English (Preview)" />
+                                        <ComboBoxItem Content="English" />
                                     </ComboBox>
                                 </Grid>
                             </Border>
-                            <TextBlock Text="录制与存储" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
+                            <TextBlock x:Name="RecordingStorageHeading" Text="录制与存储" Style="{StaticResource SectionHeading}" Margin="0,0,0,4" />
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE765;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="全局快捷键" />
+                                        <TextBlock x:Name="ShortcutsTitle" Text="全局快捷键" />
                                         <TextBlock x:Name="ShortcutStatus" Style="{StaticResource Hint}" />
                                     </StackPanel>
-                                    <Button Grid.Column="2" Content="配置快捷键" Click="EditShortcuts" />
+                                    <Button x:Name="ShortcutsBtn" Grid.Column="2" Content="配置快捷键" Click="EditShortcuts" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE777;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="录制恢复" />
+                                        <TextBlock x:Name="RecoveryTitle" Text="录制恢复" />
                                         <TextBlock x:Name="RecoveryStatus" Style="{StaticResource Hint}" Text="检查中断的录制段" />
                                     </StackPanel>
-                                    <Button Grid.Column="2" Content="检查录制" Click="ShowRecovery" />
+                                    <Button x:Name="RecoveryBtn" Grid.Column="2" Content="检查录制" Click="ShowRecovery" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE72E;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="完全离线模式" />
-                                        <TextBlock Text="阻止外部请求，允许本地转写与本机 AI 服务。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="OfflineTitle" Text="完全离线模式" />
+                                        <TextBlock x:Name="OfflineHint" Text="阻止外部请求，允许本地转写与本机 AI 服务。" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="2" x:Name="Offline" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="完全离线模式" Toggled="OfflineChanged" />
                                 </Grid>
@@ -581,7 +633,7 @@
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE714;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="格式与文件名" />
+                                        <TextBlock x:Name="FormatTitle" Text="格式与文件名" />
                                         <TextBlock x:Name="RecordingProfile" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <Button x:Name="EditProfile" Grid.Column="2" Content="录制设置" Click="ConfigureRecording" />
@@ -590,50 +642,40 @@
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,1.2*" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE720;" />
-                                    <TextBlock Grid.Column="1" Text="麦克风" VerticalAlignment="Center" ToolTipService.ToolTip="建议与通话应用使用同一麦克风" />
+                                    <TextBlock x:Name="MicSettingTitle" Grid.Column="1" Text="麦克风" VerticalAlignment="Center" ToolTipService.ToolTip="建议与通话应用使用同一麦克风" />
                                     <ComboBox Grid.Column="2" x:Name="Devices" HorizontalAlignment="Stretch" VerticalAlignment="Center" AutomationProperties.Name="麦克风" SelectionChanged="DeviceChanged" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE8B7;" />
-                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="保存目录" /><TextBlock x:Name="Folder" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" /></StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock x:Name="FolderSettingTitle" Text="保存目录" /><TextBlock x:Name="Folder" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" /></StackPanel>
                                     <Button Grid.Column="2" x:Name="Choose" Content="选择目录" Click="ChooseDirectory" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE8D2;" />
-                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="AI 转写" /><TextBlock x:Name="AiHint" Style="{StaticResource Hint}" /></StackPanel>
-                                    <Button Grid.Column="2" Content="AI 设置" Click="ConfigureModel" />
+                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock x:Name="AiSettingTitle" Text="AI 转写" /><TextBlock x:Name="AiHint" Style="{StaticResource Hint}" /></StackPanel>
+                                    <Button x:Name="AiSettingsBtn" Grid.Column="2" Content="AI 设置" Click="ConfigureModel" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE790;" />
-                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="外观" /><TextBlock x:Name="ThemeHint" Style="{StaticResource Hint}" /></StackPanel>
-                                    <Button Grid.Column="2" Content="个性化" Click="ShowAppearance" />
+                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock x:Name="AppearanceSettingTitle" Text="外观" /><TextBlock x:Name="ThemeHint" Style="{StaticResource Hint}" /></StackPanel>
+                                    <Button x:Name="AppearanceSettingsBtn" Grid.Column="2" Content="个性化" Click="ShowAppearance" />
                                 </Grid>
                             </Border>
-                            <TextBlock Text="通话与隐私" Style="{StaticResource SectionHeading}" Margin="0,18,0,4" />
+                            <TextBlock x:Name="PrivacyPreviewHeading" Text="隐私与预览" Style="{StaticResource SectionHeading}" Margin="0,18,0,4" />
                             <Border Style="{StaticResource Card}"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <StackPanel Spacing="5"><TextBlock Text="隐私模式" /><TextBlock x:Name="PrivacyHint" TextWrapping="Wrap" Style="{StaticResource Hint}" /></StackPanel>
+                                <StackPanel Spacing="5"><TextBlock x:Name="PrivacyModeTitle" Text="隐私模式" /><TextBlock x:Name="PrivacyHint" TextWrapping="Wrap" Style="{StaticResource Hint}" /></StackPanel>
                                 <Button x:Name="HelloButton" Grid.Column="1" Click="ToggleHello" />
                             </Grid></Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                                    <FontIcon Glyph="&#xE717;" />
-                                    <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="通话来源与提醒" />
-                                        <TextBlock x:Name="SourceInfo" Style="{StaticResource Hint}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="2" x:Name="SourceButton" Content="管理来源" Click="EditSources" />
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource Card}">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE8BD;" />
-                                    <TextBlock Grid.Column="1" Text="录制确认窗口" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="PreviewPromptTitle" Grid.Column="1" Text="录制确认窗口" VerticalAlignment="Center" />
                                     <Button Grid.Column="2" x:Name="PreviewConfirmation" Content="预览" AutomationProperties.Name="预览录制确认窗口"
                                             ToolTipService.ToolTip="预览不会录制" Click="PreviewRecordingPrompt" />
                                 </Grid>
@@ -642,27 +684,20 @@
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE91C;" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Text="录音灵动岛" />
+                                        <TextBlock x:Name="IslandSettingTitle" Text="录音灵动岛" />
                                         <TextBlock x:Name="IslandDescription" Style="{StaticResource Hint}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
                                         <Button x:Name="PreviewIsland" Content="预览" ToolTipService.ToolTip="预览 6 秒，不会录音" Click="PreviewRecordingIsland" />
-                                        <Button Content="自定义" AutomationProperties.Name="自定义灵动岛" Click="CustomizeIsland" />
+                                        <Button x:Name="CustomizeIslandBtn" Content="自定义" AutomationProperties.Name="自定义灵动岛" Click="CustomizeIsland" />
                                     </StackPanel>
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource Card}">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                                    <FontIcon Glyph="&#xEA8F;" />
-                                    <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="接通时提醒录音" /><TextBlock Text="关闭提醒会停止当前录音" Style="{StaticResource Hint}" /></StackPanel>
-                                    <ToggleSwitch x:Name="SettingsReminder" Grid.Column="2" MinWidth="0" OffContent="" OnContent="" Toggled="Toggle" AutomationProperties.Name="接通时提醒录音" />
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <FontIcon Glyph="&#xE9D9;" />
-                                    <TextBlock Grid.Column="1" Text="通话识别诊断" VerticalAlignment="Center" />
-                                    <Button Grid.Column="2" Content="打开" Click="Diagnose" />
+                                    <TextBlock x:Name="DiagSettingTitle" Grid.Column="1" Text="通话识别诊断" VerticalAlignment="Center" />
+                                    <Button x:Name="DiagOpenBtn" Grid.Column="2" Content="打开" Click="Diagnose" />
                                 </Grid>
                             </Border>
                         </StackPanel>
@@ -674,6 +709,14 @@
                         <TextBlock x:Name="Footer" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" />
                     </StackPanel>
                 </Grid>
+                <Border x:Name="ToastBanner" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,28,0"
+                        CornerRadius="10" Padding="14,9" Visibility="Collapsed" IsHitTestVisible="False"
+                        Background="{StaticResource Surface}" BorderBrush="{StaticResource Accent}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{StaticResource Accent}" />
+                        <TextBlock x:Name="ToastText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TimerInk}" />
+                    </StackPanel>
+                </Border>
             </Grid>
         </NavigationView>
         <Border x:Name="DockSpace" Grid.Row="2" Height="94" Visibility="Collapsed" />

@@ -7,7 +7,7 @@
     <RepositoryUrl>https://github.com/BeiChen-CN/CallJot</RepositoryUrl>
     <AssemblyTitle>声笺 · CallJot</AssemblyTitle>
     <Description>Windows 11 确认式多平台通话与会议录制、本地录制库及离线 AI 转写回顾工具</Description>
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWinUI>true</UseWinUI>
@@ -26,7 +26,7 @@
     <ProjectReference Include="../CallJot.Contracts/CallJot.Contracts.csproj" />
     <EmbeddedResource Include="../../packaging/release-v1.pub" LogicalName="CallJot.Keys.v1.pub" />
     <Content Include="Assets/*.png;Assets/*.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Detection/weixin.rules.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Detection/weixin.rules.json;Detection/qq.rules.json" CopyToOutputDirectory="PreserveNewest" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" PrivateAssets="build;buildTransitive;analyzers;contentFiles" />
     <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -43,8 +43,8 @@ public sealed partial class MainWindow
         PrivacyHint.Text = english ? hello ? "Lock on startup, minimize to tray, Windows lock or after 5 minutes of inactivity. Files are not encrypted." : "Hide the library, search and captions. Files are not encrypted." :
             hello ? "启动、关闭到托盘、Windows 锁屏或 5 分钟未操作后锁定。不会加密磁盘文件。" : "隐藏资料库、搜索和字幕。界面锁不会加密磁盘文件。";
         PrivacyHeading.Text = english ? "Privacy mode" : "隐私模式";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShieldButton, PrivacyHeading.Text);
-        ToolTipService.SetToolTip(ShieldButton, PrivacyHeading.Text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PrivacyMenuItem, PrivacyHeading.Text);
+        PrivacyMenuItem.Text = PrivacyHeading.Text;
         PrivacyMessage.Text = english ? hello ? "Verify your identity with Windows Hello" : "Library and previews hidden" : hello ? "使用 Windows Hello 验证身份" : "资料库和预览已隐藏";
         UnlockButton.Content = english ? hello ? "Unlock" : "Return to app" : hello ? "解锁" : "返回应用";
     }

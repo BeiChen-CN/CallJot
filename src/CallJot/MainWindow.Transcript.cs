@@ -96,7 +96,7 @@ public sealed partial class MainWindow
             activePage = TranscriptPage;
             if (dockVisible) ShowDock(true);
             PageTitle.Text = "逐字稿";
-            TranscriptTitle.Text = latest.DisplayTitle;
+            TranscriptTitle.Text = latest.CleanTitle;
             ToolTipService.SetToolTip(TranscriptTitle, latest.Path);
             versions = drafts;
             VersionPicker.ItemsSource = versions.Select((v, index) => $"v{versions.Length - index} · {v.Created.ToLocalTime():MM-dd HH:mm:ss}").ToArray();
@@ -126,7 +126,11 @@ public sealed partial class MainWindow
         ExportTranscript.IsEnabled = version != null;
         TranscriptSummary.Text = version?.Summary ?? "";
         SummaryBox.Visibility = string.IsNullOrEmpty(TranscriptSummary.Text) ? Visibility.Collapsed : Visibility.Visible;
-        NoSentences.Text = version == null ? "暂无逐字稿，可从录制库选择 AI 转文字。" : "未识别到语音";
+        SummaryScroll.Visibility = Visibility.Visible;
+        SummaryToggle.Content = current.Settings.English ? "Collapse" : "收起";
+        NoSentences.Text = version == null
+            ? (current.Settings.English ? "No transcript yet. Run AI transcription from the Library." : "暂无逐字稿，可从录制库选择 AI 转文字。")
+            : (current.Settings.English ? "No speech detected" : "未识别到语音");
         NoSentences.Visibility = timeline?.Rows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
         realized.Clear();
         playingLines.Clear();
@@ -144,6 +148,28 @@ public sealed partial class MainWindow
         activePage = Library;
         PageTitle.Text = "录制库";
         ReloadList();
+    }
+
+    private void CopyTranscriptSummary(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(TranscriptSummary.Text)) return;
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(TranscriptSummary.Text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            Motion.CopySuccess(CopySummary);
+            ShowToast(current.Settings.English ? "Summary copied" : "已复制摘要");
+        }
+        catch (System.Runtime.InteropServices.COMException) { ShowError("无法访问剪贴板"); }
+    }
+
+    private void ToggleSummary(object sender, RoutedEventArgs e)
+    {
+        bool show = SummaryScroll.Visibility != Visibility.Visible;
+        SummaryScroll.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SummaryToggle.Content = show ? (current.Settings.English ? "Collapse" : "收起") : (current.Settings.English ? "Expand" : "展开");
+        Motion.Pop(SummaryToggle);
     }
 
     private void CloseTranscript(object sender, RoutedEventArgs e) => ReturnToLibrary();

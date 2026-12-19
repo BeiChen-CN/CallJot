@@ -79,6 +79,12 @@ internal sealed class PluginCatalog
         ExtensionId.StatusAdapter => "状态适配器", ExtensionId.TextCleanup => "逐字稿空格整理",
         ExtensionId.Notion => "Notion 笔记", ExtensionId.FeishuNotes => "飞书笔记", _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
+    internal static string DisplayName(ExtensionId id, bool english) => !english ? Name(id) : id switch
+    {
+        ExtensionId.AudioPlayer => "Audio Player", ExtensionId.VideoPlayer => "Video Player", ExtensionId.AI => "AI Transcription",
+        ExtensionId.StatusAdapter => "Status Adapter", ExtensionId.TextCleanup => "Transcript Cleanup",
+        ExtensionId.Notion => "Notion Notes", ExtensionId.FeishuNotes => "Feishu Notes", _ => id.ToString()
+    };
     private string ExpectedDigest(ExtensionId id)
     {
         if (!File.Exists(hashes)) throw new InvalidDataException("缺少插件校验清单，请使用完整的主程序目录。");

@@ -58,7 +58,17 @@ public sealed partial class ConfirmationWindow : Window
                 Details: { Window: not 0, WindowPid: > 0 } details })
             {
                 windowLabel = $"0x{details.Window:X}（PID {details.WindowPid}）";
-                if (!noContact) Contact.Text = details.Contact ?? "";
+                if (!noContact)
+                {
+                    Contact.Text = details.Contact ?? "";
+                    if (details.IsSuggested)
+                    {
+                        Recall.Text = english
+                            ? "Suggested name from call window (account unverified — please check)."
+                            : "建议昵称（未核验账号，请核对后再录制；不会自动匹配历史承诺或忽略规则）。";
+                        Recall.Visibility = Visibility.Visible;
+                    }
+                }
                 Choices.Visibility = details.IsVideo ? Visibility.Visible : Visibility.Collapsed;
                 if (details.IsVideo)
                 {

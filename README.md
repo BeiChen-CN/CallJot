@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/BeiChen-CN/CallJot/releases/latest"><strong>下载 v1.7.0</strong></a> ·
+  <a href="https://github.com/BeiChen-CN/CallJot/releases/latest"><strong>下载 v1.8.0</strong></a> ·
   <a href="LICENSE">MIT 协议</a> ·
   <a href="https://github.com/BeiChen-CN/CallJot/issues/new/choose">反馈问题</a>
 </p>
@@ -52,14 +52,14 @@
 
 ## 快速开始
 
-前往 [Releases](https://github.com/BeiChen-CN/CallJot/releases/latest) 下载主程序（以下说明适用于 **1.7.0** 及以上版本）：
+前往 [Releases](https://github.com/BeiChen-CN/CallJot/releases/latest) 下载主程序（以下说明适用于 **1.8.0** 及以上版本）：
 
 | 版本 | 安装包 | 便携包 | 适用场景 |
 | --- | --- | --- | --- |
 | **标准版** | `CallJot-Setup-win-x64.exe` | `CallJot-win-x64.zip` | 自带 .NET 运行时，开箱即用 |
 | **精简版** | `CallJot-Slim-Setup-win-x64.exe` | `CallJot-Slim-win-x64.zip` | 体积更小，需先安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-1. **安装或解压**：退出旧版并做好备份后运行安装包，或将便携包解压至新目录运行 `CallJot.exe`。升级沿用原有选项，更换安装位置不会移动录音与设置（v1.7.0 资料库升级至格式 v4，旧版 `v1.6.0` 无法直接读取）。
+1. **安装或解压**：退出旧版并做好备份后运行安装包，或将便携包解压至新目录运行 `CallJot.exe`。升级沿用原有选项，更换安装位置不会移动录音与设置（v1.7.0+ 资料库格式为 v4，旧版 `v1.6.0` 无法直接读取）。
 2. **完成首次引导**：选定麦克风、保存目录和录制格式；可在「设置 → 管理来源」按需启停通讯/会议客户端，运行最长 10 秒内存试录或预览确认窗口与灵动岛（预览不会采集任何内容）。
 3. **按需扩展功能**：在「插件」页安装播放器、AI 转写或笔记同步插件；关闭主窗口后自动驻留托盘，右键退出，在「关于 → 检查更新」手动检测更新。
 
@@ -102,6 +102,11 @@ CallJot-Setup-win-x64.exe /S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot
 
 - 灵动岛与托盘按优先级提示磁盘余量不足、窗口最小化、画面停滞与音画偏差（可选 250 / 500 / 1000 ms 阈值）。
 - 支持全局快捷键（默认关闭）、高对比度模式、更完整的英文界面与无障碍标签，以及紧凑 / 迷你录音台 / 无边框窗口模式。
+- 默认采用无水印的 **原生 Win11 Fluent** 风格，在「外观」页提供 4 种纯中性设计语言（`Fluent 原生` / `扁平极简` / `暖白笔记` / `工作台`）与实时微型预览卡片，同时支持自定义背景图和多种系统材质。
+
+<p align="center">
+  <img src="docs/images/appearance.png" width="88%" alt="声笺外观与界面风格预览">
+</p>
 
 </details>
 
@@ -130,6 +135,12 @@ CallJot-Setup-win-x64.exe /S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot
 ---
 
 ## 插件中心
+
+内置**插件市场**，支持实时搜索、按分类/已安装状态筛选、稳定与测试通道切换以及一键批量更新：
+
+<p align="center">
+  <img src="docs/images/plugins.png" width="90%" alt="声笺插件市场">
+</p>
 
 | 插件包 | 功能 |
 | --- | --- |
@@ -166,7 +177,7 @@ CallJot-Setup-win-x64.exe /S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot
 | 客户端或能力 | 当前验证范围 | 说明 |
 | --- | --- | --- |
 | 微信 4.2.1.52 | 已检查空闲窗口 | 默认启用；真实通话尚待授权验证；纯音频宽限期内换窗且账号一致可延续原录制 |
-| QQ NT 9.9.38.55173 | 合成控件验证 | 试验开关，默认关闭，仅识别单人通话 |
+| QQ NT 9.9.38.55173 | 已在真实单人语音与视频通话核对窗口与控件 | 试验开关，默认关闭；标题为「语音通话」/「视频通话」，挂断按钮为「退出通话」，视频开关为「开启视频」/「关闭视频」；联系人自动识别与双路并发录制仍待实测 |
 | 腾讯会议、飞书、钉钉 | 窗口与信号规则测试 | 未实测客户端版本，默认关闭 |
 | Discord、Teams | 窗口、操作与计时规则测试 | 未实测客户端版本，仅尝试 `Discord.exe` / `ms-teams.exe`，默认关闭 |
 | 本机 Whisper Base / Windows OCR | 合成样本验证 | 译文与 OCR 均需人工核对；OCR 仅处理手动选中的已保存截图 |
@@ -175,7 +186,7 @@ CallJot-Setup-win-x64.exe /S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot
 <details>
 <summary>识别规则调整与本机数据位置</summary>
 
-识别异常时可在「通话识别诊断」导出脱敏报告，或将 [weixin.rules.json](src/CallJot/Detection/weixin.rules.json) 复制到 `%LOCALAPPDATA%\CallJot\weixin.rules.json` 调整。
+识别异常时可在「通话识别诊断」导出脱敏报告或控件指纹，或将 [weixin.rules.json](src/CallJot/Detection/weixin.rules.json) / [qq.rules.json](src/CallJot/Detection/qq.rules.json) 复制到 `%LOCALAPPDATA%\CallJot\` 调整。
 
 | 内容 | 默认位置 |
 | --- | --- |

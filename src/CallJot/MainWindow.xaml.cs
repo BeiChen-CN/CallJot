@@ -76,18 +76,13 @@ public sealed partial class MainWindow : Window
         Motion.TraceBorder(AllRecordings, Outline);
         Motion.Press(AllRecordings);
         Look.Owner = this;
+        ContentFrame.SizeChanged += (_, e) => StudioSourcesLabel.Visibility = e.NewSize.Width < 760 ? Visibility.Collapsed : Visibility.Visible;
         Studio.SizeChanged += (_, _) => ApplyStudio();
         Root.AddHandler(UIElement.PreviewKeyDownEvent, (Microsoft.UI.Xaml.Input.KeyEventHandler)((sender, e) => activePlayer?.HandleKey(sender, e)), false);
         activePage = Studio;
         Appearance.Changed += RefreshAppearance;
         Closed += (_, _) => Appearance.Changed -= RefreshAppearance;
         Look.Selected += ChooseAppearance;
-        foreach (var (style, scene) in Appearance.Scenes)
-        {
-            var option = new RadioMenuFlyoutItem { Text = scene.Name, GroupName = "StudioStyle" };
-            option.Click += (_, _) => ChooseAppearance(Appearance.Current with { Style = style });
-            StyleMenu.Items.Add(option);
-        }
         Root.AddHandler(UIElement.PointerMovedEvent, (Microsoft.UI.Xaml.Input.PointerEventHandler)MoveReflection, true);
         RefreshAppearance();
         Recent.SizeChanged += (_, _) => RefreshEmptyArtwork();
@@ -189,18 +184,28 @@ public sealed partial class MainWindow : Window
         ApplyShortcuts(snapshot.Settings.Shortcuts);
         var sources = detector.Sources = snapshot.Settings.Sources;
         string sourceNames = sources.Labels;
-        SourceInfo.Text = sourceNames.Length == 0 ? "监听已关闭" : $"{sourceNames} · {sources.Rules.Length} 条忽略规则";
+        bool enSources = snapshot.Settings.English;
+        int sourceCount = new[] { sources.Weixin, sources.QQ, sources.TencentMeeting, sources.Feishu, sources.DingTalk, sources.Discord, sources.Teams }.Count(x => x);
+        SourceInfo.Text = sourceNames.Length == 0
+            ? (enSources ? "Monitoring off" : "监听已关闭")
+            : (enSources ? $"{sources.DisplayLabels(true)} · {sources.Rules.Length} ignore rule(s)" : $"{sourceNames} · {sources.Rules.Length} 条忽略规则");
+        SourcesMenuSummary.Text = SourceInfo.Text;
+        SourcesDot.Fill = DesktopWindow.Brush(sourceCount == 0 ? "Subtle" : "Accent");
+        StudioSourcesLabel.Text = sourceCount == 0
+            ? (enSources ? "Sources off" : "未开启来源")
+            : (enSources ? $"{sourceCount} source(s)" : $"监听 {sourceCount} 个来源");
+        ToolTipService.SetToolTip(StudioSources, SourceInfo.Text);
         UpdateModelStatus();
         updating = true;
         ApplyNetworkMode(snapshot.Settings.Offline);
-        SettingsReminder.IsOn = Automatic.IsOn = snapshot.Settings.AutoRecordEnabled;
+        SettingsReminder.IsOn = ReminderMenuItem.IsChecked = snapshot.Settings.AutoRecordEnabled;
         updating = false;
         Folder.Text = snapshot.Settings.OutputDirectory;
         ToolTipService.SetToolTip(Folder, Folder.Text);
         var sessions = snapshot.Sessions;
         bool busy = sessions.Any(s => s.Busy);
         if (recoveryWindow != null) recoveryWindow.PreviewEnabled = !busy;
-        SourceButton.IsEnabled = Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
+        ManageSourcesMenuItem.IsEnabled = ReminderMenuItem.IsEnabled = SourceButton.IsEnabled = Devices.IsEnabled = Choose.IsEnabled = PreviewIsland.IsEnabled = EditProfile.IsEnabled = !busy;
         var preset = snapshot.Settings.Recording;
         RecordingProfile.Text = $"{preset.Audio.ToString().ToUpperInvariant()} · {preset.OutputSampleRate / 1000d:G} kHz    {preset.Video.ToString().ToUpperInvariant()} · {preset.Height}p · {preset.FrameRate} fps";
         if (busy != captureBusy && ai is IBackgroundTranscriber background) background.SetRecording(busy);
@@ -420,8 +425,6 @@ public sealed partial class MainWindow : Window
     private void RefreshAppearance()
     {
         var settings = Appearance.Current;
-        StyleLabel.Text = Appearance.CurrentScene.Name;
-        ((RadioMenuFlyoutItem)StyleMenu.Items[(int)settings.Style]).IsChecked = true;
         Backdrop.Refresh();
         foreach (CallView call in Calls.Children) call.ApplyStyle();
         ApplyStudio();
@@ -453,12 +456,7 @@ public sealed partial class MainWindow : Window
         else if (pearl) hue = 0xFEB1DB;
         TintLight.Color = Appearance.Rgb(hue, liquid ? (byte)112 : (byte)52);
         TintFade.Color = Appearance.Rgb(hue, 0);
-        int second = settings.Style switch
-        {
-            VisualStyle.Classic => settings.Accent is AccentTone.Ocean or AccentTone.Cyan or AccentTone.Jade ? 0x9D76F5 : 0x28BBD2,
-            VisualStyle.Minimal => hue,
-            _ => Appearance.Dark ? Appearance.CurrentScene.Shadow : Appearance.CurrentScene.Highlight
-        };
+        int second = hue;
         if (smoke) second = 0x67748D;
         else if (pearl) second = 0x8BD9FF;
         LowerLight.Color = Appearance.Rgb(second, liquid ? (byte)98 : (byte)42);
@@ -483,8 +481,12 @@ public sealed partial class MainWindow : Window
         LibraryArt.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void SwitchLibraryView(object sender, RoutedEventArgs args) =>
+    private void SwitchLibraryView(object sender, RoutedEventArgs args)
+    {
+        Motion.Pop(SwitchView);
         ChooseAppearance(Appearance.Current with { LibraryTiles = !Appearance.Current.LibraryTiles });
+        Motion.StaggerIn(Appearance.Current.LibraryTiles ? Tiles : Files);
+    }
 
     private void ResizeTiles(object sender, SizeChangedEventArgs args)
     {
@@ -505,7 +507,6 @@ public sealed partial class MainWindow : Window
         if (PageTitle == null || args.SelectedItem is not NavigationViewItem item) return;
         if (item != HomeItem && desktopMode is DesktopMode.Compact or DesktopMode.Mini) SetMode(DesktopMode.Standard);
         PageTitle.Text = item.Content.ToString();
-        Reminder.Visibility = item == HomeItem && desktopMode is DesktopMode.Standard or DesktopMode.Borderless ? Visibility.Visible : Visibility.Collapsed;
         FrameworkElement next = item == HomeItem ? Studio : item == LibraryItem ? Library :
             item == AiItem ? AiPage : item == AppearanceItem ? LookPage : item == PluginsItem ? PluginsPage :
             item == AboutItem ? AboutPage : Preferences;
@@ -524,7 +525,7 @@ public sealed partial class MainWindow : Window
         if (item == AboutItem) RefreshAbout();
         if (item == LibraryItem)
         {
-            Motion.RevealStats(Stats);
+            Motion.Reveal(Stats, offset: 6);
             ReloadList();
         }
     }
@@ -623,7 +624,7 @@ public sealed partial class MainWindow : Window
         }
     }
     private void FilterChanged(object sender, TextChangedEventArgs e) => FilterFiles();
-    private void FilterSelected(object sender, SelectionChangedEventArgs e) => FilterFiles();
+    private void FilterSelected(object sender, SelectionChangedEventArgs e) { if (!updating) FilterFiles(); }
 
     private void SetRecordings(RecordingFile[] files, bool failed)
     {
@@ -692,11 +693,46 @@ public sealed partial class MainWindow : Window
         SetSearchLayout(hits != null, current.Settings.Appearance.LibraryTiles);
         SearchResults.ItemsSource = hits == null ? null : sorted.Select(f => new SearchRow(f, hits[f.MediaId])).ToArray();
         Tiles.ItemsSource = Files.ItemsSource = hits == null ? sorted : null;
-        FileCount.Text = directoryFailed ? "—" : $"{matches.Length:N0} 条";
+        bool en = current.Settings.English;
+        FileCount.Text = directoryFailed ? "—" : en ? $"{matches.Length:N0} recordings" : $"共 {matches.Length:N0} 条";
         TotalTime.Text = directoryFailed ? "—" : RecordingFile.FormatDuration(TimeSpan.FromTicks(matches.Sum(f => f.Playable ? f.Length!.Value.Ticks : 0)));
         TotalSize.Text = directoryFailed ? "—" : RecordingFile.FormatSize(matches.Sum(f => f.Missing ? 0 : f.Bytes));
+        RefreshFilterChips();
+        Motion.RollNumber(FileCount);
+        Motion.RollNumber(TotalTime);
+        Motion.RollNumber(TotalSize);
+        if (activePage == Library) Motion.StaggerIn(current.Settings.Appearance.LibraryTiles ? Tiles : Files);
         Empty.Visibility = matches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = directoryFailed ? "无法打开录制目录" : recordings.Length == 0 ? "暂无录制" : "没有符合条件的录制";
+        EmptyText.Text = directoryFailed
+            ? (en ? "Recording folder unavailable" : "无法打开录制目录")
+            : recordings.Length == 0
+                ? (en ? "No recordings yet" : "暂无录制")
+                : (en ? "No matching recordings" : "没有符合条件的录制");
+    }
+
+    internal SourceSettings ActiveSources => current.Settings.Sources;
+    internal void OpenSourcesShortcut() { if (!exiting && !captureBusy) EditSources(SourceButton, new RoutedEventArgs()); }
+    internal void OpenDeviceCheck() { if (!exiting && !captureBusy) InspectDevices(TrialButton, new RoutedEventArgs()); }
+    private void ToggleReminderMenu(object sender, RoutedEventArgs e)
+    {
+        if (!updating && sender is ToggleMenuFlyoutItem toggle) SetAutomatic(toggle.IsChecked);
+    }
+
+    private int toastVersion;
+    internal async void ShowToast(string message)
+    {
+        int id = ++toastVersion;
+        ToastText.Text = message;
+        ToastBanner.Visibility = Visibility.Visible;
+        Motion.Toast(ToastBanner);
+        await Task.Delay(2800);
+        if (id == toastVersion && !exiting) ToastBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void TestMotion(object sender, RoutedEventArgs args)
+    {
+        Motion.Pop(PreviewMotion);
+        ShowToast(current.Settings.English ? "Motion preview playing" : "已按当前速度与强度试播动效");
     }
 
     internal void ShowError(string message)
@@ -717,7 +753,7 @@ public sealed partial class MainWindow : Window
         {
             ShowError("设置未保存 · " + e.Message);
             updating = true;
-            SettingsReminder.IsOn = Automatic.IsOn = current.Settings.AutoRecordEnabled;
+            SettingsReminder.IsOn = ReminderMenuItem.IsChecked = current.Settings.AutoRecordEnabled;
             Devices.SelectedItem = Devices.Items.OfType<Device>().FirstOrDefault(d => d.Id == current.Settings.MicrophoneDeviceId);
             updating = false;
             return false;
@@ -798,12 +834,13 @@ public sealed partial class MainWindow : Window
         UpdateRecentLabels(english);
         if (appliedShortcuts != null) ShortcutLabels(appliedShortcuts, english);
         RecentLabel.Text = english ? "Recent recordings" : "最近录制";
-        ReminderLabel.Text = english ? "Ask to record" : "接通时提醒录音";
         ViewAllLabel.Text = english ? "View all" : "查看全部";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Recent, RecentLabel.Text);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AllRecordings, english ? "View all recordings" : "查看全部录音");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Automatic, ReminderLabel.Text);
-        ToolTipService.SetToolTip(Automatic, english ? "Ask for confirmation when a call connects" : "接通后弹窗询问，确认后开始录制");
+        ReminderMenuItem.Text = english ? "Ask to record when a call connects" : "接通时提醒录音";
+        ManageSourcesMenuItem.Text = english ? "Manage call sources…" : "管理通话来源…";
+        WindowModeMenuItem.Text = english ? "Window mode…" : "切换窗口模式…";
+        PrivacyMenuItem.Text = english ? "Privacy mode" : "隐私模式";
         HomeItem.Content = english ? "Recorder" : "录音台";
         LibraryItem.Content = english ? "Library" : "录制库";
         AiItem.Content = english ? "Transcription" : "AI 转写";
@@ -819,10 +856,6 @@ public sealed partial class MainWindow : Window
         // Header actions & accessibility names
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PaletteButton, english ? "Command palette" : "命令面板");
         ToolTipService.SetToolTip(PaletteButton, english ? "Command palette (Ctrl+K)" : "命令面板 (Ctrl+K)");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShieldButton, english ? "Privacy mode" : "隐私模式");
-        ToolTipService.SetToolTip(ShieldButton, english ? "Privacy mode" : "隐私模式");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WindowModes, english ? "Window mode" : "窗口模式");
-        ToolTipService.SetToolTip(WindowModes, english ? "Window mode" : "窗口模式");
         RestoreWindow.Content = english ? "Restore" : "还原";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RestoreWindow, english ? "Restore window" : "还原窗口");
         // Library search & filters
@@ -846,7 +879,23 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Devices, english ? "Microphone" : "麦克风");
         Choose.Content = english ? "Choose folder" : "选择目录";
         EditProfile.Content = english ? "Recording options" : "录制设置";
+        SourcesHeading.Text = english ? "Call sources & reminders" : "通话来源与提醒";
+        SourcesCardTitle.Text = english ? "Monitored call and meeting apps" : "监听的通话与会议应用";
+        SettingsReminderTitle.Text = english ? "Ask to record when a call connects" : "接通时提醒录音";
+        SettingsReminderHint.Text = english ? "Turning this off stops any active recording" : "关闭提醒会停止当前录音";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(StudioSources, english ? "Call sources and reminders" : "通话来源与提醒");
         SourceButton.Content = english ? "Manage sources" : "管理来源";
+        var src = current.Settings.Sources;
+        int activeSources = new[] { src.Weixin, src.QQ, src.TencentMeeting, src.Feishu, src.DingTalk, src.Discord, src.Teams }.Count(x => x);
+        SourceInfo.Text = src.Labels.Length == 0
+            ? (english ? "Monitoring off" : "监听已关闭")
+            : (english ? $"{src.DisplayLabels(true)} · {src.Rules.Length} ignore rule(s)" : $"{src.Labels} · {src.Rules.Length} 条忽略规则");
+        SourcesMenuSummary.Text = SourceInfo.Text;
+        SourcesDot.Fill = DesktopWindow.Brush(activeSources == 0 ? "Subtle" : "Accent");
+        StudioSourcesLabel.Text = activeSources == 0
+            ? (english ? "Sources off" : "未开启来源")
+            : (english ? $"{activeSources} source(s)" : $"监听 {activeSources} 个来源");
+        ToolTipService.SetToolTip(StudioSources, SourceInfo.Text);
         PreviewConfirmation.Content = english ? "Preview" : "预览";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewConfirmation, english ? "Preview recording confirmation" : "预览录制确认窗口");
         PreviewIsland.Content = english ? "Preview" : "预览";
@@ -855,6 +904,7 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FindSentence, english ? "Find in transcript" : "在稿内查找");
         FindSentence.PlaceholderText = english ? "Find in transcript" : "在稿内查找";
         FollowPlayback.Content = english ? "Follow playback" : "跟随播放";
+        ApplyExtendedLanguage(english);
     }
 
     private async void LanguageChanged(object sender, SelectionChangedEventArgs args)

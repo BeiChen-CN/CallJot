@@ -52,6 +52,8 @@ public sealed partial class MainWindow
         commands.Add(new(en ? "Keyboard shortcuts" : "配置快捷键", () => EditShortcuts(sender, args)));
         commands.Add(new(en ? "Recording settings" : "录制设置与文件格式", () => ConfigureRecording(sender, args)));
         commands.Add(new(en ? "Call sources" : "通话来源与提醒", () => EditSources(sender, args)));
+        commands.Add(new(en ? "Window mode" : "切换窗口模式", () => ChooseMode(sender, args)));
+        commands.Add(new(en ? "Privacy mode" : "隐私模式", () => ShieldNow(sender, args)));
         if (Database is { } library)
         {
             commands.Add(new(en ? "Contacts and call history" : "联系人与通话时间线", () => RunLibraryAction(() => ManageContacts(null))));

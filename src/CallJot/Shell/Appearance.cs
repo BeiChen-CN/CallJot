@@ -30,19 +30,59 @@ internal static class Appearance
         [AccentTone.Slate] = new("雾蓝灰", 0x4C627B, 0xBDD3EF)
     };
 
-    internal sealed record Scene(string Name, string? Art, int Light, int Dark, int Highlight, int Shadow);
+    internal sealed record Scene(
+        string Name, string EnglishName,
+        string Subtitle, string EnglishSubtitle,
+        string? Art,
+        int Light, int Dark,
+        int LightCard, int DarkCard,
+        int LightSubtle, int DarkSubtle,
+        byte LightLineAlpha, byte DarkLineAlpha,
+        int Highlight, int Shadow,
+        bool MonospaceTimer = false);
+
+    internal static readonly VisualStyle[] Presets =
+    [
+        VisualStyle.Minimal,
+        VisualStyle.Classic,
+        VisualStyle.Dawn,
+        VisualStyle.Tape
+    ];
+
+    internal static VisualStyle NormalizeStyle(VisualStyle style) => style switch
+    {
+        VisualStyle.Minimal => VisualStyle.Minimal,
+        VisualStyle.Classic => VisualStyle.Classic,
+        VisualStyle.Dawn or VisualStyle.Sakura => VisualStyle.Dawn,
+        _ => VisualStyle.Tape
+    };
+
+    private static readonly Scene FluentScene = new(
+        "Fluent 原生", "Fluent", "标准 Win11 层级", "Standard Win11", null,
+        0xF3F3F3, 0x202020, 0xFFFFFF, 0x2B2B2B, 0x5D5D5D, 0xC6C6C6, 18, 28, 0xE5E5E5, 0x383838);
+    private static readonly Scene FlatScene = new(
+        "扁平极简", "Flat", "极淡边界与留白", "Whisper borders", null,
+        0xF7F8FA, 0x141517, 0xFFFFFF, 0x1C1E21, 0x646B75, 0xA8B0BA, 11, 18, 0xE6E9EE, 0x2A2D32);
+    private static readonly Scene PaperScene = new(
+        "暖白笔记", "Paper", "柔和纸感，适合阅读", "Warm for reading", null,
+        0xF6F2EB, 0x211E1B, 0xFCFBF8, 0x2B2723, 0x6B6257, 0xC4BCB2, 20, 28, 0xE8E1D6, 0x3D3731);
+    private static readonly Scene StudioScene = new(
+        "工作台", "Studio", "锐利边界，等宽时间", "Crisp mono console", null,
+        0xEEF1F5, 0x13161B, 0xFFFFFF, 0x1B1F27, 0x4E5866, 0xB4BECC, 32, 44, 0xD6DCE6, 0x2C3340,
+        MonospaceTimer: true);
+
     internal static readonly IReadOnlyDictionary<VisualStyle, Scene> Scenes = new Dictionary<VisualStyle, Scene>
     {
-        [VisualStyle.Classic] = new("经典", "Studio", 0xF5F7FA, 0x1B1C20, 0x9EDFC8, 0x24675C),
-        [VisualStyle.Dawn] = new("晨岚", "Dawn", 0xFFF6EF, 0x251C24, 0xFFBE98, 0x864D59),
-        [VisualStyle.Orbit] = new("星轨", "Orbit", 0xF2F2FF, 0x15162A, 0xB4AEFF, 0x5542B7),
-        [VisualStyle.Vinyl] = new("黑胶", "Vinyl", 0xFCF6E8, 0x211D19, 0xF9C87F, 0x935326),
-        [VisualStyle.Minimal] = new("极简", null, 0xF6F7F8, 0x18191B, 0xD7DCE4, 0x383C43),
-        [VisualStyle.Aurora] = new("极光湖", "Aurora", 0xECF8F7, 0x101F2B, 0x8BD7CA, 0x16515B),
-        [VisualStyle.Sakura] = new("春樱", "Sakura", 0xFFF5F7, 0x2A1D2A, 0xF9BED2, 0x934867),
-        [VisualStyle.Tape] = new("磁带", "Tape", 0xEFF8FD, 0x152537, 0x9FD4F1, 0x2F6180)
+        [VisualStyle.Minimal] = FluentScene,
+        [VisualStyle.Classic] = FlatScene,
+        [VisualStyle.Dawn] = PaperScene,
+        [VisualStyle.Sakura] = PaperScene,
+        [VisualStyle.Tape] = StudioScene,
+        [VisualStyle.Vinyl] = StudioScene,
+        [VisualStyle.Orbit] = StudioScene,
+        [VisualStyle.Aurora] = StudioScene
     };
-    internal static Scene CurrentScene => Scenes[Current.Style];
+    internal static Scene CurrentScene => Scenes[NormalizeStyle(Current.Style)];
 
     internal static void ShowArtwork(Microsoft.UI.Xaml.Controls.Image image, Scene scene, bool preview = false)
     {
@@ -218,11 +258,8 @@ internal static class Appearance
             ? AppearanceSettings.ReadableAccent(rgb, Dark) : Dark ? swatch.Dark : swatch.Light);
         var scene = CurrentScene;
         var page = Rgb(Dark ? scene.Dark : scene.Light);
-        var tone = Rgb(Dark ? scene.Shadow : scene.Highlight);
-        bool illustrated = settings.Style is not (VisualStyle.Classic or VisualStyle.Minimal);
-        var card = Rgb(Dark ? 0x2B2C31 : 0xFFFFFF);
-        if (illustrated) card = Mix(card, tone, Dark ? .20 : .09);
-        var ink = Rgb(Dark ? 0xFFFFFF : 0x10151A);
+        var card = Rgb(Dark ? scene.DarkCard : scene.LightCard);
+        var ink = Rgb(Dark ? 0xFFFFFF : 0x1A1A1A);
         var onAccent = Rgb(Dark ? 0x12141B : 0xFFFFFF);
         Set("Accent", accent);
         Set("AccentTextFillColorPrimaryBrush", accent);
@@ -232,15 +269,13 @@ internal static class Appearance
         Set("TextOnAccentFillColorPrimaryBrush", onAccent);
         Set("TextOnAccentFillColorSecondaryBrush", onAccent);
         Set("AccentText", onAccent);
-        Set("Mint", Mix(card, accent, Dark ? .13 : .09));
-        Set("Subtle", Rgb(Dark ? 0xDADEE7 : 0x394655));
-        Set("Danger", Rgb(Dark ? 0xFFA29A : 0xB42318));
-        Set("TimerInk", Mix(ink, illustrated ? tone : accent, Dark ? .16 : .28));
-        Set("MeterTrack", Mix(card, ink, .16));
-        if (settings.Style == VisualStyle.Minimal) Gradient("StudioFill", card, card);
-        else if (illustrated) Gradient("StudioFill", Mix(card, tone, .15), Mix(card, tone, .90));
-        else Gradient("StudioFill", Mix(card, accent, .06), Mix(card, accent, Dark ? .25 : .22));
-        ApplyMaterial(page, card, ink, illustrated ? tone : accent);
+        Set("Mint", Mix(card, ink, Dark ? .08 : .045));
+        Set("Subtle", Rgb(Dark ? scene.DarkSubtle : scene.LightSubtle));
+        Set("Danger", Rgb(Dark ? 0xFF99A4 : 0xC42B1C));
+        Set("TimerInk", ink);
+        Set("MeterTrack", Mix(card, ink, .10));
+        Gradient("StudioFill", card, card);
+        ApplyMaterial(page, card, ink, accent);
         foreach (var window in Windows) ApplyWindow(window);
         Changed?.Invoke();
     }
@@ -267,8 +302,8 @@ internal static class Appearance
         bool liquid = EffectiveMaterial == WindowMaterial.Liquid;
         var (baseAlpha, pageAlpha, cardAlpha, tint) = EffectiveMaterial switch
         {
-            WindowMaterial.Mica => (0, 112, 202, .01),
-            WindowMaterial.MicaAlt => (0, 50, 174, .05),
+            WindowMaterial.Mica => (0, 88, 212, .0),
+            WindowMaterial.MicaAlt => (0, 40, 186, .02),
             WindowMaterial.Acrylic => (0, 42, 136, .07),
             WindowMaterial.Frosted => (66, 125, 180, .11),
             WindowMaterial.Smoked => (108, 88, 164, .03),
@@ -297,7 +332,7 @@ internal static class Appearance
         byte stageAlpha = Alpha(pageAlpha);
         if (photo || illustrated) stageAlpha = Math.Min(stageAlpha, photo ? (byte)40 : (byte)72);
         Set("StageBrush", Mix(page, accent, tint, stageAlpha));
-        var line = Mix(ink, accent, illustrated ? .25 : 0, Dark ? (byte)42 : (byte)30);
+        var line = Mix(ink, accent, 0, Dark ? CurrentScene.DarkLineAlpha : CurrentScene.LightLineAlpha);
         Set("Line", line);
         byte CardOpacity(int value) => photo || SeeThrough ? Math.Max(Alpha(value), Dark ? (byte)178 : (byte)170) : Alpha(value);
         var fill = Mix(card, accent, tint / 2, CardOpacity(cardAlpha));

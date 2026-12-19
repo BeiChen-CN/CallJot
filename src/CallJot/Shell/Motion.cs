@@ -409,4 +409,101 @@ internal sealed class Motion
         ElementCompositionPreview.SetElementChildVisual(element, visual);
         return shadow;
     }
+
+    internal static void Pop(UIElement element)
+    {
+        if (!Appearance.Animations) return;
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.CenterPoint = new((float)Math.Max(1, element is FrameworkElement fe ? fe.ActualWidth / 2 : 12),
+            (float)Math.Max(1, element is FrameworkElement fe2 ? fe2.ActualHeight / 2 : 12), 0);
+        var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+        anim.Duration = Duration(280);
+        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.2f, 1.5f), new(.4f, 1f));
+        anim.InsertKeyFrame(0, new(1f, 1f, 1f));
+        anim.InsertKeyFrame(.45f, new(1f + Amount(.24), 1f + Amount(.24), 1f), ease);
+        anim.InsertKeyFrame(1, new(1f, 1f, 1f), ease);
+        visual.StartAnimation("Scale", anim);
+    }
+
+    internal static void RollNumber(FrameworkElement element)
+    {
+        if (!Appearance.Animations) return;
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.1f, .9f), new(.2f, 1f));
+        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Duration(220);
+        fade.InsertKeyFrame(0, .4f);
+        fade.InsertKeyFrame(1, 1f, ease);
+        var rise = visual.Compositor.CreateScalarKeyFrameAnimation();
+        rise.Duration = Duration(220);
+        rise.InsertKeyFrame(0, Amount(7));
+        rise.InsertKeyFrame(1, 0f, ease);
+        visual.StartAnimation("Opacity", fade);
+        visual.StartAnimation("Translation.Y", rise);
+    }
+
+    internal static void StaggerIn(ItemsControl? list)
+    {
+        if (list == null || !Appearance.Animations) return;
+        var panel = list.ItemsPanelRoot;
+        if (panel == null) return;
+        int limit = Math.Min(8, panel.Children.Count);
+        for (int i = 0; i < limit; i++)
+        {
+            if (panel.Children[i] is not FrameworkElement item) continue;
+            var visual = ElementCompositionPreview.GetElementVisual(item);
+            ElementCompositionPreview.SetIsTranslationEnabled(item, true);
+            var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.1f, .9f), new(.2f, 1f));
+            var delay = Duration(i * 26);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.Duration = Duration(210);
+            fade.DelayTime = delay;
+            fade.InsertKeyFrame(0, 0f);
+            fade.InsertKeyFrame(1, 1f, ease);
+            var slide = visual.Compositor.CreateScalarKeyFrameAnimation();
+            slide.Duration = Duration(210);
+            slide.DelayTime = delay;
+            slide.InsertKeyFrame(0, Amount(10));
+            slide.InsertKeyFrame(1, 0f, ease);
+            visual.StartAnimation("Opacity", fade);
+            visual.StartAnimation("Translation.Y", slide);
+        }
+    }
+
+    internal static void Breathe(UIElement element, bool active)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        if (!active || !Appearance.Animations)
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1f;
+            return;
+        }
+        var anim = visual.Compositor.CreateScalarKeyFrameAnimation();
+        anim.Duration = Duration(2200);
+        anim.IterationBehavior = AnimationIterationBehavior.Forever;
+        anim.InsertKeyFrame(0, 1f);
+        anim.InsertKeyFrame(.5f, .38f);
+        anim.InsertKeyFrame(1, 1f);
+        visual.StartAnimation("Opacity", anim);
+    }
+
+    internal static void Toast(FrameworkElement banner)
+    {
+        if (!Appearance.Animations) return;
+        var visual = ElementCompositionPreview.GetElementVisual(banner);
+        ElementCompositionPreview.SetIsTranslationEnabled(banner, true);
+        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.2f, 1.15f), new(.35f, 1f));
+        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Duration(240);
+        fade.InsertKeyFrame(0, 0f);
+        fade.InsertKeyFrame(1, 1f, ease);
+        var slide = visual.Compositor.CreateScalarKeyFrameAnimation();
+        slide.Duration = Duration(240);
+        slide.InsertKeyFrame(0, -Amount(14));
+        slide.InsertKeyFrame(1, 0f, ease);
+        visual.StartAnimation("Opacity", fade);
+        visual.StartAnimation("Translation.Y", slide);
+    }
 }

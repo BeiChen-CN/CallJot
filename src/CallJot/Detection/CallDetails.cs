@@ -2,9 +2,14 @@ using System.Windows.Automation;
 
 namespace CallJot.Detection;
 
-internal sealed record CallDetails(nint Window, int WindowPid, bool IsVideo, string? Contact, string? ContactId = null)
+internal enum ContactConfidence { Unknown, Suggested, Verified }
+
+internal sealed record CallDetails(nint Window, int WindowPid, bool IsVideo, string? Contact, string? ContactId = null,
+    ContactConfidence Confidence = ContactConfidence.Unknown)
 {
-    public override string ToString() => $"HWND=0x{Window:X} PID={WindowPid} IsVideo={IsVideo}";
+    internal bool IsVerified => Confidence == ContactConfidence.Verified && !string.IsNullOrEmpty(ContactId);
+    internal bool IsSuggested => Confidence == ContactConfidence.Suggested && !string.IsNullOrEmpty(Contact) && string.IsNullOrEmpty(ContactId);
+    public override string ToString() => $"HWND=0x{Window:X} PID={WindowPid} IsVideo={IsVideo} Confidence={Confidence}";
 }
 
 internal sealed class CallDetailsReader(DetectionRules rules)
@@ -55,7 +60,10 @@ internal sealed class CallDetailsReader(DetectionRules rules)
                 else if (!controls.IsVideo && (info.ControlType == ControlType.Button || info.ControlType == ControlType.CheckBox))
                     controls.AddAction(element.Current.Name);
             }
-            return last = new(hwnd, pid, controls.IsVideo, controls.Contact, conflict || controls.Contact == null ? null : account);
+            var verifiedId = conflict || controls.Contact == null ? null : account;
+            var confidence = verifiedId != null ? ContactConfidence.Verified
+                : controls.Contact != null ? ContactConfidence.Suggested : ContactConfidence.Unknown;
+            return last = new(hwnd, pid, controls.IsVideo, controls.Contact, verifiedId, confidence);
         }
         catch (Exception e) when (CallDetector.IsAccessError(e))
         {

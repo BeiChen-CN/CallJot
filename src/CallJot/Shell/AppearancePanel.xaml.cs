@@ -11,14 +11,28 @@ namespace CallJot.Shell;
 
 public sealed partial class AppearancePanel : UserControl
 {
-    private static readonly string[] ModesText = ["跟随系统", "浅色", "深色"];
-    private static readonly IReadOnlyDictionary<WindowMaterial, string> MaterialText = new Dictionary<WindowMaterial, string>
+    private static readonly string[] ModesZh = ["跟随系统", "浅色", "深色"];
+    private static readonly string[] ModesEn = ["System", "Light", "Dark"];
+    private static readonly IReadOnlyDictionary<WindowMaterial, string> MaterialZh = new Dictionary<WindowMaterial, string>
     {
         [WindowMaterial.Solid] = "纯色", [WindowMaterial.Mica] = "云母", [WindowMaterial.MicaAlt] = "云母 Alt",
         [WindowMaterial.Acrylic] = "亚克力", [WindowMaterial.Frosted] = "毛玻璃", [WindowMaterial.Smoked] = "烟玻璃",
         [WindowMaterial.Pearl] = "珠光玻璃", [WindowMaterial.Liquid] = "液态玻璃",
         [WindowMaterial.Transparent] = "透明", [WindowMaterial.SemiTransparent] = "半透明"
     };
+    private static readonly IReadOnlyDictionary<WindowMaterial, string> MaterialEn = new Dictionary<WindowMaterial, string>
+    {
+        [WindowMaterial.Solid] = "Solid", [WindowMaterial.Mica] = "Mica", [WindowMaterial.MicaAlt] = "Mica Alt",
+        [WindowMaterial.Acrylic] = "Acrylic", [WindowMaterial.Frosted] = "Frosted", [WindowMaterial.Smoked] = "Smoked",
+        [WindowMaterial.Pearl] = "Pearl", [WindowMaterial.Liquid] = "Liquid",
+        [WindowMaterial.Transparent] = "Clear", [WindowMaterial.SemiTransparent] = "Translucent"
+    };
+    private sealed record StyleTileRefs(
+        VisualStyle Style, Button Button, Border WindowFrame, Border Sidebar, Border NavDot,
+        Border CardFrame, Border StatusDot, TextBlock TimeText, Border AccentPill, Border TrackBar,
+        TextBlock Title, TextBlock Subtitle, FontIcon Check);
+    private readonly List<StyleTileRefs> styleTiles = [];
+    private bool english;
     private readonly Dictionary<AccentTone, Button> chips = [];
     internal event Action<AppearanceSettings>? Selected;
     internal Window Owner { get; set; } = null!;
@@ -29,50 +43,76 @@ public sealed partial class AppearancePanel : UserControl
     {
         InitializeComponent();
         Motion.Shadow(Slider, 6, 2);
-        foreach (var (style, scene) in Scenes)
+        for (int i = 0; i < Presets.Length; i++)
         {
-            var tile = new StackPanel { Spacing = 5 };
-            var frame = new Grid { Height = 78, CornerRadius = new(8) };
-            var gradient = new LinearGradientBrush { EndPoint = new(1, .55) };
-            gradient.GradientStops.Add(new() { Color = Rgb(scene.Light) });
-            gradient.GradientStops.Add(new() { Color = Rgb(scene.Highlight), Offset = 1 });
-            frame.Background = gradient;
-            if (scene.Art != null)
+            var style = Presets[i];
+            var scene = Scenes[style];
+            var tile = new StackPanel { Spacing = 6 };
+            var sidebar = new Border { Width = 22, CornerRadius = new(4, 0, 0, 4) };
+            var navDot = new Border { Width = 12, Height = 3, CornerRadius = new(1.5), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 12, 0, 0) };
+            var navStack = new StackPanel { Spacing = 5 };
+            navStack.Children.Add(navDot);
+            navStack.Children.Add(new Border { Width = 10, Height = 2.5, CornerRadius = new(1), Opacity = .32, Background = new SolidColorBrush(Rgb(0x888888)), HorizontalAlignment = HorizontalAlignment.Center });
+            navStack.Children.Add(new Border { Width = 10, Height = 2.5, CornerRadius = new(1), Opacity = .32, Background = new SolidColorBrush(Rgb(0x888888)), HorizontalAlignment = HorizontalAlignment.Center });
+            sidebar.Child = navStack;
+
+            var statusDot = new Border { Width = 5, Height = 5, CornerRadius = new(2.5), VerticalAlignment = VerticalAlignment.Center };
+            var timeText = new TextBlock
             {
-                var art = new Image { Height = 78, Stretch = Stretch.UniformToFill };
-                ShowArtwork(art, scene, true);
-                frame.Children.Add(art);
-            }
-            else
-            {
-                frame.Children.Add(new TextBlock { Text = "00:00:00", FontFamily = new FontFamily("Consolas"),
-                    FontSize = 18, Foreground = new SolidColorBrush(Rgb(0x37404A)), HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center });
-            }
-            var caption = new Grid { Margin = new(6, 1, 6, 0) };
-            caption.Children.Add(new TextBlock { Text = scene.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            caption.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Right, Foreground = DesktopWindow.Brush("Accent") });
-            tile.Children.Add(frame);
-            tile.Children.Add(caption);
+                Text = "00:00", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontFamily = new FontFamily(scene.MonospaceTimer ? "Consolas" : "Segoe UI"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(timeText, FontNumeralAlignment.Tabular);
+            var accentPill = new Border { Width = 18, Height = 8, CornerRadius = new(2), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            var trackBar = new Border { Height = 3, CornerRadius = new(1.5), Margin = new(0, 6, 0, 0) };
+            var topRow = new Grid { ColumnDefinitions = { new(), new() { Width = GridLength.Auto } } };
+            var leftStatus = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            leftStatus.Children.Add(statusDot);
+            leftStatus.Children.Add(timeText);
+            topRow.Children.Add(leftStatus);
+            Grid.SetColumn(accentPill, 1);
+            topRow.Children.Add(accentPill);
+            var cardBody = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            cardBody.Children.Add(topRow);
+            cardBody.Children.Add(trackBar);
+            var cardFrame = new Border { CornerRadius = new(4), BorderThickness = new(1), Padding = new(8, 7, 8, 7), Margin = new(7, 10, 7, 10), Child = cardBody };
+
+            var windowGrid = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() } };
+            windowGrid.Children.Add(sidebar);
+            Grid.SetColumn(cardFrame, 1);
+            windowGrid.Children.Add(cardFrame);
+            var windowFrame = new Border { Height = 70, CornerRadius = new(6), BorderThickness = new(1), Child = windowGrid };
+
+            var title = new TextBlock { Text = scene.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 13 };
+            var check = new FontIcon { Glyph = "\uE73E", FontSize = 13, HorizontalAlignment = HorizontalAlignment.Right, Foreground = DesktopWindow.Brush("Accent") };
+            var header = new Grid();
+            header.Children.Add(title);
+            header.Children.Add(check);
+            var subtitle = new TextBlock { Text = scene.Subtitle, FontSize = 11, Foreground = DesktopWindow.Brush("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var meta = new StackPanel { Margin = new(4, 0, 4, 0), Spacing = 1, Children = { header, subtitle } };
+            tile.Children.Add(windowFrame);
+            tile.Children.Add(meta);
+
             var button = Choice(scene.Name, tile);
-            button.Padding = new(4, 4, 4, 7);
+            button.Padding = new(5, 5, 5, 7);
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.CornerRadius = new(12);
+            button.CornerRadius = new(8);
             button.Click += (_, _) => Select(Current with { Style = style });
-            Grid.SetColumn(button, (int)style % 4);
-            Grid.SetRow(button, (int)style / 4);
+            Grid.SetColumn(button, i);
             StyleChoices.Children.Add(button);
+            styleTiles.Add(new(style, button, windowFrame, sidebar, navDot, cardFrame, statusDot, timeText, accentPill, trackBar, title, subtitle, check));
             Motion.Press(button);
         }
         foreach (var mode in Enum.GetValues<ThemeMode>())
         {
-            var button = Choice(ModesText[(int)mode], ModesText[(int)mode]);
+            var button = Choice(ModesZh[(int)mode], ModesZh[(int)mode]);
             button.Width = 100;
-            button.Height = 40;
+            button.Height = 38;
             button.Click += (_, _) => Select(Current with { Mode = mode });
             Modes.Children.Add(button);
         }
-        foreach (var (material, label) in MaterialText)
+        foreach (var (material, label) in MaterialZh)
         {
             var panel = new StackPanel { Spacing = 5 };
             var preview = Preview(material);
@@ -237,9 +277,52 @@ public sealed partial class AppearancePanel : UserControl
         Selected?.Invoke(value);
     }
 
-    private static string AccentLabel => Current.UseCustom ? $"自定义 #{Current.CustomRgb:X6}" : Appearance.Colors[Current.Accent].Name;
-    internal string Description => $"{CurrentScene.Name} · {ModesText[(int)Current.Mode]} · {MaterialText[Current.Material]} · {AccentLabel}" +
-        (Current.BackgroundPath == null ? "" : " · 自定义背景");
+    private string AccentLabel => Current.UseCustom ? $"{(english ? "Custom" : "自定义")} #{Current.CustomRgb:X6}" : (english ? Current.Accent.ToString() : Appearance.Colors[Current.Accent].Name);
+    private string ModeLabel(ThemeMode mode) => (english ? ModesEn : ModesZh)[(int)mode];
+    private string MaterialLabel(WindowMaterial material) => (english ? MaterialEn : MaterialZh)[material];
+    internal string Description => $"{(english ? CurrentScene.EnglishName : CurrentScene.Name)} · {ModeLabel(Current.Mode)} · {MaterialLabel(Current.Material)} · {AccentLabel}" +
+        (Current.BackgroundPath == null ? "" : english ? " · Custom background" : " · 自定义背景");
+
+    internal void ApplyLanguage(bool en)
+    {
+        english = en;
+        StyleHeading.Text = en ? "Visual style" : "界面风格";
+        CustomBgHeading.Text = en ? "Custom background" : "自定义背景";
+        PhotoOpacityLabel.Text = en ? "Opacity" : "不透明度";
+        PhotoFitLabel.Text = en ? "Fit" : "显示方式";
+        RemovePhoto.Content = en ? "Remove" : "移除";
+        AutomationProperties.SetName(RemovePhoto, en ? "Remove background image" : "移除背景图片");
+        int fitIdx = PhotoFit.SelectedIndex;
+        string[] fits = en ? ["Fill", "Fit", "Stretch"] : ["填满", "适应", "拉伸"];
+        for (int i = 0; i < fits.Length && i < PhotoFit.Items.Count; i++) PhotoFit.Items[i] = fits[i];
+        PhotoFit.SelectedIndex = fitIdx;
+        ModeHeading.Text = en ? "Color mode" : "颜色模式";
+        Contrast.Content = en ? "High contrast" : "高对比度";
+        AutomationProperties.SetName(Contrast, Contrast.Content.ToString()!);
+        MaterialHeading.Text = en ? "Window material" : "窗口材质";
+        DensityLabel.Text = en ? "Intensity" : "浓度";
+        int densityIdx = Density.SelectedIndex;
+        string[] densities = en ? ["Airy", "Standard", "Dense"] : ["轻盈", "标准", "浓郁"];
+        for (int i = 0; i < densities.Length && i < Density.Items.Count; i++) Density.Items[i] = densities[i];
+        Density.SelectedIndex = densityIdx;
+        AccentHeading.Text = en ? "Accent color" : "强调色";
+        EditCustom.Content = en ? "Custom color" : "自定义颜色";
+        Reset.Content = en ? "Reset appearance" : "恢复默认外观";
+        for (int i = 0; i < Modes.Children.Count; i++)
+        {
+            var button = (Button)Modes.Children[i];
+            string label = (en ? ModesEn : ModesZh)[i];
+            button.Content = label;
+            AutomationProperties.SetName(button, label);
+        }
+        foreach (Button option in Materials.Children)
+        {
+            string label = MaterialLabel((WindowMaterial)option.Tag);
+            ((TextBlock)((StackPanel)option.Content).Children[1]).Text = label;
+            AutomationProperties.SetName(option, label);
+        }
+        Refresh(false);
+    }
 
     private async void PickCustom(object sender, RoutedEventArgs args)
     {
@@ -284,42 +367,69 @@ public sealed partial class AppearancePanel : UserControl
 
     internal void Refresh(bool animate)
     {
-        StyleName.Text = CurrentScene.Name;
+        var activeStyle = NormalizeStyle(Current.Style);
+        StyleName.Text = english ? CurrentScene.EnglishName : CurrentScene.Name;
         bool customPhoto = Current.BackgroundPath != null;
-        PickPhotoLabel.Text = customPhoto ? "更换图片" : "选择图片";
+        PickPhotoLabel.Text = customPhoto ? (english ? "Change image" : "更换图片") : (english ? "Choose image" : "选择图片");
         AutomationProperties.SetName(PickPhotoButton, PickPhotoLabel.Text);
-        PhotoName.Text = customPhoto ? Path.GetFileName(Current.BackgroundPath) : "跟随界面风格";
+        PhotoName.Text = customPhoto ? Path.GetFileName(Current.BackgroundPath) : (english ? "None (matches visual style)" : "无（纯色与材质）");
         ToolTipService.SetToolTip(PhotoName, Current.BackgroundPath);
         PhotoOptions.Visibility = RemovePhoto.Visibility = customPhoto ? Visibility.Visible : Visibility.Collapsed;
-        if (HighContrast) PhotoPreview.Visibility = Visibility.Collapsed;
+        PhotoEmptyGlyph.Visibility = customPhoto && !HighContrast ? Visibility.Collapsed : Visibility.Visible;
+        if (HighContrast || !customPhoto) { PhotoPreview.Source = null; PhotoPreview.Visibility = Visibility.Collapsed; }
         else if (Photo != null) { PhotoPreview.Source = Photo; PhotoPreview.Visibility = Visibility.Visible; }
-        else ShowArtwork(PhotoPreview, CurrentScene, true);
+        else PhotoPreview.Visibility = Visibility.Collapsed;
         PhotoFit.SelectedIndex = (int)Current.BackgroundFit;
         if (!draggingOpacity) PhotoOpacity.Value = Current.BackgroundOpacity;
         OpacityLabel.Text = $"{(int)PhotoOpacity.Value}%";
-        ShowPhotoHint(PhotoError ?? (customPhoto ? HighContrast ? "高对比度模式下已隐藏图片。" : "只保存图片路径，移除背景会保留原文件。" : null), PhotoError != null);
+        ShowPhotoHint(PhotoError ?? (customPhoto ? HighContrast
+            ? (english ? "Image hidden in high contrast mode." : "高对比度模式下已隐藏图片。")
+            : (english ? "Only the image path is stored. Removing it keeps your file." : "只保存图片路径，移除背景会保留原文件。") : null), PhotoError != null);
         Density.SelectedIndex = (int)Current.Density;
         Density.IsEnabled = EffectiveMaterial != WindowMaterial.Solid;
-        for (int i = 0; i < StyleChoices.Children.Count; i++)
+        var accentColor = ((SolidColorBrush)DesktopWindow.Brush("Accent")).Color;
+        var accentBrush = new SolidColorBrush(accentColor);
+        foreach (var tile in styleTiles)
         {
-            var button = (Button)StyleChoices.Children[i];
-            bool selected = i == (int)Current.Style;
-            var caption = (Grid)((StackPanel)button.Content).Children[1];
-            caption.Children[1].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            Mark(button, selected);
+            var scene = Scenes[tile.Style];
+            bool selected = tile.Style == activeStyle;
+            var pageColor = Rgb(Dark ? scene.Dark : scene.Light);
+            var cardColor = Rgb(Dark ? scene.DarkCard : scene.LightCard);
+            var inkColor = Rgb(Dark ? 0xFFFFFF : 0x1A1A1A);
+            var lineColor = Mix(inkColor, accentColor, 0, Dark ? scene.DarkLineAlpha : scene.LightLineAlpha);
+            tile.WindowFrame.Background = new SolidColorBrush(pageColor);
+            tile.WindowFrame.BorderBrush = new SolidColorBrush(lineColor);
+            tile.Sidebar.Background = new SolidColorBrush(Mix(pageColor, inkColor, Dark ? .04 : .03));
+            tile.NavDot.Background = accentBrush;
+            tile.CardFrame.Background = new SolidColorBrush(cardColor);
+            tile.CardFrame.BorderBrush = new SolidColorBrush(lineColor);
+            tile.StatusDot.Background = new SolidColorBrush(Rgb(Dark ? scene.DarkSubtle : scene.LightSubtle));
+            tile.TimeText.Foreground = new SolidColorBrush(inkColor);
+            tile.AccentPill.Background = accentBrush;
+            tile.TrackBar.Background = new SolidColorBrush(Mix(cardColor, inkColor, .14));
+            tile.Title.Text = english ? scene.EnglishName : scene.Name;
+            tile.Subtitle.Text = english ? scene.EnglishSubtitle : scene.Subtitle;
+            tile.Check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(tile.Button, tile.Title.Text);
+            Mark(tile.Button, selected);
         }
         Contrast.IsChecked = HighContrast;
         Contrast.IsEnabled = !SystemContrast;
         ModeHint.Visibility = SystemContrast || Current.Mode == ThemeMode.System ? Visibility.Visible : Visibility.Collapsed;
-        ModeHint.Text = SystemContrast ? "Windows 对比度主题" : Dark ? "系统深色" : "系统浅色";
-        MaterialHint.Text = HighContrast ? "高对比度已启用，材质、强调色与背景偏好会保留。" : Current.Material != EffectiveMaterial
+        ModeHint.Text = SystemContrast
+            ? (english ? "Windows contrast theme" : "Windows 对比度主题")
+            : Dark ? (english ? "System dark" : "系统深色") : (english ? "System light" : "系统浅色");
+        MaterialHint.Text = HighContrast
+            ? (english ? "High contrast is on. Material, accent and background preferences are kept." : "高对比度已启用，材质、强调色与背景偏好会保留。")
+            : Current.Material != EffectiveMaterial
             ? TransparencyUnavailable && Current.Material is WindowMaterial.Transparent or WindowMaterial.SemiTransparent
-                ? "桌面合成不可用，已临时使用纯色。" : "当前环境不支持所选材质，已使用纯色。请检查 Windows 的透明效果和对比度主题。"
-            : SeeThrough ? "主窗口背景可透出后方内容，文字和卡片保留衬色。需要开启 Windows 透明效果。" : "";
+                ? (english ? "Desktop composition unavailable; using solid." : "桌面合成不可用，已临时使用纯色。")
+                : (english ? "Selected material unavailable; using solid. Check Windows transparency settings." : "当前环境不支持所选材质，已使用纯色。请检查 Windows 的透明效果和对比度主题。")
+            : SeeThrough ? (english ? "Window background reveals content behind it. Requires Windows transparency." : "主窗口背景可透出后方内容，文字和卡片保留衬色。需要开启 Windows 透明效果。") : "";
         MaterialHint.Visibility = MaterialHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         ColorName.Text = AccentLabel;
         CustomName.Text = Current.CustomRgb is int rgb ? $"#{rgb:X6}" : "HEX / RGB";
-        ColorSample.Background = Current.CustomRgb is int custom ? new SolidColorBrush(Rgb(custom)) : DesktopWindow.Brush("StudioFill");
+        ColorSample.Background = Current.CustomRgb is int custom ? new SolidColorBrush(Rgb(custom)) : DesktopWindow.Brush("MeterTrack");
         AutomationProperties.SetItemStatus(EditCustom, Current.UseCustom ? "已选择" : "");
         Motion.Slide(Slide, (int)Current.Mode * 100, animate && IsLoaded);
         for (int i = 0; i < Modes.Children.Count; i++)

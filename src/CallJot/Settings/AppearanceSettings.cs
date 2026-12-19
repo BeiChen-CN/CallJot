@@ -23,7 +23,7 @@ internal enum VisualStyle { Classic, Dawn, Orbit, Vinyl, Minimal, Aurora, Sakura
 internal sealed record AppearanceSettings
 {
     public ThemeMode Mode { get; init; } = ThemeMode.System;
-    public VisualStyle Style { get; init; } = VisualStyle.Classic;
+    public VisualStyle Style { get; init; } = VisualStyle.Minimal;
     public bool LibraryTiles { get; init; }
     public bool MotionEnabled { get; init; } = true;
     public bool HighContrast { get; init; }
@@ -31,7 +31,7 @@ internal sealed record AppearanceSettings
     public int MotionIntensity { get; init; } = 100;
     public WindowMaterial Material { get; init; } = WindowMaterial.Mica;
     public SurfaceDensity Density { get; init; } = SurfaceDensity.Standard;
-    public AccentTone Accent { get; init; } = AccentTone.Jade;
+    public AccentTone Accent { get; init; } = AccentTone.Ocean;
 
     public int? CustomRgb { get; init; }
     public bool UseCustom { get; init; }

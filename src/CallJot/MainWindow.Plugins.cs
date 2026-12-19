@@ -57,18 +57,21 @@ public sealed partial class MainWindow
 
     private void RefreshBatchButton()
     {
+        bool en = current.Settings.English;
         bool ready = installationTokens.Count == 0 && batchUpdate == null;
         PluginChannel.IsEnabled = ready && !captureBusy;
-        PluginChannel.Content = plugins.Preview ? "测试通道" : "稳定通道";
+        PluginChannel.Content = plugins.Preview ? (en ? "Preview channel" : "测试通道") : (en ? "Stable channel" : "稳定通道");
         var pending = plugins.LegacyPending();
-        UpdatePlugins.Content = batchUpdate != null ? "取消" : pending.Count > 0 ? "更新及补齐插件" : "更新全部插件";
+        UpdatePlugins.Content = batchUpdate != null
+            ? (en ? "Cancel" : "取消")
+            : pending.Count > 0 ? (en ? "Update & restore" : "更新及补齐插件") : (en ? "Update all" : "更新全部插件");
         UpdatePlugins.IsEnabled = batchUpdate != null || (ready && !Settings.NetworkPolicy.Offline &&
             (pending.Count > 0 || Enum.GetValues<ExtensionId>().Any(plugins.Installed)));
         if (!ready) return;
-        if (pending.Count > 0 && !PluginHint.Text.Contains('·')) PluginHint.Text = $"旧版有 {pending.Count} 个插件需要重新安装。";
+        if (pending.Count > 0 && !PluginHint.Text.Contains('·')) PluginHint.Text = en ? $"{pending.Count} legacy plugin(s) need reinstall." : $"旧版有 {pending.Count} 个插件需要重新安装。";
         if (pending.Count == 0)
         {
-            if (PluginHint.Text.StartsWith("旧版有", StringComparison.Ordinal)) PluginHint.Text = "已补齐所有插件";
+            if (PluginHint.Text.StartsWith("旧版有", StringComparison.Ordinal)) PluginHint.Text = en ? "All plugins restored" : "已补齐所有插件";
             if (Footer.Text.StartsWith("检测到旧插件", StringComparison.Ordinal)) Footer.Visibility = Visibility.Collapsed;
         }
     }
@@ -189,11 +192,15 @@ public sealed partial class MainWindow
 
     private void RefreshAbout()
     {
+        bool en = current.Settings.English;
         var installed = Enum.GetValues<ExtensionId>().Where(plugins.Installed).Select(PluginCatalog.Name).ToArray();
-        VersionLabel.Text = $"v{Updates.Current}  ·  {HostInstallation.Detect().Label}  ·  {RuntimeInformation.ProcessArchitecture}";
+        VersionLabel.Text = $"v{Updates.Current}  ·  {HostInstallation.Detect().DisplayLabel(en)}  ·  {RuntimeInformation.ProcessArchitecture}";
         SystemInfo.Text = $"Windows {Environment.OSVersion.Version}\n{RuntimeInformation.FrameworkDescription}";
-        ComponentInfo.Text = $"已安装 {installed.Length} / {Enum.GetValues<ExtensionId>().Length} 个插件\n" +
-            (installed.Length == 0 ? "仅使用主程序" : string.Join("、", installed));
+        ComponentInfo.Text = en
+            ? $"{installed.Length} / {Enum.GetValues<ExtensionId>().Length} plugins installed\n" +
+              (installed.Length == 0 ? "Core app only" : string.Join(", ", installed))
+            : $"已安装 {installed.Length} / {Enum.GetValues<ExtensionId>().Length} 个插件\n" +
+              (installed.Length == 0 ? "仅使用主程序" : string.Join("、", installed));
         Motion.Reveal(VersionLabel, 90, 5);
     }
 
@@ -205,76 +212,252 @@ public sealed partial class MainWindow
         catch (COMException) { ShowError("剪贴板正忙，请稍后再试"); }
     }
 
+    private sealed record PluginCardEntry(ExtensionId Id, string Category, Border Card, string SearchBlob, Action RefreshText);
+    private readonly List<PluginCardEntry> pluginCards = [];
+    private string activePluginCategory = "all";
+    private int pluginColumns = 2;
+    private static readonly ExtensionId[] MarketplaceOrder =
+    [
+        ExtensionId.AI, ExtensionId.AudioPlayer, ExtensionId.VideoPlayer,
+        ExtensionId.Notion, ExtensionId.FeishuNotes, ExtensionId.TextCleanup, ExtensionId.StatusAdapter
+    ];
+
+    private static (string Glyph, string Category, string CatZh, string CatEn, string DescZh, string DescEn, string HighlightsZh, string HighlightsEn) PluginMeta(ExtensionId id) => id switch
+    {
+        ExtensionId.AI => ("\uE8D2", "ai", "AI 转写", "AI",
+            "多模型本地语音识别、远程转写与通话纪要整理",
+            "Local speech models, remote transcription, and call summaries",
+            "Whisper · SenseVoice · Ollama / API", "Whisper · SenseVoice · Ollama / API"),
+        ExtensionId.AudioPlayer => ("\uE8D6", "playback", "回放", "Playback",
+            "波形回听、倍速播放、书签定位与 A/B 区间循环",
+            "Waveform playback, variable speed, bookmarks, and A/B looping",
+            "波形 · 倍速 · 书签 · 片段导出", "Waveform · Speed · Bookmarks · Export"),
+        ExtensionId.VideoPlayer => ("\uE714", "playback", "回放", "Playback",
+            "同步回放视频通话画面，快速定位片段与书签",
+            "Synchronized video call replay with clip and bookmark navigation",
+            "逐句联动 · 书签 · 片段导出", "Timeline sync · Bookmarks · Export"),
+        ExtensionId.Notion => ("\uE70B", "notes", "笔记与导出", "Notes",
+            "手动预览确认后，将通话笔记追加到指定 Notion 页面",
+            "Preview and append call notes to a Notion page on confirmation",
+            "手动确认 · 单次令牌", "Manual confirm · One-time token"),
+        ExtensionId.FeishuNotes => ("\uE70B", "notes", "笔记与导出", "Notes",
+            "手动预览确认后，将通话笔记追加到指定飞书文档",
+            "Preview and append call notes to a Feishu doc on confirmation",
+            "手动确认 · 单次令牌", "Manual confirm · One-time token"),
+        ExtensionId.TextCleanup => ("\uE8A5", "utility", "工具", "Utilities",
+            "在逐字稿中手动整理多余空格，核对后另存为新版本",
+            "Tidy extra whitespace in transcripts and save as a new revision",
+            "可对照原稿 · 本机运行", "Diff-safe · Local only"),
+        _ => ("\uE9D9", "utility", "工具", "Utilities",
+            "在诊断页显示脱敏通话状态，不读取联系人或录音内容",
+            "Show redacted call state in diagnostics without reading contacts or audio",
+            "脱敏只读 · 诊断辅助", "Redacted · Read-only")
+    };
+
+    private void PluginSearchChanged(object sender, TextChangedEventArgs e) => FilterPluginCards();
+    private void ClearPluginFilters(object sender, RoutedEventArgs e)
+    {
+        activePluginCategory = "all";
+        PluginSearch.Text = "";
+        RenderPluginCategories();
+        FilterPluginCards();
+    }
+    private void PluginGridResized(object sender, SizeChangedEventArgs e)
+    {
+        int next = e.NewSize.Width < 680 ? 1 : 2;
+        if (next == pluginColumns) return;
+        pluginColumns = next;
+        PluginRows.ColumnDefinitions[1].Width = next == 1 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        PluginRows.ColumnSpacing = next == 1 ? 0 : 12;
+        FilterPluginCards();
+    }
+
+    private void RenderPluginCategories()
+    {
+        bool en = current.Settings.English;
+        PluginCategories.Children.Clear();
+        int installedCount = MarketplaceOrder.Count(plugins.Installed);
+        var chips = new (string Key, string Label)[]
+        {
+            ("all", en ? $"All ({MarketplaceOrder.Length})" : $"全部 ({MarketplaceOrder.Length})"),
+            ("installed", en ? $"Installed ({installedCount})" : $"已安装 ({installedCount})"),
+            ("ai", en ? "AI" : "AI 转写"),
+            ("playback", en ? "Playback" : "回放"),
+            ("notes", en ? "Notes" : "笔记与导出"),
+            ("utility", en ? "Utilities" : "工具")
+        };
+        foreach (var (key, label) in chips)
+        {
+            bool active = key == activePluginCategory;
+            var btn = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = label, FontSize = 12.5,
+                    FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                    Foreground = DesktopWindow.Brush(active ? "AccentText" : "TimerInk")
+                },
+                Padding = new(12, 4, 12, 4), MinHeight = 0, CornerRadius = new(14),
+                Background = DesktopWindow.Brush(active ? "Accent" : "PanelFill"),
+                BorderBrush = DesktopWindow.Brush(active ? "Accent" : "Line"),
+                BorderThickness = new(1)
+            };
+            btn.Click += (_, _) => { activePluginCategory = key; RenderPluginCategories(); FilterPluginCards(); };
+            PluginCategories.Children.Add(btn);
+        }
+        PluginSummary.Text = en
+            ? $"{installedCount} of {MarketplaceOrder.Length} installed"
+            : $"已安装 {installedCount} / {MarketplaceOrder.Length}";
+    }
+
+    private void FilterPluginCards()
+    {
+        if (pluginCards.Count == 0) return;
+        string query = PluginSearch.Text.Trim();
+        int visibleIndex = 0;
+        PluginRows.RowDefinitions.Clear();
+        foreach (var entry in pluginCards)
+        {
+            bool catOk = activePluginCategory switch
+            {
+                "all" => true,
+                "installed" => plugins.Installed(entry.Id),
+                _ => entry.Category == activePluginCategory
+            };
+            bool queryOk = query.Length == 0 || entry.SearchBlob.Contains(query, StringComparison.OrdinalIgnoreCase);
+            bool show = catOk && queryOk;
+            entry.Card.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) continue;
+            int row = visibleIndex / pluginColumns;
+            int col = visibleIndex % pluginColumns;
+            while (PluginRows.RowDefinitions.Count <= row) PluginRows.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            Grid.SetRow(entry.Card, row);
+            Grid.SetColumn(entry.Card, col);
+            visibleIndex++;
+        }
+        PluginEmpty.Visibility = visibleIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ApplyPluginLanguage(bool en)
+    {
+        PluginSearch.PlaceholderText = en ? "Search plugins by name, feature, or category" : "搜索插件名称、功能或分类";
+        AutomationProperties.SetName(PluginSearch, en ? "Search plugins" : "搜索插件");
+        PluginEmptyText.Text = en ? "No matching plugins" : "没有匹配的插件";
+        PluginClearFilter.Content = en ? "Clear filters" : "清除筛选";
+        if (pluginCards.Count == 0) return;
+        RefreshBatchButton();
+        foreach (var card in pluginCards) card.RefreshText();
+        RenderPluginCategories();
+        FilterPluginCards();
+    }
+
     private void RefreshPlugins()
     {
-        if (PluginRows.Children.Count != 0) return;
+        if (PluginRows.Children.Count != 0)
+        {
+            RenderPluginCategories();
+            FilterPluginCards();
+            return;
+        }
         networkControls.Add(RefreshBatchButton);
         RefreshBatchButton();
-        foreach (var id in Enum.GetValues<ExtensionId>())
+        foreach (var id in MarketplaceOrder)
         {
             bool installed = plugins.Installed(id);
-            var name = PluginCatalog.Name(id);
-            var (glyph, hint) = id switch
+            var meta = PluginMeta(id);
+            var cardGrid = new Grid { RowSpacing = 10 };
+            cardGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            cardGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+
+            // Header row: icon + title/meta + enable switch
+            var header = new Grid { ColumnSpacing = 12 };
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new());
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            header.Children.Add(new Border
             {
-                ExtensionId.AudioPlayer => ("\uE8D6", "波形回听、倍速、书签与区间循环"),
-                ExtensionId.VideoPlayer => ("\uE714", "回放视频、定位片段与书签"),
-                ExtensionId.StatusAdapter => ("\uE9D9", "诊断页显示脱敏通话状态，不读取联系人或录音"),
-                ExtensionId.TextCleanup => ("\uE8A5", "逐字稿中手动整理多余空格，核对后另存版本"),
-                ExtensionId.Notion or ExtensionId.FeishuNotes => ("\uE70B", "手动预览、确认后追加到指定文档，令牌只用于本次操作"),
-                _ => ("\uE8D2", "多模型本地识别、远程转写与通话整理")
-            };
-            var row = new Grid { ColumnSpacing = 16 };
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new());
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.Children.Add(new Border { Background = DesktopWindow.Brush("Mint"), CornerRadius = new(14), Width = 50, Height = 50,
-                Child = new FontIcon { Glyph = glyph, FontSize = 22, Foreground = DesktopWindow.Brush("Accent") } });
-            var info = new StackPanel { Spacing = 4 };
-            info.Children.Add(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 16 });
-            info.Children.Add(new TextBlock { Text = hint, Style = (Style)Application.Current.Resources["Hint"], TextWrapping = TextWrapping.Wrap });
-            var status = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-            var progress = new ProgressBar { Maximum = 100, Foreground = DesktopWindow.Brush("Accent"), Visibility = Visibility.Collapsed };
-            AutomationProperties.SetName(progress, name + "下载进度");
-            info.Children.Add(status);
-            info.Children.Add(progress);
-            Grid.SetColumn(info, 1);
-            row.Children.Add(info);
-            var main = new Button { MinWidth = 104 };
-            var local = new Button { Content = "离线安装", Style = (Style)Application.Current.Resources["QuietButton"] };
-            AutomationProperties.SetName(local, "离线安装" + name);
-            ToolTipService.SetToolTip(local, PluginCatalog.Package(id));
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(buttons, 2);
-            var enabled = new ToggleSwitch { MinWidth = 0, OffContent = "", OnContent = "" };
-            AutomationProperties.SetName(enabled, "启用" + name);
-            buttons.Children.Add(enabled);
+                Background = DesktopWindow.Brush("MeterTrack"),
+                CornerRadius = new(8), Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top,
+                Child = new FontIcon { Glyph = meta.Glyph, FontSize = 18, Foreground = DesktopWindow.Brush("Accent") }
+            });
+            var titleBlock = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 14.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            var status = new TextBlock { FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(titleBlock);
+            titleStack.Children.Add(status);
+            Grid.SetColumn(titleStack, 1);
+            header.Children.Add(titleStack);
+            var enabled = new ToggleSwitch { MinWidth = 0, OffContent = "", OnContent = "", VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(enabled, 2);
+            header.Children.Add(enabled);
+            cardGrid.Children.Add(header);
+
+            // Body: description + subtle highlights + download progress
+            var descBlock = new TextBlock { Style = (Style)Application.Current.Resources["Hint"], TextWrapping = TextWrapping.Wrap, LineHeight = 19, FontSize = 12.5 };
+            var highlightsBlock = new TextBlock { FontSize = 11.5, Foreground = DesktopWindow.Brush("Subtle"), Opacity = 0.82, TextTrimming = TextTrimming.CharacterEllipsis };
+            var progress = new ProgressBar { Maximum = 100, MinHeight = 4, Foreground = DesktopWindow.Brush("Accent"), Visibility = Visibility.Collapsed };
+            var body = new StackPanel { Spacing = 6 };
+            body.Children.Add(descBlock);
+            body.Children.Add(highlightsBlock);
+            body.Children.Add(progress);
+            Grid.SetRow(body, 1);
+            cardGrid.Children.Add(body);
+
+            // Footer action bar
+            var footer = new Grid { BorderBrush = DesktopWindow.Brush("Line"), BorderThickness = new(0, 1, 0, 0), Padding = new(0, 10, 0, 0), ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new());
+            footer.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var local = new Button { Style = (Style)Application.Current.Resources["QuietButton"], Padding = new(6, 4, 6, 4), FontSize = 12 };
+            var pkgLabel = new TextBlock { Text = PluginCatalog.Package(id), FontSize = 11.5, Foreground = DesktopWindow.Brush("Subtle"), Opacity = 0.72, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var leftFooter = new Grid { Children = { local, pkgLabel } };
+            footer.Children.Add(leftFooter);
+            var main = new Button { MinWidth = 88, Padding = new(14, 5, 14, 5), FontSize = 12.5 };
+            Grid.SetColumn(main, 1);
+            footer.Children.Add(main);
+            Grid.SetRow(footer, 2);
+            cardGrid.Children.Add(footer);
+
             pluginButtons.AddRange(new Control[] { enabled, main, local });
             bool syncing = false;
-            buttons.Children.Add(local);
-            buttons.Children.Add(main);
-            row.Children.Add(buttons);
             void State(string? message = null, bool error = false)
             {
+                bool en = current.Settings.English;
+                var name = PluginCatalog.DisplayName(id, en);
+                string catLabel = en ? meta.CatEn : meta.CatZh;
+                titleBlock.Text = name;
+                descBlock.Text = en ? meta.DescEn : meta.DescZh;
+                highlightsBlock.Text = en ? meta.HighlightsEn : meta.HighlightsZh;
+                local.Content = en ? "Offline ZIP" : "离线安装";
+                AutomationProperties.SetName(local, (en ? "Install offline: " : "离线安装") + name);
+                ToolTipService.SetToolTip(local, PluginCatalog.Package(id));
+                AutomationProperties.SetName(enabled, (en ? "Enable " : "启用") + name);
+                AutomationProperties.SetName(progress, name + (en ? " download progress" : "下载进度"));
                 installed = plugins.Installed(id);
                 syncing = true;
                 enabled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
                 enabled.IsOn = plugins.Enabled(id);
                 syncing = false;
-                if (message == null && installed)
+                string stateText;
+                if (message != null) stateText = message;
+                else if (installed)
                 {
-                    try { message = $"{(enabled.IsOn ? "已启用" : "已禁用")} · v{plugins.Inspect(id).PluginVersion}"; }
+                    try { stateText = $"{(enabled.IsOn ? (en ? "Enabled" : "已启用") : (en ? "Disabled" : "已禁用"))} · v{plugins.Inspect(id).PluginVersion}"; }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
-                    { message = "需要更新 · " + ex.Message; error = true; }
+                    { stateText = (en ? "Update needed · " : "需要更新 · ") + ex.Message; error = true; }
                 }
-                status.Text = message ?? "未安装";
-                status.Foreground = DesktopWindow.Brush(error ? "Danger" : installed ? "Accent" : "Subtle");
-                main.Content = installed ? "卸载" : "下载安装";
+                else stateText = en ? "Not installed" : "未安装";
+                status.Text = message != null ? stateText : $"{catLabel} · {stateText}";
+                status.Foreground = DesktopWindow.Brush(error ? "Danger" : installed && message == null ? "Accent" : "Subtle");
+                main.Content = installed ? (en ? "Uninstall" : "卸载") : (en ? "Install" : "下载安装");
                 main.IsEnabled = installed || !Settings.NetworkPolicy.Offline;
                 main.Style = (Style)Application.Current.Resources[installed ? "DefaultButtonStyle" : "AccentButtonStyle"];
-                AutomationProperties.SetName(main, (installed ? "卸载" : "下载安装") + name);
+                AutomationProperties.SetName(main, (installed ? (en ? "Uninstall " : "卸载") : (en ? "Install " : "下载安装")) + name);
                 local.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+                pkgLabel.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
                 progress.Visibility = Visibility.Collapsed;
                 UpdateModelStatus();
+                if (PluginCategories.Children.Count > 0) RenderPluginCategories();
             }
             enabled.Toggled += async (_, _) =>
             {
@@ -292,6 +475,8 @@ public sealed partial class MainWindow
             networkControls.Add(() => { if (!installationTokens.ContainsKey(id)) State(); });
             async Task Change(bool offline, CancellationTokenSource cancellation)
             {
+                bool en = current.Settings.English;
+                var name = PluginCatalog.DisplayName(id, en);
                 string? message = null;
                 bool error = false;
                 bool remove = installed;
@@ -301,8 +486,12 @@ public sealed partial class MainWindow
                     local.Visibility = Visibility.Collapsed;
                     if (remove)
                     {
-                        if (await ShowDialogAsync(new ContentDialog { Title = $"卸载{name}？", Content = "保留录制文件、书签和设置。",
-                            PrimaryButtonText = "卸载", CloseButtonText = "取消" }) != ContentDialogResult.Primary || exiting) return;
+                        if (await ShowDialogAsync(new ContentDialog
+                        {
+                            Title = en ? $"Uninstall {name}?" : $"卸载{name}？",
+                            Content = en ? "Recordings, bookmarks and settings are kept." : "保留录制文件、书签和设置。",
+                            PrimaryButtonText = en ? "Uninstall" : "卸载", CloseButtonText = en ? "Cancel" : "取消"
+                        }) != ContentDialogResult.Primary || exiting) return;
                         plugins.Remove(id);
                         await ReleasePlugin(id);
                     }
@@ -323,9 +512,9 @@ public sealed partial class MainWindow
                     }
                     else
                     {
-                        main.Content = "取消";
-                        AutomationProperties.SetName(main, "取消下载" + name);
-                        status.Text = "正在连接 GitHub…";
+                        main.Content = en ? "Cancel" : "取消";
+                        AutomationProperties.SetName(main, (en ? "Cancel download: " : "取消下载") + name);
+                        status.Text = en ? "Connecting to GitHub…" : "正在连接 GitHub…";
                         status.Foreground = DesktopWindow.Brush("Subtle");
                         progress.IsIndeterminate = true;
                         progress.Visibility = Visibility.Visible;
@@ -334,14 +523,16 @@ public sealed partial class MainWindow
                             if (exiting || installationTokens.GetValueOrDefault(id) != cancellation) return;
                             progress.IsIndeterminate = false;
                             progress.Value = percent;
-                            status.Text = percent < 100 ? $"正在下载 · {percent}%" : "正在安装…";
+                            status.Text = percent < 100
+                                ? (en ? $"Downloading · {percent}%" : $"正在下载 · {percent}%")
+                                : (en ? "Installing…" : "正在安装…");
                         });
                         await plugins.DownloadAsync(id, reporter, cancellation.Token);
                     }
                     if (!exiting && activePage == AiPage && id == ExtensionId.AI && !remove) LoadAi();
                 }
-                catch (OperationCanceledException) { message = cancellation.IsCancellationRequested ? "已取消" : "下载超时，请重试或离线安装。"; }
-                catch (HttpRequestException) { message = "无法连接 GitHub，请重试或离线安装。"; error = true; }
+                catch (OperationCanceledException) { message = cancellation.IsCancellationRequested ? (en ? "Cancelled" : "已取消") : (en ? "Download timed out. Retry or install offline." : "下载超时，请重试或离线安装。"); }
+                catch (HttpRequestException) { message = en ? "Cannot reach GitHub. Retry or install offline." : "无法连接 GitHub，请重试或离线安装。"; error = true; }
                 catch (Exception ex) { message = ex.Message; error = true; }
                 finally
                 {
@@ -351,6 +542,7 @@ public sealed partial class MainWindow
                     {
                         State(message, error);
                         RefreshBatchButton();
+                        FilterPluginCards();
                         if (activePage == AboutPage) RefreshAbout();
                     }
                 }
@@ -371,10 +563,14 @@ public sealed partial class MainWindow
             main.Click += (_, _) => Begin(false);
             local.Click += (_, _) => Begin(true);
             Motion.Press(main);
-            var card = new Border { Style = (Style)Application.Current.Resources["Card"], Child = row };
+            var card = new Border { Style = (Style)Application.Current.Resources["Card"], Padding = new(16, 14, 16, 12), Child = cardGrid };
+            string blob = $"{PluginCatalog.Name(id)} {PluginCatalog.DisplayName(id, true)} {id} {meta.CatZh} {meta.CatEn} {meta.DescZh} {meta.DescEn} {meta.HighlightsZh} {meta.HighlightsEn} {PluginCatalog.Package(id)}";
+            pluginCards.Add(new(id, meta.Category, card, blob, () => State()));
             PluginRows.Children.Add(card);
-            Motion.EnterCard(card, (int)id * 55);
+            Motion.EnterCard(card, pluginCards.Count * 40);
         }
+        RenderPluginCategories();
+        FilterPluginCards();
     }
 
     private void DetachPlayer()
@@ -470,7 +666,10 @@ public sealed partial class MainWindow
     private void UpdateModelStatus()
     {
         bool installed = plugins.Enabled(ExtensionId.AI);
-        AiHint.Text = installed ? current.Settings.Offline ? "完全离线 · 仅限本机" : "已安装" : plugins.Installed(ExtensionId.AI) ? "已禁用" : "未安装插件";
+        bool enAi = current.Settings.English;
+        AiHint.Text = installed
+            ? current.Settings.Offline ? (enAi ? "Full offline · local only" : "完全离线 · 仅限本机") : (enAi ? "Installed" : "已安装")
+            : plugins.Installed(ExtensionId.AI) ? (enAi ? "Disabled" : "已禁用") : (enAi ? "Not installed" : "未安装插件");
         AiWelcome.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
     }
 

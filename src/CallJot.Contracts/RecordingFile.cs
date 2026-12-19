@@ -25,6 +25,7 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public bool Managed { get; init; }
     public bool TextOnly { get; init; }
     public string DisplayTitle => (Pinned ? "[置顶] " : "") + (Favorite ? "[收藏] " : "") + (Title ?? Name);
+    public string CleanTitle => Title ?? Name;
     public string PersonalVocabulary { get; init; } = "";
     public string PersonalTemplate { get; init; } = "";
     public string Source { get; init; } = "本地";

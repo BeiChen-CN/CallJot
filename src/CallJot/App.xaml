@@ -7,13 +7,13 @@
             <ResourceDictionary.MergedDictionaries>
                 <controls:XamlControlsResources />
             </ResourceDictionary.MergedDictionaries>
-            <SolidColorBrush x:Key="Accent" Color="#00765E" />
-            <SolidColorBrush x:Key="Mint" Color="#E0F6EE" />
-            <SolidColorBrush x:Key="Surface" Color="#F4F6F8" />
-            <SolidColorBrush x:Key="TimerInk" Color="#103D37" />
-            <SolidColorBrush x:Key="MeterTrack" Color="#DFE8E6" />
+            <SolidColorBrush x:Key="Accent" Color="#0067BE" />
+            <SolidColorBrush x:Key="Mint" Color="#EAF2FA" />
+            <SolidColorBrush x:Key="Surface" Color="#F3F3F3" />
+            <SolidColorBrush x:Key="TimerInk" Color="#1A1A1A" />
+            <SolidColorBrush x:Key="MeterTrack" Color="#E5E5E5" />
             <SolidColorBrush x:Key="AccentText" Color="White" />
-            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#00765E" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#0067BE" />
             <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="White" />
             <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="White" />
             <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
@@ -23,13 +23,13 @@
                 <GradientStop Offset="1" Color="White" />
             </LinearGradientBrush>
             <LinearGradientBrush x:Key="PanelEdge" StartPoint="0.12,0" EndPoint="0.8,1">
-                <GradientStop Offset="0" Color="#E3E6EA" />
-                <GradientStop Offset="0.48" Color="#E3E6EA" />
-                <GradientStop Offset="1" Color="#E3E6EA" />
+                <GradientStop Offset="0" Color="#E5E5E5" />
+                <GradientStop Offset="0.48" Color="#E5E5E5" />
+                <GradientStop Offset="1" Color="#E5E5E5" />
             </LinearGradientBrush>
             <LinearGradientBrush x:Key="StudioFill" StartPoint="0,0" EndPoint="1,0.55">
-                <GradientStop Color="#F1FCF8" Offset="0" />
-                <GradientStop Color="#C6F1E1" Offset="1" />
+                <GradientStop Color="#FFFFFF" Offset="0" />
+                <GradientStop Color="#F8F9FA" Offset="1" />
             </LinearGradientBrush>
             <Style x:Key="PageHeading" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="28" />
@@ -44,20 +44,20 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="10,8" />
             </Style>
-            <SolidColorBrush x:Key="Subtle" Color="#586572" />
-            <SolidColorBrush x:Key="Danger" Color="#B42318" />
-            <SolidColorBrush x:Key="Line" Color="#E3E6EA" />
-            <SolidColorBrush x:Key="PageBrush" Color="#F4F6F8" />
-            <SolidColorBrush x:Key="StageBrush" Color="#F4F6F8" />
-            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#00765E" />
-            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#006B57" />
-            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#005A49" />
+            <SolidColorBrush x:Key="Subtle" Color="#5D5D5D" />
+            <SolidColorBrush x:Key="Danger" Color="#C42B1C" />
+            <SolidColorBrush x:Key="Line" Color="#E5E5E5" />
+            <SolidColorBrush x:Key="PageBrush" Color="#F3F3F3" />
+            <SolidColorBrush x:Key="StageBrush" Color="#F3F3F3" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#0067BE" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#005EA8" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#004F91" />
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Background" Value="{StaticResource PanelFill}" />
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="BorderBrush" Value="{StaticResource PanelEdge}" />
-                <Setter Property="Padding" Value="18,12" />
+                <Setter Property="Padding" Value="16,12" />
             </Style>
             <Style x:Key="Hint" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{StaticResource Subtle}" />

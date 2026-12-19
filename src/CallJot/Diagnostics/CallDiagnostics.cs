@@ -213,4 +213,29 @@ public sealed partial class CallDiagnostics : Window
             if (!token.IsCancellationRequested) ExportReport.IsEnabled = true;
         }
     }
+
+    private async void ExportControls(object sender, RoutedEventArgs e)
+    {
+        ExportFingerprint.IsEnabled = false;
+        var token = closing.Token;
+        try
+        {
+            var json = await Task.Run(() => WindowFingerprint.ExportJson(token, rules, QqRules.Load(), detector.Sources), token).WaitAsync(token);
+            if (token.IsCancellationRequested) return;
+            var picker = new FileSavePicker { SuggestedFileName = $"CallJot-控件指纹-{DateTime.Now:yyyyMMdd}" };
+            picker.FileTypeChoices.Add("JSON", new[] { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            if (await picker.PickSaveFileAsync() is not { } file || token.IsCancellationRequested) return;
+            await FileIO.WriteTextAsync(file, json);
+            if (!token.IsCancellationRequested) Notice.Text = "已导出脱敏控件指纹 · 不含昵称、账号或聊天原文";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (!token.IsCancellationRequested) Notice.Text = "无法导出控件指纹，请检查保存位置和写入权限。";
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) ExportFingerprint.IsEnabled = true;
+        }
+    }
 }

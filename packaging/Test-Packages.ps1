@@ -26,7 +26,7 @@ foreach ($edition in 'CallJot','CallJot-Slim') {
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $folder "$edition-win-x64.zip"))
     try {
         $names = $zip.Entries | ForEach-Object { $_.FullName.Replace('\','/').TrimStart('./') }
-        foreach ($name in 'CallJot.exe','LICENSE','CallJot.pri','CallJot.Contracts.dll','Detection/weixin.rules.json','plugins.sha256') {
+        foreach ($name in 'CallJot.exe','LICENSE','CallJot.pri','CallJot.Contracts.dll','Detection/weixin.rules.json','Detection/qq.rules.json','plugins.sha256') {
             if ($names -notcontains $name) { throw "Missing $name in $edition" }
         }
         if ($names -match '(^|/)(CallJot\.(AI|AudioPlayer|VideoPlayer|StatusAdapter|TextCleanup|Notion|FeishuNotes)\.dll|whisper.*\.dll|ggml.*\.(dll|bin)|settings.json|.*\.(wav|mp3|mp4|wmv|opus|flac))$') { throw "Unexpected payload in $edition" }

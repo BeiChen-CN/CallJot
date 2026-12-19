@@ -10,7 +10,10 @@ namespace CallJot.Plugins;
 internal sealed record HostInstallation(bool Installed, bool Bundled)
 {
     internal const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WeChatCallRecorder";
-    internal string Label => $"{(Bundled ? "标准版" : "精简版")} · {(Installed ? "安装版" : "便携版")}";
+    internal string Label => DisplayLabel(false);
+    internal string DisplayLabel(bool english) => english
+        ? $"{(Bundled ? "Standard" : "Slim")} · {(Installed ? "Installer" : "Portable")}"
+        : $"{(Bundled ? "标准版" : "精简版")} · {(Installed ? "安装版" : "便携版")}";
     // In-app upgrades replace only the signed payload. Keep the existing uninstaller and shell integration.
     private string Package => $"CallJot{(Bundled ? "" : "-Slim")}-win-x64.zip";
 
