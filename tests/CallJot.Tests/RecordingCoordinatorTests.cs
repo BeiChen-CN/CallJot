@@ -346,6 +346,66 @@ public class RecordingCoordinatorTests
     }
 
     [TestMethod]
+    public async Task VerifiedWeixinAudioReplacementKeepsCaptureAndCanResumeOnTheNewWindow()
+    {
+        var c = Create();
+        var machine = new CallStateMachine();
+        var ready = new CallObservation(42, id.RootStartedUtc, 7, true, true, true, true, false, false, true) { WindowPid = 51 };
+        Task Feed(int ms, CallObservation signal) => c.ObserveAsync([machine.Status(machine.Observe(signal, TimeSpan.FromMilliseconds(ms)), signal,
+            signal.DurationReady ? new(signal.CallWindow, signal.WindowPid, false, "小林", "wxid_example") : null)]);
+        await Feed(0, ready);
+        await Feed(500, ready);
+        await Accept(c);
+        var first = c.Snapshot.Sessions.Single();
+        await Feed(1000, ready with { WindowExists = false, HasDurationControl = false, DurationReady = false });
+        await Feed(2999, ready with { CallWindow = 8, WindowPid = 52 });
+        var moved = c.Snapshot.Sessions.Single();
+        Assert.AreEqual(first.Path, moved.Path);
+        Assert.AreEqual(first.Started, moved.Started);
+        Assert.AreEqual(52, moved.Details!.WindowPid);
+        Assert.AreEqual(0, sessions.Single().Stops);
+        await c.TogglePauseAsync(moved);
+        await Feed(3500, ready with { CallWindow = 9, WindowPid = 53 });
+        var paused = c.Snapshot.Sessions.Single();
+        Assert.AreEqual(RecordingState.Paused, paused.State);
+        Assert.AreEqual(53, paused.Details!.WindowPid);
+        await c.TogglePauseAsync(paused);
+        Assert.AreEqual(RecordingState.Recording, c.Snapshot.Sessions.Single().State);
+        await c.ShutdownAsync();
+        Assert.HasCount(1, folder.GetFiles("*.wav"));
+        Assert.IsTrue(sessions.All(s => s.Pid == 42 && s.Stops == 1));
+    }
+
+    [TestMethod]
+    [DataRow(null, "小林", true)]
+    [DataRow("wxid_other", "小林", true)]
+    [DataRow("wxid_example", "同名以外", true)]
+    [DataRow("wxid_example", "小林", false)]
+    public async Task UnverifiedWeixinReplacementNeverInheritsConsent(string? account, string name, bool ready)
+    {
+        var c = Create();
+        var first = Connected(id) with { Details = new(7, 42, false, "小林", "wxid_example") };
+        await c.ObserveAsync([first]);
+        await Accept(c);
+        await c.ObserveAsync([first with { CanConfirm = ready, Details = new(8, 42, false, name, account) }]);
+        Assert.AreEqual(RecordingState.Suppressed, c.Snapshot.Sessions.Single().State);
+        Assert.AreEqual(1, sessions.Single().Stops);
+    }
+
+    [TestMethod]
+    public async Task VideoNeverFollowsReplacementEvenForTheSameAccount()
+    {
+        var video = new Session();
+        var c = new RecordingCoordinator(null, store, Settings, folder.FullName, (_, _) => video);
+        var first = Connected(id) with { Details = new(7, 42, true, "小林", "wxid_example") };
+        await c.ObserveAsync([first]);
+        await c.AnswerAsync(id, c.Snapshot.Sessions.Single().Request, true, true);
+        await c.ObserveAsync([first with { Details = first.Details! with { Window = 8 } }]);
+        Assert.AreEqual(1, video.Stops);
+        Assert.IsFalse(c.Snapshot.Sessions.Single().Busy);
+    }
+
+    [TestMethod]
     public async Task ActiveCaptureEndsOnPeerChangeAndNeverFollowsTheNewAccount()
     {
         var qq = id with { Source = CallSource.QQ };

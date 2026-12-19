@@ -75,6 +75,21 @@ public class CallStateMachineTests
     }
 
     [TestMethod]
+    [DataRow(3000)]
+    [DataRow(3500)]
+    public void FirstReplacementAtOrAfterGraceRequiresFreshEvidence(int when)
+    {
+        At(0, Ready); At(500, Ready);
+        var original = machine.ActiveCall;
+        At(1000, Gone);
+        var replacement = Ready with { CallWindow = 8 };
+        Assert.AreEqual(CallPhase.Pending, At(when, replacement));
+        Assert.IsNull(machine.ActiveCall);
+        Assert.AreEqual(CallPhase.Connected, At(when + 500, replacement));
+        Assert.AreNotEqual(original, machine.ActiveCall);
+    }
+
+    [TestMethod]
     public void DestructionExitAndRecycledPidEndTheOldCall()
     {
         At(0, Ready); At(500, Ready);

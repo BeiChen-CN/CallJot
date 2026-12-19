@@ -56,6 +56,8 @@ internal sealed class CallStateMachine(DetectionRules rules)
 
         bool visible = o.WindowExists && !o.IsHidden && !o.IsMinimized;
         bool readable = o.ReadSucceeded && visible;
+        // A replacement may be the first sample after the entire end grace period elapsed.
+        if (missingSince.HasValue && now - missingSince.Value >= rules.EndGrace && readable && o.HasDurationControl) Reset();
         if (ActiveCall != null)
         {
             bool destroyed = !o.WindowExists && o.CallWindow == TrackedWindow;

@@ -88,13 +88,23 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
                     entry.Status = entry.Status with { State = RecordingState.Suppressed };
                     changed = true;
                 }
-                if (entry.Session != null && entry.Status.Details is { } target && observation.Details is { } live &&
-                    (target.Window != live.Window || target.WindowPid != live.WindowPid ||
-                     target.ContactId != null && live.ContactId != null && target.ContactId != live.ContactId ||
-                     entry.Status.Video && !live.IsVideo))
+                if (entry.Session != null && entry.Status.Details is { } target && observation.Details is { } live)
                 {
-                    await Stop(entry, RecordingState.Suppressed);
-                    changed = true;
+                    bool replaced = target.Window != live.Window || target.WindowPid != live.WindowPid;
+                    bool peerChanged = target.ContactId != null && live.ContactId != null && target.ContactId != live.ContactId;
+                    if (replaced && !entry.Status.Video && id.Source == CallSource.Weixin && entry.CanConfirm &&
+                        live.Window != 0 && live.WindowPid > 0 && id.Source.ValidAccount(target.ContactId) &&
+                        target.ContactId == live.ContactId && !string.IsNullOrWhiteSpace(target.Contact) && target.Contact == live.Contact)
+                    {
+                        // Process loopback stays on the same tree. Future segments must verify the new HWND.
+                        entry.Status = entry.Status with { Details = live };
+                        changed = true;
+                    }
+                    else if (replaced || peerChanged || entry.Status.Video && !live.IsVideo)
+                    {
+                        await Stop(entry, RecordingState.Suppressed);
+                        changed = true;
+                    }
                 }
                 bool canResume = entry.CanConfirm && (!entry.Status.Video || observation.Details is { IsVideo: true } &&
                     observation.Details.Window == entry.Status.Details?.Window && observation.Details.WindowPid == entry.Status.Details.WindowPid);
@@ -434,10 +444,10 @@ internal sealed class RecordingCoordinator(Func<IRecordingSession>? sessionFacto
             {
                 if (video && videoFactory != null) return videoFactory(details!, options);
                 if (!video && sessionFactory != null) return sessionFactory();
-                if (details == null) throw new IOException("无法确认通话窗口");
-                CallDetector.VerifyTarget(id, details, video, detectionRules ?? DetectionRules.BuiltIn);
+                var target = entry.Status.Details ?? throw new IOException("无法确认通话窗口");
+                CallDetector.VerifyTarget(id, target, video, detectionRules ?? DetectionRules.BuiltIn);
                 return video
-                    ? new VideoSession(details.Window, details.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
+                    ? new VideoSession(target.Window, target.WindowPid, options.Width, options.Height, options.FrameRate, options.SplitChannels)
                     : new CallAudioSession(options.SplitChannels);
             }
             var session = entry.Session = new SegmentedSession(CreateSegment, options, video);
