@@ -32,7 +32,7 @@ internal sealed class MeetingAdapter(CallSource source) : ICallAdapter
         foreach (AutomationElement element in window.FindAll(TreeScope.Descendants, condition))
         {
             var current = element.Current;
-            if (current.IsEnabled) signals.Add(current.ControlType == ControlType.Text, current.AutomationId, current.Name);
+            signals.Add(current.ControlType == ControlType.Text, current.AutomationId, current.Name, current.IsEnabled);
         }
         return signals.Read(cls);
     }
@@ -77,16 +77,19 @@ internal sealed class MeetingSignals(bool direct)
         AddAction(name);
     }
 
-    internal void Add(bool text, string id, string name)
+    internal void Add(bool text, string id, string name, bool enabled = true)
     {
         name = name.Trim();
         if (text)
         {
-            inactive |= Inactive.Contains(name);
-            if (id is "meeting-duration" or "meeting-timer" or "call-duration" or "call-timer") elapsed |= QqCallControls.IsElapsed(name);
+            inactive |= Inactive.Contains(name) || name is "共享工具栏" or "共享工具条" or "入会前预览" or "会议预览";
+            if (enabled && (direct ? id is "call-duration" or "call-timer" : id is "meeting-duration" or "meeting-timer"))
+                elapsed |= QqCallControls.IsElapsed(name);
             return;
         }
-        inactive |= Pending.Contains(name);
+        inactive |= Pending.Contains(name) || name is "拒接" or "取消呼叫" or "重新入会" or "立即入会";
+        if (!enabled) return;
+        cameraOff |= CameraOff.Contains(name);
         AddAction(name);
     }
 

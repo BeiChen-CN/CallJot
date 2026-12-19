@@ -41,6 +41,45 @@ public class MeetingAdapterTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void OtherPageTimersAndDisabledControlsCannotConfirmCalls(bool direct)
+    {
+        var signals = new MeetingSignals(direct);
+        signals.Add(false, "", "静音");
+        signals.Add(false, "", direct ? "挂断" : "离开会议");
+        signals.Add(true, direct ? "meeting-duration" : "call-duration", "00:25");
+        Assert.IsFalse(signals.Read("window").Ready);
+        signals.Add(true, direct ? "call-timer" : "meeting-timer", "00:25", false);
+        Assert.IsFalse(signals.Read("window").Ready);
+        signals.Add(true, direct ? "call-timer" : "meeting-timer", "00:26");
+        signals.Add(false, "", "停止视频");
+        signals.Add(false, "", "开启视频", false);
+        Assert.IsTrue(signals.Read("window").Video);
+        signals.Add(false, "", "开启视频");
+        Assert.IsTrue(signals.Read("window").Ready);
+        Assert.IsFalse(signals.Read("window").Video);
+    }
+
+    [TestMethod]
+    [DataRow(true, "会议已结束")]
+    [DataRow(true, "共享工具条")]
+    [DataRow(true, "入会前预览")]
+    [DataRow(false, "立即入会")]
+    [DataRow(false, "重新入会")]
+    public void VisibleNegativeSignalsOverrideStaleControlsEvenWhenDisabled(bool text, string value)
+    {
+        var signals = new MeetingSignals(false);
+        signals.Add(false, "", "静音");
+        signals.Add(false, "", "离开会议");
+        signals.Add(true, "meeting-duration", "00:34");
+        signals.Add(text, "", value, false);
+        var state = signals.Read("window");
+        Assert.IsFalse(state.Ready);
+        Assert.AreEqual(QqEvidence.Inactive, state.Evidence);
+    }
+
+    [TestMethod]
     public void ConflictingDirectAndMeetingActionsRejectCapture()
     {
         var s = new MeetingSignals(true);
