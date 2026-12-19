@@ -1,72 +1,163 @@
-<p align="center"><img src="src/CallJot/Assets/CallJot.png" width="84" alt="声笺图标"></p>
+<p align="center">
+  <img src="src/CallJot/Assets/CallJot.png" width="88" alt="声笺图标">
+</p>
+
 <h1 align="center">声笺 · CallJot</h1>
-<p align="center">在 Windows 上录制微信通话、整理逐字稿与回顾重点，按需安装播放器和 AI 插件。</p>
-<p align="center"><a href="LICENSE">MIT</a> · <a href="https://github.com/BeiChen-CN/CallJot/releases">下载</a> · <a href="https://github.com/BeiChen-CN/CallJot/issues/new/choose">反馈问题</a></p>
 
-需要 Windows 11 x64、桌面版微信、可用麦克风及系统媒体组件。声笺是独立的第三方工具，与微信或腾讯无隶属关系。**请在录制前征得通话各方同意。**
+<p align="center">
+  <strong>先确认，再录制。</strong><br>
+  面向 Windows 11 的确认式微信通话录制、逐字稿整理与本地回顾工具。
+</p>
 
-![录音台主界面](docs/images/studio.png)
+<p align="center">
+  <a href="https://github.com/BeiChen-CN/CallJot/releases/latest"><strong>下载 v1.6.0</strong></a> ·
+  <a href="LICENSE">MIT 协议</a> ·
+  <a href="https://github.com/BeiChen-CN/CallJot/issues/new/choose">反馈问题</a>
+</p>
 
-## 安装与升级
+<p align="center">
+  <code>Windows 11 x64</code> · <code>WinUI 3</code> · <code>.NET 10</code> · <code>本地优先</code> · <code>插件按需签名安装</code>
+</p>
 
-从 [Releases](https://github.com/BeiChen-CN/CallJot/releases) 下载主程序。以下说明适用于 **1.6.0** 及以上版本。
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#插件中心">插件中心</a> ·
+  <a href="#隐私与加密">隐私与加密</a> ·
+  <a href="#兼容性与数据边界">兼容性</a> ·
+  <a href="#开发与发布">开发与发布</a>
+</p>
 
-| 主程序 | 安装包 | 便携包 | 运行环境 |
-| --- | --- | --- | --- |
-| 标准版 | `CallJot-Setup-win-x64.exe` | `CallJot-win-x64.zip` | 自带 .NET 运行时 |
-| 精简版 | `CallJot-Slim-Setup-win-x64.exe` | `CallJot-Slim-win-x64.zip` | 需安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0) |
+> 声笺是独立的第三方开源工具，与微信或腾讯无隶属关系。运行需要 Windows 11 x64、桌面版微信、可用麦克风及系统媒体组件。**请在录制前征得通话各方同意。**
 
-- 退出旧版后运行安装包，或将便携版解压至新目录运行 `CallJot.exe`。安装向导支持自定义目录、桌面快捷方式与开机自启动；升级沿用原有选择，更换目录不会移动录音与设置。
-- 静默安装参数：`/S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot`（`1` 开启、`0` 关闭，`/D` 放最后）。
-- 关闭窗口后可在托盘打开快捷面板，右键退出。「关于 → 检查更新」自动区分版本与安装方式，经用户确认后执行更新。
+<p align="center">
+  <img src="docs/images/studio.png" width="90%" alt="声笺录音台主界面">
+</p>
 
-### 按需安装插件
+---
 
-在「插件」页下载安装，应用会校验 `release-index.json` 的 ECDSA 签名、SHA-256、接口版本与 x64 架构。离线安装请将插件 ZIP 与对应版本的 `release-index.json` 置于同一目录（仅 ZIP 时须与主程序目录 `plugins.sha256` 一致）。插件默认使用稳定通道，可在插件页切换至签名 `-preview` 测试通道。
+## 为什么选择声笺
 
-> 应用内验证清单签名与 SHA-256，不代替 Windows Authenticode 证书；插件在本机进程内运行，请仅使用可信发布包。
+从接通提醒到逐字稿归档，把通话留存拆解为**轻量、可控、默认本地**的闭环：
 
-| 插件 | 功能 |
+| 原则 | 说明 |
 | --- | --- |
-| `CallJot.AudioPlayer.zip` | 波形定位、0.5×–2× 倍速、A/B 循环、书签、续播 |
-| `CallJot.VideoPlayer.zip` | MP4 / WMV 回放、缩放、字幕、画中画、A/B 循环与书签 |
-| `CallJot.AI.zip` | 本地 Whisper 与远程转写、实时字幕、流式摘要与模板 |
-| `CallJot.StatusAdapter.zip` | 示例状态适配器，在诊断页显示匿名状态 |
+| **确认式录制** | 仅在你手动确认后开始录音或窗口录屏，不静默采集，也不回退到整个桌面。 |
+| **结构化录制库** | 六种色标、标签、收藏与置顶叠加筛选，支持全文检索、裁剪合并与无损压缩。 |
+| **按需插件化** | 主程序保持精简，音视频播放器、AI 转写与云文档写入均通过签名清单按需安装。 |
+| **默认本地隐私** | 支持完全离线模式、Windows Hello 界面锁与独立密钥本机加密库，外部请求均先确认。 |
+
+---
+
+## 快速开始
+
+前往 [Releases](https://github.com/BeiChen-CN/CallJot/releases/latest) 下载主程序（以下说明适用于 **1.6.0** 及以上版本）：
+
+| 版本 | 安装包 | 便携包 | 适用场景 |
+| --- | --- | --- | --- |
+| **标准版** | `CallJot-Setup-win-x64.exe` | `CallJot-win-x64.zip` | 自带 .NET 运行时，开箱即用 |
+| **精简版** | `CallJot-Slim-Setup-win-x64.exe` | `CallJot-Slim-win-x64.zip` | 体积更小，需先安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0) |
+
+1. **安装或解压**：退出旧版后运行安装包，或将便携包解压至新目录运行 `CallJot.exe`。升级沿用原有选项，更换安装位置不会移动录音与设置。
+2. **完成首次引导**：选定与微信一致的麦克风、保存目录和录制格式；可运行最长 10 秒内存试录或预览确认窗口与灵动岛（预览不会采集任何内容）。
+3. **按需扩展功能**：在「插件」页安装播放器、AI 转写或笔记同步插件；关闭主窗口后自动驻留托盘，右键退出，在「关于 → 检查更新」手动检测更新。
+
+<details>
+<summary>静默安装参数</summary>
+
+支持通过命令行控制安装行为（`1` 开启、`0` 关闭，`/D` 须放在最后）：
+
+```powershell
+CallJot-Setup-win-x64.exe /S /DESKTOP=0 /AUTOSTART=0 /D=D:\Apps\CallJot
+```
+
+</details>
+
+---
+
+## 核心能力
+
+### 1. 确认式录制与异常恢复
+
+<table>
+  <tr>
+    <td width="52%" valign="top">
+      <ul>
+        <li><strong>接通确认</strong>：检测到通话后弹窗核对联系人、录制范围与分轨方式。关闭、按 Esc 或选「本次不录」均不会录制。</li>
+        <li><strong>可控采集</strong>：视频仅捕获选定通话窗口（请保持窗口可见）；主窗口、灵动岛与托盘支持书签、暂停、继续与停止。</li>
+        <li><strong>格式与分轨</strong>：音频支持 WAV / MP3 / M4A / FLAC / Ogg Opus（48 kHz，基于 <a href="https://github.com/lostromb/concentus">Concentus</a>），可选左右分轨；视频支持 MP4 / WMV、15–30 fps、360p–1080p。</li>
+        <li><strong>命名模板</strong>：默认 <code>{日期}_{联系人}</code>，支持 <code>{年}</code>、<code>{月}</code>、<code>{日}</code>、<code>{时间}</code>、<code>{类型}</code>。</li>
+        <li><strong>异常恢复</strong>：视频每 2 分钟封装临时段，异常退出后可通过 <code>.calljot</code> 会话或「设置 → 检查录制」恢复已完成段落。</li>
+      </ul>
+    </td>
+    <td width="48%" align="center" valign="middle">
+      <img src="docs/images/recording.png" alt="录制确认预览">
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>状态提醒与工作区定制</summary>
+
+- 灵动岛与托盘按优先级提示磁盘余量不足、窗口最小化、画面停滞与音画偏差（可选 250 / 500 / 1000 ms 阈值）。
+- 支持全局快捷键（默认关闭）、高对比度模式、英文界面预览，以及紧凑 / 迷你录音台 / 无边框窗口模式。
+
+</details>
+
+### 2. 录制库、色标筛选与逐字稿回顾
+
+- **录制库管理**：首次打开自动索引目录内媒体至本机 SQLite（保留原文件与旧 JSON），支持全文搜索、重命名、移动、重新关联、裁剪合并转码、历史 WAV 无损压缩及回收站。
+- **六色标组合筛选**：条目支持六种色标、标签、收藏与置顶，漏斗按钮可与搜索词、录制状态叠加筛选。
+- **联系人与跨通话回顾**：按 `Ctrl+K` 直达已建档联系人时间线；在「资料库管理」生成本机日报 / 周报、编辑记忆卡片、追踪承诺与关键数字归一化变化（千分位、万元 / 亿元），或按项目与日历打包报告。
+- **逐字稿与多格式导出**：支持逐句编辑、说话人标注、批注收藏与不可变版本恢复，点击有时码句子联动回听（需新版播放器插件）。可导出 Markdown、Word、图片型 PDF、JSON、CSV、SRT、VTT，或经确认归档至 Obsidian / Logseq 笔记库、本机[思源笔记](https://github.com/siyuan-note/siyuan/blob/master/docs/API.zh-CN.md)以及 Notion / 飞书文档。
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/library.png" alt="录制库与六色标筛选"><br><sub>录制库与六色标组合筛选</sub></td>
+    <td width="50%" align="center"><img src="docs/images/transcript.png" alt="逐字稿与摘要视图"><br><sub>逐字稿、摘要与分句批注</sub></td>
+  </tr>
+</table>
+
+### 3. 本地与远程 AI 转写
+
+- **本地 Whisper**：支持 Tiny、Base、Small、Medium、Large v3 Turbo 与 Large v3（含 Q5 量化），可从 [Hugging Face 官方源](https://huggingface.co/ggerganov/whisper.cpp/tree/main)、镜像或本地文件导入并校验 SHA-256；支持 CPU、Vulkan 与 CUDA 13 加速包（可配置显存预留）。Base / Small / Medium 等多语言模型支持灵动岛双语实时字幕。
+- **远程与本机接口**：语音转写兼容 OpenAI `/audio/transcriptions`（自动转 16 kHz PCM16 并按 &lt;20 MiB 分片，不上传视频画面）；摘要兼容 `/chat/completions`，支持 Ollama（默认 11434）与 [LM Studio](https://lmstudio.ai/docs/developer/rest/list)（默认 1234）本机模型发现。所有外部请求均须先确认目标与内容范围，API Key 由 Windows DPAPI 加密。
+
+---
+
+## 插件中心
+
+| 插件包 | 功能 |
+| --- | --- |
+| `CallJot.AudioPlayer.zip` | 波形定位、0.5×–2× 倍速、A/B 循环、书签与断点续播 |
+| `CallJot.VideoPlayer.zip` | MP4 / WMV 回放、画面缩放、外挂字幕、画中画与 A/B 剪辑 |
+| `CallJot.AI.zip` | 本地 Whisper 与远程转写、实时双语字幕、流式摘要与模板 |
+| `CallJot.Notion.zip` | 预览确认后，将整理内容追加到已授权的 Notion 页面 |
+| `CallJot.FeishuNotes.zip` | 预览确认后，将整理内容追加到已授权的飞书新版文档 |
+| `CallJot.StatusAdapter.zip` | 示例状态适配器，在通话诊断页展示匿名状态 |
 | `CallJot.TextCleanup.zip` | 示例文本处理器，整理逐字稿空格并预览修订 |
-| `CallJot.Notion.zip` | 预览后追加文字到已授权的 Notion 页面 |
-| `CallJot.FeishuNotes.zip` | 预览后追加文字到已授权的飞书新版文档 |
 
-## 录制与异常恢复
+- **签名与通道**：安装时自动校验 `release-index.json` 的 ECDSA 签名、SHA-256、接口版本与 x64 架构；默认稳定通道，可切换至签名 `-preview` 测试通道。
+- **离线安装**：将插件 ZIP 与对应版本的 `release-index.json` 置于同一目录即可导入（仅 ZIP 时须与主程序目录 `plugins.sha256` 一致）。
+- **安全边界**：应用内签名校验不代替 Windows Authenticode 证书；插件在主程序进程内运行，请仅安装可信发布包。
 
-1. 在「设置」中选择与微信一致的麦克风、保存目录与录制格式。可点击「检测设备」进行最长 10 秒内存试录，或预览确认窗口与灵动岛（预览不会采集内容）。
-2. 接通后弹出确认窗口，核对联系人、录制范围和分轨选项。**仅在手动确认后开始录制**；关闭、按 Esc 或选「本次不录」均不录制。
-3. 视频仅捕获选定通话窗口，不会回退到整屏；请保持窗口可见。
-4. 录制中可通过主窗口、灵动岛或托盘添加书签、暂停、继续与停止。音频支持 WAV、MP3、M4A、FLAC、Ogg Opus（48 kHz，使用 [Concentus](https://github.com/lostromb/concentus)），可选左右分轨（左通话 / 右麦克风）；视频支持 MP4 / WMV、15–30 fps、360p–1080p。
-5. 默认文件名 `{日期}_{联系人}`（支持 `{年}`、`{月}`、`{日}`、`{时间}`、`{类型}`）。暂停期间不采集，视频每 2 分钟封装临时段，异常退出后可通过 `.calljot` 会话或「设置 → 检查录制」恢复已完成段。
+---
 
-![录制确认预览](docs/images/recording.png)
+## 隐私与加密
 
-- 灵动岛与托盘按优先级提示磁盘不足、窗口最小化、画面停滞与音画输出偏差（可在录制设置选择 250 / 500 / 1000 ms 阈值）。
-- 支持全局快捷键（默认关闭）、外观高对比度、英文界面预览以及紧凑 / 迷你录音台 / 无边框窗口模式。
-- 开启「设置 → 完全离线模式」将阻止所有官方外部联网请求，仅允许本地转写、离线导入和本机回环 AI 服务。
+| 机制 | 保护范围 | 关键边界 |
+| --- | --- | --- |
+| **完全离线模式** | 阻止一切官方外部联网请求 | 仅放行本地处理与本机回环 AI 服务 |
+| **隐私模式 / Windows Hello** | 一键隐藏界面并锁定访问 | 设置损坏仍保留验证；不加密磁盘文件 |
+| **普通 ZIP 备份** | 媒体、索引、转写、书签与可移植设置 | **未加密**；不含 API Key、模型、插件和加密库密文 |
+| **加密备份 (`.cjvault`)** | AES-256-GCM 认证加密导出 | 口令遗失无法重置，恢复后为明文 |
+| **本机加密库 (`.cjseal`)** | 单通电话独立密钥，支持口令与恢复码双解密 | 校验密文后移除普通库原件与检索记录，密文存于 `%LOCALAPPDATA%\CallJot\Private` |
 
-## 录制库、逐字稿与回顾
+---
 
-![录制库与六色标筛选](docs/images/library.png)
+## 兼容性与数据边界
 
-- **录制库与筛选**：首次打开会将目录内媒体录入本机 SQLite（保留原文件与旧 JSON）。支持全文搜索、重命名、移动、重新关联、裁剪合并转码、历史 WAV 无损压缩及回收站。条目支持六种色标、标签、收藏和置顶，漏斗按钮支持组合筛选并与搜索词、状态叠加。
-- **联系人与跨通话回顾**：按 `Ctrl+K` 检索已建档联系人并直达时间线。在「资料库管理」可按范围生成本机日报 / 周报、编辑记忆卡片、追踪承诺与关键数字归一化变化（含千分位、万元 / 亿元），或按项目与日历归集报告包。
-- **逐字稿与导出**：支持编辑分句、说话人标注、批注收藏与不可变版本恢复，点击有时码句子联动回听（需新版播放器插件）。可导出 Markdown、Word、图片型 PDF、JSON、CSV、SRT、VTT，或经确认后归档到笔记库（兼容 Obsidian / Logseq）、同步本机[思源笔记](https://github.com/siyuan-note/siyuan/blob/master/docs/API.zh-CN.md)以及 Notion / 飞书文档。
-
-![逐字稿与摘要视图](docs/images/transcript.png)
-
-## AI 转写与隐私保护
-
-- **本地模型与加速**：支持 Tiny、Base、Small、Medium、Large v3 Turbo、Large v3（含 Q5 量化），可从 [Hugging Face 官方源](https://huggingface.co/ggerganov/whisper.cpp/tree/main)、镜像或本地文件导入并校验 SHA-256。支持 CPU、Vulkan 与 CUDA 13 加速包（可配置 CUDA 显存预留）。Base / Small / Medium 等多语言模型支持灵动岛双语实时字幕。
-- **远程与本机服务**：语音接口使用 OpenAI 兼容的 `/audio/transcriptions`（自动转 16 kHz PCM16 并按 <20 MiB 分片，不上传视频画面）；摘要接口使用 `/chat/completions`，支持 Ollama（默认 11434）与 [LM Studio](https://lmstudio.ai/docs/developer/rest/list)（默认 1234）本机模型发现。发送前均单独确认目标与内容范围，API Key 使用 Windows DPAPI 加密。
-- **隐私模式与加密**：顶栏锁图标可一键进入隐私模式（可启用 Windows Hello，设置损坏仍保留验证）。「资料库管理」支持 AES-256-GCM 加密备份（`.cjvault`）和**本机加密库**（`.cjseal`，每通电话独立密钥，支持口令与恢复码双解密，验证密文后移除普通库原件与检索记录，密文存于 `%LOCALAPPDATA%\CallJot\Private`）。普通 ZIP 备份未加密，不含 API Key、本地模型、插件和本机加密库密文。
-
-## 通话来源与验证范围
+声笺通过只读 UI Automation 检测通话窗口；以下列出当前版本实际验证范围：
 
 | 客户端或能力 | 当前验证范围 | 说明 |
 | --- | --- | --- |
@@ -76,39 +167,43 @@
 | Discord、Teams | 窗口、操作与计时规则测试 | 未实测客户端版本，仅尝试 `Discord.exe` / `ms-teams.exe`，默认关闭 |
 | 本机 Whisper Base / Windows OCR | 合成样本验证 | 译文与 OCR 均需人工核对；OCR 仅处理手动选中的已保存截图 |
 
-声笺通过只读 UI Automation 检测通话窗口。失效时请打开「通话识别诊断」导出脱敏报告，或将 [weixin.rules.json](src/CallJot/Detection/weixin.rules.json) 复制到 `%LOCALAPPDATA%\CallJot\weixin.rules.json` 调整。
+<details>
+<summary>识别规则调整与本机数据位置</summary>
 
-### 主要数据位置
+识别异常时可在「通话识别诊断」导出脱敏报告，或将 [weixin.rules.json](src/CallJot/Detection/weixin.rules.json) 复制到 `%LOCALAPPDATA%\CallJot\weixin.rules.json` 调整。
 
-| 内容 | 位置 |
+| 内容 | 默认位置 |
 | --- | --- |
-| 默认录制目录 | Windows「文档」下 `CallJot\Recordings` |
+| 录制文件 | Windows「文档」下的 `CallJot\Recordings` |
 | 设置 / 资料库 / 回收站 | `%LOCALAPPDATA%\CallJot\` 下的 `settings.json`、`library.db`、`Trash` |
 | 插件 / 本地模型 / 加密库 | `%LOCALAPPDATA%\CallJot\` 下的 `Plugins`、`Models`、`Private` |
 
-首次运行会迁移旧 `WeChatCallRecorder` 目录数据且保留旧副本，建议提前备份。
+首次运行会迁移旧 `WeChatCallRecorder` 目录数据并保留原件，建议提前备份。
 
-## 开发、插件与发布签名
+</details>
 
-在 Windows 11 x64（.NET 10 SDK）中运行：
+---
+
+## 开发与发布
 
 ```powershell
+# 构建与测试（Windows 11 x64，.NET 10 SDK）
 dotnet build CallJot.sln -c Release
 dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory!=InteractiveDesktop' --report-trx
 dotnet run --project tests/CallJot.Tests/CallJot.Tests.csproj -c Release --no-build -- --filter 'TestCategory=InteractiveDesktop'
-```
 
-打包标准版、精简版与 7 个插件（输出至 `artifacts/`）：
-
-```powershell
+# 打包标准版、精简版与 7 个插件（输出至 artifacts/）
 .\packaging\Build-Installer.ps1 -Both
 .\packaging\Test-Packages.ps1
 ```
 
-插件契约位于 `src/CallJot.Contracts`（x64、.NET 10、API 1），示例见 [状态适配器](plugins/StatusAdapter/StatusAdapterPlugin.cs) 与 [文本处理器](plugins/TextCleanup/TextCleanupPlugin.cs)。
+- **插件开发**：契约位于 `src/CallJot.Contracts`（x64、.NET 10、API 1），参考 [状态适配器](plugins/StatusAdapter/StatusAdapterPlugin.cs) 与 [文本处理器](plugins/TextCleanup/TextCleanupPlugin.cs)。
+- **签名发布**：推送与项目版本一致的 `v*` 标签后，GitHub Actions 自动完成构建、测试、安装包演练，并在受标签限制的 `release-signing` 环境中由 `packaging/Sign-Release.mjs` 生成签名清单 `release-index.json` 与 `SHA256SUMS`，发布正式 Release（公钥嵌入主程序，本地构建无需私钥）。
 
-推送与项目版本一致的 `v*` 标签会触发 GitHub Actions：完成构建、测试、安装包演练后，在受标签限制的 `release-signing` 环境中由 `packaging/Sign-Release.mjs` 生成签名清单 `release-index.json` 与 `SHA256SUMS`，并发布正式 GitHub Release（公钥随主程序嵌入，自行构建无需签名凭据）。
+---
 
 ## 许可证与致谢
 
-原创代码与资源采用 [MIT 许可证](LICENSE)。项目使用 [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)、[NAudio](https://github.com/naudio/NAudio)、[Whisper.net](https://github.com/sandrohanea/whisper.net)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Whisper](https://github.com/openai/whisper)（见 [Whisper.LICENSE](plugins/AI/Models/Whisper.LICENSE)）和 [Concentus](https://github.com/lostromb/concentus)。交互动效参考 [Motion Prompt](https://github.com/showheyohtaki/motion-prompt) 与[中文动效库](https://github.com/sadjjk/motion-prompt-zh)。
+原创代码与资源采用 [MIT 许可证](LICENSE)。感谢以下开源项目与资源：
+
+[Windows App SDK](https://github.com/microsoft/WindowsAppSDK) · [NAudio](https://github.com/naudio/NAudio) · [Whisper.net](https://github.com/sandrohanea/whisper.net) · [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [Whisper](https://github.com/openai/whisper)（[许可证](plugins/AI/Models/Whisper.LICENSE)） · [Concentus](https://github.com/lostromb/concentus) · [Motion Prompt](https://github.com/showheyohtaki/motion-prompt) · [中文动效库](https://github.com/sadjjk/motion-prompt-zh)

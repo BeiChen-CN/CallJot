@@ -6,7 +6,7 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/BeiChen-CN/CallJot</RepositoryUrl>
     <AssemblyTitle>声笺 · CallJot</AssemblyTitle>
-    <Description>微信通话录音与视频录制</Description>
+    <Description>Windows 11 确认式微信通话录制、本地录制库与 Whisper 转写工具</Description>
     <Version>1.6.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
