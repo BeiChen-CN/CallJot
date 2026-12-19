@@ -108,7 +108,7 @@ internal sealed partial class LibraryDatabase
                     var versions = ReadVersions(db, recording: id).ToArray();
                     var summaries = versions.SelectMany(v => ReadSummaries(db, v.Id).Reverse()).ToArray();
                     ArchivedCall[] calls = [new(current.RecordingId, current.Source, current.Created, media, current.Contact,
-                        current.SplitChannels, current.Text, current.Summary, versions, new(current.Title ?? "", current.Tags, current.Favorite, current.Pinned))];
+                        current.SplitChannels, current.Text, current.Summary, versions, RecordingLabels.From(current))];
                     WriteManifest(zip, new(2, PortableSettings(new(), ""), calls, BackupImages(db, zip, id), summaries, ReviewData(db, calls)));
                 }
                 output.Flush(true);

@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    if (mode == 0) db.SetLabels(file, new(file.Title ?? "", file.Tags + "、" + added, file.Favorite, file.Pinned));
+                    if (mode == 0) db.SetLabels(file, RecordingLabels.From(file) with { Tags = file.Tags + "、" + added });
                     else if (mode == 1)
                     {
                         Settings.NetworkPolicy.RequireLocal(file.Path);
@@ -136,7 +136,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    if (mode == 0) db.SetLabels(file, new(file.Title ?? "", file.Tags, file.Favorite, file.Pinned));
+                    if (mode == 0) db.SetLabels(file, RecordingLabels.From(file));
                     else if (mode == 1)
                     {
                         var path = Path.Combine(folder!, file.Name);

@@ -66,6 +66,7 @@ public class CallReviewTests
         db.ConfirmTask(task);
         db.TrackPromise(task, "交付目标");
         db.SaveCard(original, "进展", false);
+        db.SetLabels(original.File, new("资料", "备份", false, false, 6));
         db.SetProject("首期", new HashSet<Guid> { original.File.RecordingId });
         var archive = Path.Combine(folder.FullName, "portable.zip");
         db.Backup(archive, new());
@@ -75,6 +76,7 @@ public class CallReviewTests
         foreach (var copy in copies)
         {
             Assert.AreEqual("进展", copy.Card);
+            Assert.AreEqual(6, copy.File.LabelColor);
             var v = copy.Draft!;
             Assert.AreEqual("复盘", db.Outline(v)[0].Text);
             Assert.AreEqual(v.Lines[0].Id, db.Outline(v)[0].Line);

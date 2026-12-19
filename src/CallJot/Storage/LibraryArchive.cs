@@ -65,7 +65,7 @@ internal sealed partial class LibraryDatabase
                         }).ToArray();
                         return new ArchivedCall(group.Key, first.Source, first.Created, media, first.Contact,
                             first.SplitChannels, first.Text, first.Summary, versions.Contains(group.Key) ? versions[group.Key].ToArray() : null,
-                            new(first.Title ?? "", first.Tags, first.Favorite, first.Pinned));
+                            RecordingLabels.From(first));
                     }).ToArray();
                     var manifest = new ArchiveManifest(2, PortableSettings(settings, ""), calls, BackupImages(db, zip), ReadSummaries(db).ToArray(), ReviewData(db, calls));
                     WriteManifest(zip, manifest);
@@ -228,6 +228,7 @@ internal sealed partial class LibraryDatabase
                             RecordingId = recordingId, MediaId = mediaId, Source = call.Source, Contact = call.Contact,
                             Title = call.Labels?.Title is { Length: > 0 } title ? title : null, Tags = call.Labels?.Tags ?? "",
                             Favorite = call.Labels?.Favorite == true, Pinned = call.Labels?.Pinned == true,
+                            LabelColor = call.Labels?.Color ?? 0,
                             Created = call.Created, SplitChannels = call.SplitChannels, Text = call.Text, Summary = call.Summary,
                             Resume = item.Resume, Bookmarks = item.Bookmarks, Missing = item.Missing, ModifiedTicks = modified,
                             TextOnly = item.TextOnly,
@@ -354,6 +355,8 @@ internal sealed partial class LibraryDatabase
         {
             if (call == null || call.RecordingId == Guid.Empty || !recordings.Add(call.RecordingId) || call.Media.Length == 0)
                 throw new InvalidDataException("备份通话记录无效或重复。");
+            if (call.Labels is { } labels && (uint)labels.Color >= RecordingLabels.Colors.Length)
+                throw new InvalidDataException("备份录制色标无效。");
             foreach (var item in call.Media)
             {
                 if (item == null || item.MediaId == Guid.Empty || !media.TryAdd(item.MediaId, (call.RecordingId, item.Bookmarks)) ||

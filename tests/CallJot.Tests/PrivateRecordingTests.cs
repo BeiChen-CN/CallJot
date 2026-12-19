@@ -34,6 +34,7 @@ public class PrivateRecordingTests
         var second = Take("second", first.RecordingId);
         var other = Take("不相干的记录", Guid.NewGuid());
         db.ImportMany([first, second, other]);
+        db.SetLabels(first, new("加密标题", "测试", true, false, 4));
         var draft = new TranscriptVersion(Guid.NewGuid(), first.RecordingId, first.MediaId, DateTimeOffset.Now, "local", "季度敏感原句",
             [new(0, 900, "季度敏感原句", SpeechChannel.Microphone, TimingPrecision.Segment)], "不公开的摘要");
         db.SaveVersion(draft);
@@ -65,6 +66,7 @@ public class PrivateRecordingTests
         var fresh = new LibraryDatabase(Path.Combine(root.FullName, "other"));
         fresh.RestorePrivate(backup, Target, recovery);
         Assert.HasCount(2, fresh.Query());
+        Assert.IsTrue(fresh.Query().All(new LabelFilter(4, Favorite: true, Tag: "测试").Matches));
         Assert.AreEqual(draft.Id, fresh.Search("不公开的摘要").Single().VersionId);
         Assert.AreEqual("金额复核 12.50 元", fresh.Tasks().Single().Numbers);
         Assert.AreEqual(second.MediaId, fresh.Search("会议手写备注").Single().MediaId);

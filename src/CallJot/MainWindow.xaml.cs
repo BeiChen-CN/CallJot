@@ -677,8 +677,9 @@ public sealed partial class MainWindow : Window
         }
         finally { if (activeSearch == search) activeSearch = null; }
         var status = Filter.SelectedIndex > 0 ? Filter.SelectedItem as string : null;
-        var matches = query.Length == 0 && status == null ? recordings : Array.FindAll(recordings,
-            f => (status == null || f.Status == status) && (hits?.ContainsKey(f.MediaId) ?? f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        var matches = query.Length == 0 && status == null && !labelFilter.Active ? recordings : Array.FindAll(recordings,
+            f => (status == null || f.Status == status) && labelFilter.Matches(f) &&
+                (hits?.ContainsKey(f.MediaId) ?? f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)));
         var sorted = SortOrder.SelectedIndex switch
         {
             1 => matches.Reverse().ToArray(),

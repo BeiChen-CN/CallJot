@@ -37,6 +37,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         CREATE TABLE IF NOT EXISTS recording_labels(
             recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, title TEXT, tags TEXT NOT NULL,
             favorite INTEGER NOT NULL, pinned INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS recording_colors(
+            recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, color INTEGER NOT NULL CHECK(color BETWEEN 1 AND 6));
         CREATE TABLE IF NOT EXISTS contact_links(
             recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE, profile TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS bookmark_images(
@@ -131,6 +133,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
         if (file.Title != null || file.Tags.Length != 0 || file.Favorite || file.Pinned)
             Execute(db, tx, "INSERT OR IGNORE INTO recording_labels VALUES(@p0,@p1,@p2,@p3,@p4)", recording,
                 file.Title, file.Tags, file.Favorite, file.Pinned);
+        if (file.LabelColor != 0)
+            Execute(db, tx, "INSERT OR IGNORE INTO recording_colors VALUES(@p0,@p1)", recording, file.LabelColor);
         Execute(db, tx, "INSERT INTO segments VALUES(@p0,0,0,@p1)", media, file.Length?.Ticks / TimeSpan.TicksPerMillisecond);
         foreach (var bookmark in file.Bookmarks)
             Execute(db, tx, "INSERT INTO bookmarks(media_id,ticks,note) VALUES(@p0,@p1,@p2)",
@@ -155,7 +159,8 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                    (SELECT profile FROM contact_links WHERE recording_id=r.id), labels.title, labels.tags, labels.favorite, labels.pinned,
                    EXISTS(SELECT 1 FROM external_media WHERE media_id=m.id),
                    EXISTS(SELECT 1 FROM protected_calls WHERE id=r.id), EXISTS(SELECT 1 FROM managed_media WHERE media_id=m.id),
-                   EXISTS(SELECT 1 FROM retained_text WHERE media_id=m.id)
+                   EXISTS(SELECT 1 FROM retained_text WHERE media_id=m.id),
+                   coalesce((SELECT color FROM recording_colors WHERE recording_id=r.id),0)
             FROM media m JOIN recordings r ON r.id=m.recording_id LEFT JOIN recording_labels labels ON labels.recording_id=r.id
             WHERE ((m.original_path IS NOT NULL)=@p0 OR (@p0=0 AND m.id IN (SELECT media_id FROM retained_text)))
                 AND (@p1 IS NULL OR m.recording_id=@p1)
@@ -177,7 +182,7 @@ internal sealed partial class LibraryDatabase(string dataDirectory)
                 Title = Optional(18), Tags = Optional(19) ?? "", Favorite = !reader.IsDBNull(20) && reader.GetBoolean(20),
                 Pinned = !reader.IsDBNull(21) && reader.GetBoolean(21),
                 Referenced = reader.GetBoolean(22), Protected = reader.GetBoolean(23), Managed = reader.GetBoolean(24),
-                TextOnly = reader.GetBoolean(25),
+                TextOnly = reader.GetBoolean(25), LabelColor = reader.GetInt32(26),
                 Created = DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture), Text = Optional(13), Summary = Optional(14),
                 Resume = TimeSpan.FromTicks(reader.GetInt64(15)),
                 Bookmarks = Optional(16)?.Split(',').Select(s => TimeSpan.FromTicks(long.Parse(s, CultureInfo.InvariantCulture))).Order().ToArray() ?? []

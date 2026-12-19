@@ -19,6 +19,7 @@ public record RecordingFile(string Path, TimeSpan? Length, long Bytes, string St
     public string Tags { get; init; } = "";
     public bool Favorite { get; init; }
     public bool Pinned { get; init; }
+    public int LabelColor { get; init; }
     public bool Referenced { get; init; }
     public bool Protected { get; init; }
     public bool Managed { get; init; }

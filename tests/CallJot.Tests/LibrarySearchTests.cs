@@ -66,6 +66,29 @@ public sealed class LibrarySearchTests
     }
 
     [TestMethod]
+    public void CombinedFiltersMatchWholeTagsAndPreserveCallColorAcrossEditsAndRestart()
+    {
+        var db = Open();
+        var file = Take();
+        var second = Take("second.wav") with { RecordingId = file.RecordingId };
+        db.ImportMany([file, second, Take("unmarked.wav")]);
+        db.SetLabels(file, new("标题", "预算,Delta,年度计划", true, true, 5));
+        var files = Open().Query();
+        var filter = new LabelFilter(5, true, true, "delta");
+        Assert.HasCount(2, files.Where(filter.Matches).ToArray());
+        var saved = files.Single(f => f.MediaId == file.MediaId);
+        Assert.IsFalse((filter with { Tag = "计划" }).Matches(saved));
+        Assert.IsFalse(filter.Matches(saved with { Favorite = false }));
+        Assert.IsFalse(filter.Matches(saved with { Pinned = false }));
+        Assert.IsFalse(filter.Matches(saved with { LabelColor = 1 }));
+        db.SetLabels(saved, RecordingLabels.From(saved) with { Tags = "采购" });
+        Assert.AreEqual(5, db.Query().Single(f => f.MediaId == second.MediaId).LabelColor);
+        Assert.ThrowsExactly<ArgumentException>(() => db.SetLabels(saved, new("", "", false, false, 7)));
+        db.SetLabels(saved, new("", "", false, false));
+        Assert.IsTrue(db.Query().All(new LabelFilter(0).Matches));
+    }
+
+    [TestMethod]
     public void EditsPreserveSourceAndReindexOnlyTheCurrentDraft()
     {
         var db = Open();

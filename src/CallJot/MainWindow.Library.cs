@@ -76,16 +76,76 @@ public sealed partial class MainWindow
         menu.ShowAt(button);
     }
 
+    private LabelFilter labelFilter = new();
+    private static readonly int[] LabelPalette = [0, 0xD74556, 0xDA691F, 0xCCA10B, 0x259760, 0x347ACC, 0x9556C5];
+
+    private static void RenderLabel(TextBlock label, int color)
+    {
+        string name = RecordingLabels.Colors[color];
+        label.Text = Appearance.HighContrast ? $"[{name}]" : "●";
+        label.Foreground = Appearance.HighContrast ? DesktopWindow.Brush("TimerInk") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Appearance.Rgb(LabelPalette[color]));
+        AutomationProperties.SetName(label, name);
+        ToolTipService.SetToolTip(label, name);
+    }
+
+    private void LabelChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        var file = args.NewValue switch { RecordingFile f => f, SearchRow row => row.File, _ => null };
+        sender.Visibility = file is { LabelColor: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        if (file is { LabelColor: > 0 }) RenderLabel((TextBlock)sender, file.LabelColor);
+    }
+
+    private static ComboBox LabelColorPicker(int selected, bool filter)
+    {
+        var picker = new ComboBox { Header = "色标", HorizontalAlignment = HorizontalAlignment.Stretch };
+        if (filter) picker.Items.Add("全部色标");
+        picker.Items.Add(RecordingLabels.Colors[0]);
+        for (int i = 1; i < RecordingLabels.Colors.Length; i++)
+        {
+            var marker = new TextBlock();
+            RenderLabel(marker, i);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { marker } };
+            if (!Appearance.HighContrast) row.Children.Add(new TextBlock { Text = RecordingLabels.Colors[i] });
+            AutomationProperties.SetName(row, RecordingLabels.Colors[i]);
+            picker.Items.Add(row);
+        }
+        picker.SelectedIndex = selected + (filter ? 1 : 0);
+        return picker;
+    }
+
+    private async void ChooseLabelFilter(object sender, RoutedEventArgs args)
+    {
+        LabelFilters.IsChecked = labelFilter.Active;
+        var color = LabelColorPicker(labelFilter.Color, true);
+        var favorite = new CheckBox { Content = "仅收藏", IsChecked = labelFilter.Favorite };
+        var pinned = new CheckBox { Content = "仅置顶", IsChecked = labelFilter.Pinned };
+        var tags = recordings.SelectMany(f => f.Tags.Split('、', StringSplitOptions.RemoveEmptyEntries))
+            .Append(labelFilter.Tag).Where(t => t.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var tag = new ComboBox { Header = "标签", ItemsSource = new[] { "全部标签" }.Concat(tags).ToArray(),
+            SelectedIndex = Array.FindIndex(tags, t => t.Equals(labelFilter.Tag, StringComparison.OrdinalIgnoreCase)) + 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var dialog = new ContentDialog { Title = "组合筛选", PrimaryButtonText = "应用", SecondaryButtonText = "清除筛选", CloseButtonText = "取消",
+            Content = new StackPanel { Width = 320, Spacing = 12, Children = { tag, color,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { favorite, pinned } } } } };
+        var result = await ShowDialogAsync(dialog);
+        if (result == ContentDialogResult.None) return;
+        labelFilter = result == ContentDialogResult.Secondary ? new() : new(color.SelectedIndex - 1, favorite.IsChecked == true,
+            pinned.IsChecked == true, tag.SelectedIndex > 0 ? tags[tag.SelectedIndex - 1] : "");
+        LabelFilters.IsChecked = labelFilter.Active;
+        FilterFiles();
+    }
+
     private async Task<bool> ManageLabels(LibraryDatabase db, RecordingFile file)
     {
         var title = new TextBox { Header = "录制标题", PlaceholderText = file.Name, Text = file.Title ?? "", MaxLength = 128 };
         var tags = new TextBox { Header = "标签 · 用逗号分隔", Text = file.Tags };
         var favorite = new CheckBox { Content = "收藏", IsChecked = file.Favorite };
         var pin = new CheckBox { Content = "置顶", IsChecked = file.Pinned };
+        var color = LabelColorPicker(file.LabelColor, false);
         var suggest = new Button { Content = "从逐字稿生成建议" };
         var info = new TextBlock { Text = "只修改资料库，不更改原文件名。", TextWrapping = TextWrapping.Wrap };
         var editor = new ContentDialog { Title = "标题、标签和收藏", PrimaryButtonText = "保存", CloseButtonText = "取消",
-            Content = new StackPanel { Width = 370, Spacing = 10, Children = { title, tags, suggest, favorite, pin, info } } };
+            Content = new StackPanel { Width = 370, Spacing = 10, Children = { title, tags, color, suggest,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { favorite, pin } }, info } } };
         suggest.Click += async (_, _) =>
         {
             suggest.IsEnabled = false;
@@ -100,7 +160,7 @@ public sealed partial class MainWindow
             catch (Exception e) when (LibraryError(e)) { info.Text = e.Message; }
             finally { suggest.IsEnabled = true; }
         };
-        RecordingLabels Read() => new(title.Text, tags.Text, favorite.IsChecked == true, pin.IsChecked == true);
+        RecordingLabels Read() => new(title.Text, tags.Text, favorite.IsChecked == true, pin.IsChecked == true, color.SelectedIndex);
         editor.PrimaryButtonClick += (_, args) =>
         {
             try { Read().Normalize(); }

@@ -11,7 +11,10 @@
                         <FontIcon Glyph="{Binding PlayGlyph}" FontSize="16" Foreground="{StaticResource Accent}" />
                     </Button>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" FontWeight="SemiBold" />
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
+                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" FontWeight="SemiBold" />
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <TextBlock Text="{Binding Format}" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" />
                             <TextBlock Text="{Binding Duration}" Style="{StaticResource Hint}" />
@@ -53,7 +56,10 @@
                                 <FontIcon Glyph="&#xE712;" FontSize="16" />
                             </Button>
                         </StackPanel>
-                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding DisplayTitle}" ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="SemiBold" />
+                        <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+                            <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
+                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                        </Grid>
                         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="{Binding Size}" Style="{StaticResource Hint}" />
                             <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" />
@@ -326,7 +332,7 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                             <Grid>
                                 <TextBox x:Name="Search" Padding="34,4,8,4" PlaceholderText="搜索录制、联系人、逐字稿" AutomationProperties.Name="搜索录制和内容" TextChanged="FilterChanged" />
                                 <FontIcon Glyph="&#xE721;" Margin="11,0,0,0" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" IsHitTestVisible="False" />
@@ -340,7 +346,10 @@
                             <Button Grid.Column="3" Click="RefreshFiles" AutomationProperties.Name="刷新录制库" ToolTipService.ToolTip="刷新录制库"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="16" /></Button>
                             <Button Grid.Column="4" Click="OpenDirectory" AutomationProperties.Name="打开录制目录" ToolTipService.ToolTip="打开录制目录"><FontIcon Glyph="&#xED25;" FontSize="16" /></Button>
                             <Button Grid.Column="5" x:Name="SwitchView" Click="SwitchLibraryView"><FontIcon x:Name="ViewIcon" FontSize="16" /></Button>
-                            <Button Grid.Column="6" Click="ShowLibraryMenu" AutomationProperties.Name="资料库管理" ToolTipService.ToolTip="资料库管理">
+                            <ToggleButton Grid.Column="6" x:Name="LabelFilters" Click="ChooseLabelFilter" AutomationProperties.Name="组合筛选" ToolTipService.ToolTip="组合筛选">
+                                <FontIcon Glyph="&#xE71C;" FontSize="16" />
+                            </ToggleButton>
+                            <Button Grid.Column="7" Click="ShowLibraryMenu" AutomationProperties.Name="资料库管理" ToolTipService.ToolTip="资料库管理">
                                 <FontIcon Glyph="&#xE712;" FontSize="16" />
                             </Button>
                         </Grid>
@@ -367,7 +376,10 @@
                                         <Grid Padding="8,10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                                             <FontIcon Glyph="&#xE8B7;" FontSize="18" Foreground="{StaticResource Accent}" />
                                             <StackPanel Grid.Column="1" Spacing="5">
-                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <Grid ColumnDefinitions="Auto,*">
+                                                    <TextBlock DataContextChanged="LabelChanged" Margin="0,0,6,0" Visibility="Collapsed" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
                                                 <TextBlock Text="{Binding Preview}" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxLines="2" />
                                             </StackPanel>
                                             <TextBlock Grid.Column="2" Text="{Binding Action}" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
