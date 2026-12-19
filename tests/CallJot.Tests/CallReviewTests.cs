@@ -254,6 +254,30 @@ public class CallReviewTests
     }
 
     [TestMethod]
+    public void ReTranscriptionKeepsEditedCardLinkedToTheOriginalButQuestionsUseTheLatestVersion()
+    {
+        var db = new LibraryDatabase(folder.FullName);
+        var call = Sample("原始报价");
+        db.Import(call.File);
+        var first = call.Draft!;
+        db.SaveVersion(first);
+        db.SaveCard(call, "人工核对的结论", false);
+        var newLine = first.Lines[0] with { Id = Guid.NewGuid(), Text = "最新报价" };
+        var latest = first with { Id = Guid.NewGuid(), Text = newLine.Text, Lines = [newLine] };
+        db.SaveVersion(latest);
+        var reopened = new LibraryDatabase(folder.FullName);
+        var scope = Scope(call);
+        var card = reopened.Review(scope, true).Single();
+        Assert.AreEqual("人工核对的结论", card.CardPreview());
+        Assert.AreEqual(first.Id, card.Draft!.Id);
+        var calls = reopened.Review(scope);
+        Assert.AreEqual(latest.Id, CallReview.Ask(calls, "最新报价").Single().Call.Draft!.Id);
+        Assert.Contains("人工核对的结论", CallReview.Report(calls, scope, start));
+        reopened.SaveCard(card, null, false);
+        Assert.AreEqual(latest.Id, reopened.Review(scope, true).Single().Draft!.Id);
+    }
+
+    [TestMethod]
     public void RecallRequiresConsentAndShowsOnlyLinkedVisibleOpenTasksWithVerifiedChanges()
     {
         var db = new LibraryDatabase(folder.FullName);
@@ -281,9 +305,13 @@ public class CallReviewTests
         Assert.Contains("Check changes", db.Recall(profile, true).Single());
         db.SetProtection(older.File, true);
         Assert.DoesNotContain("变更", db.Recall(profile, false).Single());
+        Assert.AreEqual(recent.File.MediaId, db.Tasks(contactId: profile.Id).Single().MediaId);
         db.SaveCard(recent, "不公开", true);
         Assert.IsEmpty(db.Recall(profile, false));
+        Assert.IsEmpty(db.Tasks(contactId: profile.Id));
+        Assert.AreEqual("更新报价", db.Tasks(recent.File.MediaId).Single().Title);
         db.SaveCard(recent, null, false);
+        Assert.AreEqual(recent.File.MediaId, db.Tasks(contactId: profile.Id).Single().MediaId);
         db.Recycle(db.Query().Single(f => f.MediaId == recent.File.MediaId));
         Assert.IsEmpty(db.Recall(profile, false));
     }

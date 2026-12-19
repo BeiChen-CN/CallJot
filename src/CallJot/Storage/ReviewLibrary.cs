@@ -91,7 +91,11 @@ internal sealed partial class LibraryDatabase
                 (scope.Profile == null || f.ContactProfileId == scope.Profile || scope.Partner != null && f.ContactProfileId == scope.Partner) &&
                 f.Created < until && (f.Created >= from || f.Created + (f.Length ?? TimeSpan.Zero) > from)).ToArray();
             var calls = new List<ReviewCall>();
-            using var card = Sql(db, null, "SELECT version_id,body,hidden FROM review_cards WHERE recording_id=@p0", "");
+            using var card = Sql(db, null, """
+                SELECT c.version_id, c.body, c.hidden, v.media_id FROM review_cards c
+                LEFT JOIN transcript_versions v ON v.id=c.version_id AND v.recording_id=c.recording_id
+                WHERE c.recording_id=@p0
+                """, "");
             using var latest = Sql(db, null, """
                 SELECT v.media_id FROM transcript_versions v JOIN media m ON m.id=v.media_id
                 WHERE v.recording_id=@p0 AND m.original_path IS NULL ORDER BY v.seq DESC LIMIT 1
@@ -100,7 +104,7 @@ internal sealed partial class LibraryDatabase
             {
                 string key = group.Key.ToString("N");
                 card.Parameters[0].Value = key;
-                string? text = null, version = null;
+                string? text = null, version = null, cardMedia = null;
                 bool hidden = false;
                 using (var row = card.ExecuteReader())
                     if (row.Read())
@@ -108,14 +112,20 @@ internal sealed partial class LibraryDatabase
                         version = row.IsDBNull(0) ? null : row.GetString(0);
                         text = row.IsDBNull(1) ? null : row.GetString(1);
                         hidden = row.GetBoolean(2);
+                        cardMedia = row.IsDBNull(3) ? null : row.GetString(3);
                     }
                 if (hidden && !manageHidden) continue;
                 latest.Parameters[0].Value = key;
-                var media = latest.ExecuteScalar() as string;
+                // A card belongs to its original draft. Questions and comparisons use the latest visible draft.
+                var original = cardMedia == null ? null : group.FirstOrDefault(f => f.MediaId.ToString("N") == cardMedia);
+                if (version != null && original == null) text = null;
+                bool useOriginal = manageHidden && original != null && text != null;
+                var media = useOriginal ? cardMedia : latest.ExecuteScalar() as string;
                 var file = group.FirstOrDefault(f => f.MediaId.ToString("N") == media) ?? group.First();
-                var draft = media == null ? null : ReadVersions(db, file.MediaId).FirstOrDefault();
+                var draft = media == null ? null : ReadVersions(db, file.MediaId)
+                    .FirstOrDefault(v => !useOriginal || v.Id.ToString("N") == version);
                 var tasks = group.SelectMany(f => ReadTasks(db, f.MediaId, null)).ToArray();
-                calls.Add(new(file, draft, tasks, version == draft?.Id.ToString("N") ? text : null, hidden));
+                calls.Add(new(file, draft, tasks, text, hidden));
             }
             return calls.OrderByDescending(c => c.File.Created).ToArray();
         }

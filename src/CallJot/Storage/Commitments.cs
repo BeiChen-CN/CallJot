@@ -65,6 +65,9 @@ internal sealed partial class LibraryDatabase
                 json_each(CAST(v.lines AS TEXT)) line
                 WHERE (@p0 IS NULL OR m.id=@p0) AND (@p1 IS NULL OR c.profile=@p1)
                   AND (m.original_path IS NULL OR m.id IN (SELECT media_id FROM retained_text))
+                  AND (@p1 IS NULL OR (m.original_path IS NULL
+                      AND NOT EXISTS(SELECT 1 FROM protected_calls WHERE id=m.recording_id)
+                      AND NOT EXISTS(SELECT 1 FROM review_cards WHERE recording_id=m.recording_id AND hidden=1)))
                   AND replace(line.value->>'Id','-','')=t.line_id ORDER BY t.done, v.seq DESC
                 """, mediaId?.ToString("N"), contactId?.ToString("N"));
             using var rows = cmd.ExecuteReader();

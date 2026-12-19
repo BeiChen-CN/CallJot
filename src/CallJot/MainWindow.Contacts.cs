@@ -60,11 +60,12 @@ public sealed partial class MainWindow
             {
                 var p = list.SelectedItem as ContactProfile;
                 edit.IsEnabled = p != null;
-                tasks.IsEnabled = p != null;
+                tasks.IsEnabled = p?.Enabled == true;
                 pair.IsEnabled = p?.Source is "微信" or "QQ";
                 history.IsEnabled = p?.Enabled == true;
                 dialog.IsPrimaryButtonEnabled = p?.Enabled == true;
-                calls = p == null ? [] : recordings.Where(f => f.ContactProfileId == p.Id && f.Source == p.Source).OrderByDescending(f => f.Created).ToArray();
+                calls = p?.Enabled != true ? [] : recordings.Where(f => !f.Protected && f.OriginalPath == null && f.ContactProfileId == p.Id && f.Source == p.Source)
+                    .OrderByDescending(f => f.Created).ToArray();
                 timeline.Items.Clear();
                 foreach (var call in calls) timeline.Items.Add(new ListViewItem { Tag = call, Content = $"{call.Created.ToLocalTime():yyyy-MM-dd HH:mm} · {call.Duration} · {call.Name}" });
                 avatar.Visibility = Visibility.Collapsed;
